@@ -389,6 +389,18 @@ void main() {
                     textureIndex++
                 }
 
+                is ArrayTexture -> {
+                    shader.uniform(uniform, textureIndex)
+                    shader.textureBindings[textureIndex] = value
+                    textureIndex++
+                }
+
+                is VolumeTexture -> {
+                    shader.uniform(uniform, textureIndex)
+                    shader.textureBindings[textureIndex] = value
+                    textureIndex++
+                }
+
                 is BufferTexture -> {
                     shader.uniform(uniform, textureIndex)
                     shader.textureBindings[textureIndex] = value

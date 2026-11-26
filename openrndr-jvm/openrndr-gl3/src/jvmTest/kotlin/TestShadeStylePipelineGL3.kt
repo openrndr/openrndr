@@ -97,6 +97,58 @@ class TestShadeStylePipelineGL3 : AbstractApplicationTestFixture() {
     }
 
     @Test
+    fun `filters bind array texture parameters to their shader`() {
+        val layers = arrayTexture(4, 4, 3, ColorFormat.RGBa, ColorType.FLOAT32)
+        val colors = listOf(ColorRGBa(0.25, 0.0, 0.0, 1.0), ColorRGBa(0.0, 0.5, 0.0, 1.0), ColorRGBa(0.0, 0.0, 0.75, 1.0))
+        val target = renderTarget(4, 4, 1.0) { depthBuffer() }
+        for (layer in colors.indices) {
+            target.detachColorAttachments()
+            target.attach(layers, layer)
+            program.drawer.isolatedWithTarget(target) {
+                ortho(target)
+                clear(ColorRGBa.BLACK)
+                depthWrite = true
+                depthTestPass = DepthTestPass.LESS
+                fill = colors[layer]
+                stroke = null
+                rectangle(0.0, 0.0, 4.0, 4.0)
+                // the depth buffer rejects the second rectangle at the same depth
+                fill = ColorRGBa.WHITE
+                rectangle(0.0, 0.0, 4.0, 4.0)
+            }
+        }
+        target.detachColorAttachments()
+        target.destroy()
+
+        val shader = filterShaderFromCode(
+            """
+            #ifdef GL_ES
+            precision highp float;
+            precision highp sampler2DArray;
+            #endif
+            in vec2 v_texCoord0;
+            uniform sampler2D tex0;
+            uniform sampler2DArray layers;
+            uniform int layer;
+            out vec4 o_color;
+            void main() { o_color = texture(layers, vec3(v_texCoord0, float(layer))); }
+            """.trimIndent(), "array-texture-filter"
+        )
+        val filter = Filter(shader)
+        filter.parameters["layers"] = layers
+        val input = colorBuffer(4, 4, type = ColorType.FLOAT32)
+        val output = colorBuffer(4, 4, type = ColorType.FLOAT32)
+        for ((layer, color) in colors.withIndex()) {
+            filter.parameters["layer"] = layer
+            filter.apply(input, output)
+            assertColor(color.toVector4(), pixels(output).color(4, 1, 1), "layer $layer")
+        }
+        filter.destroy()
+        listOf(input, output).forEach { it.destroy() }
+        layers.destroy()
+    }
+
+    @Test
     fun `shade style filters keep their padding and reuse their render target`() {
         val input = colorBuffer(8, 8, type = ColorType.FLOAT32)
         val target = colorBuffer(8, 8, type = ColorType.FLOAT32)
