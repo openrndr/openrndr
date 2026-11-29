@@ -41,6 +41,20 @@ class TestGpuBuffersGL3 : AbstractApplicationTestFixture() {
     }
 
     @Test
+    fun `shader storage buffers are cleared`() {
+        if (!compute) return
+        // larger than the chunks that are uploaded on GLES
+        val count = 20_000
+        val buffer = floats(count)
+        buffer.write(FloatArray(count) { 1.0f })
+        buffer.clear()
+        val result = FloatArray(count)
+        buffer.read(result)
+        assertTrue(result.all { it == 0.0f })
+        buffer.destroy()
+    }
+
+    @Test
     fun `shader storage buffers are copied on the GPU`() {
         if (!compute) return
         val source = floats(4)

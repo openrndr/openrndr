@@ -20,6 +20,9 @@ expect interface ShaderStorageBuffer : AutoCloseable {
      */
     val shadow: ShaderStorageBufferShadow
 
+    /**
+     * Sets every byte of the buffer to zero
+     */
     fun clear()
     fun destroy()
 

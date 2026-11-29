@@ -49,7 +49,18 @@ data class ShaderStorageBufferGL43(
             }
 
             DriverTypeGL.GLES -> {
-                error("not supported")
+                // GLES has no glClearBufferData, zeros are uploaded in chunks instead
+                glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer)
+                var offset = 0
+                while (offset < format.size) {
+                    val length = minOf(zeros.capacity(), format.size - offset)
+                    val chunk = zeros.duplicate()
+                    chunk.limit(length)
+                    glBufferSubData(GL_SHADER_STORAGE_BUFFER, offset.toLong(), chunk)
+                    offset += length
+                }
+                debugGLErrors()
+                glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0)
             }
         }
     }
@@ -242,6 +253,9 @@ data class ShaderStorageBufferGL43(
     }
 
     companion object {
+        /** the zeros that [clear] uploads on GLES */
+        private val zeros: ByteBuffer by lazy { ByteBuffer.allocateDirect(64 * 1024) }
+
         fun create(format: ShaderStorageFormat, session: Session?): ShaderStorageBufferGL43 {
             val ssbo = glGenBuffers()
             glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo)
