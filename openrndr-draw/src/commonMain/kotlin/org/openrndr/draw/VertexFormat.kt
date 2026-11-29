@@ -146,51 +146,60 @@ class VertexFormat(val alignment: BufferAlignment = BufferAlignment.NONE) {
     }
 
     /**
-     * Evaluates if the vertex format adheres to the `std430` memory layout rules.
-     *
-     * The `std430` layout requires proper alignment of each data type based on its size and characteristics.
-     * It ensures that:
-     * - The alignment of each item within the layout matches the specified alignment for its type.
-     * - The vertex size respects the maximum alignment of all items.
-     *
-     * The determination involves validating the alignment of offsets for each item in `items` based on their type
-     * and verifying that `size` is aligned with the computed `maxAlign` value.
-     *
-     * The alignment rules are derived as follows:
-     * - Matrices (`MATRIX33_FLOAT32`, `MATRIX44_FLOAT32`, `MATRIX22_FLOAT32`) and 4-component vector types
-     *   (`VECTOR4_UINT32`, `VECTOR4_FLOAT32`, `VECTOR4_INT32`) have an alignment of 16 bytes.
-     * - 3-component vectors (`VECTOR3_UINT32`, `VECTOR3_FLOAT32`, `VECTOR3_INT32`) have an alignment of 16 bytes.
-     * - 2-component vectors (`VECTOR2_UINT32`, `VECTOR2_FLOAT32`, `VECTOR2_INT32`) have an alignment of 8 bytes.
-     * - Scalars (`FLOAT32`, `UINT32`, `INT32`) have an alignment of 4 bytes.
-     *
-     * If any item or the overall vertex size violates the alignment rules, the result will be `false`.
+     * Evaluates if the vertex format adheres to the `std430` memory layout rules, see [std430LayoutViolation] for
+     * the rules and for why a format does not.
      *
      * @return `true` if the vertex format satisfies the alignment constraints of the `std430` layout, otherwise `false`.
      */
     val isInStd430Layout: Boolean
-        get() {
-            var maxAlign = 4
-            vertexSizeInBytes
-            for (item in items) {
-                val alignSize = when (item.type) {
-                    MATRIX33_FLOAT32,
-                    MATRIX44_FLOAT32,
-                    MATRIX22_FLOAT32,
-                    VECTOR4_UINT32, VECTOR4_FLOAT32, VECTOR4_INT32,
-                    VECTOR3_UINT32, VECTOR3_FLOAT32, VECTOR3_INT32 -> 16
-                    VECTOR2_UINT32, VECTOR2_FLOAT32, VECTOR2_INT32 -> 8
-                    FLOAT32, UINT32, INT32 -> 4
-                    else -> error("unsupported item type ${item.type}")
-                }
-                maxAlign = alignSize
-                val aligned = item.offset.mod(alignSize) == 0
-                if (!aligned) {
-                    return false
-                }
-            }
+        get() = std430LayoutViolation() == null
 
-            return size.mod(maxAlign) == 0
+    /**
+     * Describes why the vertex format does not adhere to the `std430` memory layout rules, null when it does.
+     *
+     * Every item must lie at an offset that is a multiple of its alignment, and the vertex size must be a multiple of
+     * the largest alignment of its items. The alignments are:
+     * - Matrices (`MATRIX33_FLOAT32`, `MATRIX44_FLOAT32`, `MATRIX22_FLOAT32`) and 4-component vector types
+     *   (`VECTOR4_UINT32`, `VECTOR4_FLOAT32`, `VECTOR4_INT32`): 16 bytes.
+     * - 3-component vectors (`VECTOR3_UINT32`, `VECTOR3_FLOAT32`, `VECTOR3_INT32`): 16 bytes.
+     * - 2-component vectors (`VECTOR2_UINT32`, `VECTOR2_FLOAT32`, `VECTOR2_INT32`): 8 bytes.
+     * - Scalars (`FLOAT32`, `UINT32`, `INT32`): 4 bytes.
+     * - Padding added with [padding]: 1 byte.
+     *
+     * Other types have no `std430` equivalent. A format created with [BufferAlignment.STD430] is padded to follow
+     * these rules.
+     */
+    fun std430LayoutViolation(): String? {
+        var maxAlign = 4
+        for (item in items) {
+            val alignSize = when (item.type) {
+                MATRIX33_FLOAT32,
+                MATRIX44_FLOAT32,
+                MATRIX22_FLOAT32,
+                VECTOR4_UINT32, VECTOR4_FLOAT32, VECTOR4_INT32,
+                VECTOR3_UINT32, VECTOR3_FLOAT32, VECTOR3_INT32 -> 16
+                VECTOR2_UINT32, VECTOR2_FLOAT32, VECTOR2_INT32 -> 8
+                FLOAT32, UINT32, INT32 -> 4
+                UINT8 -> if (item.attribute == "_") 1 else return "${item.attribute} (${item.type}) has no std430 equivalent"
+                else -> return "${item.attribute} (${item.type}) has no std430 equivalent"
+            }
+            maxAlign = maxOf(maxAlign, alignSize)
+            if (item.offset.mod(alignSize) != 0) {
+                val padding = alignSize - item.offset.mod(alignSize)
+                return "${item.attribute} (${item.type}) lies at offset ${item.offset}, std430 aligns it to " +
+                        "$alignSize bytes: add ${paddingSuggestion(padding)} before it"
+            }
         }
+        if (size.mod(maxAlign) != 0) {
+            val padding = maxAlign - size.mod(maxAlign)
+            return "the vertex size of $size bytes is not a multiple of $maxAlign, the largest alignment of its " +
+                    "items: add ${paddingSuggestion(padding)} at the end"
+        }
+        return null
+    }
+
+    private fun paddingSuggestion(bytes: Int) =
+        if (bytes.mod(4) == 0) "paddingFloat(${bytes / 4})" else "padding($bytes)"
 
 }
 

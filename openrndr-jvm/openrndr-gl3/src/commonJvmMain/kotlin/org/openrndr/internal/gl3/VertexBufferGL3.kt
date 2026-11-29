@@ -220,9 +220,16 @@ class VertexBufferGL3(
                 DriverVersionGL.GLES_VERSION_3_1
             )
         ) {
-
+            val version = (Driver.instance as DriverGL3).version
+            "shader storage buffer views of vertex buffers need OpenGL 4.3 or OpenGL ES 3.1, the context is " +
+                    "${version.type} ${version.versionString}"
         }
-        require(vertexFormat.isInStd430Layout) { "Vertex buffer is not according to Std 430 layout rules."}
+        vertexFormat.std430LayoutViolation()?.let { violation ->
+            throw IllegalArgumentException(
+                "the vertex format is not in std430 layout: $violation. Formats created with " +
+                        "vertexFormat(BufferAlignment.STD430) { } are padded automatically."
+            )
+        }
         val ssf = shaderStorageFormat {
             struct("Vertex_${vertexFormat.hashCode().toUInt()}", "vertex", vertexCount) {
                 for (item in vertexFormat.items) {
