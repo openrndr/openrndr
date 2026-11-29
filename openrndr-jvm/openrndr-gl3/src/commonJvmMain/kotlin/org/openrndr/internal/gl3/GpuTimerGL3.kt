@@ -7,6 +7,21 @@ import org.openrndr.internal.Driver
 private var activeTimer: GpuTimerGL3? = null
 
 /**
+ * The number of disjoint events seen. GPU_DISJOINT is a single flag of the context that is cleared when it is read, so
+ * every timer reads it through [pollDisjoint] and compares counts: a timer that read it itself would miss the events
+ * that other timers cleared.
+ */
+private var disjointEvents = 0L
+
+/** reads and clears GPU_DISJOINT, returns the number of disjoint events seen so far */
+private fun pollDisjoint(): Long {
+    if (glGetInteger(GL_GPU_DISJOINT_EXT) != 0) {
+        disjointEvents++
+    }
+    return disjointEvents
+}
+
+/**
  * A [GpuTimer] that measures with time elapsed queries. It cycles through [queryCount] queries so that it never
  * waits for the result of a measurement: when all of them are still pending, the oldest measurement is lost.
  */
@@ -16,6 +31,9 @@ class GpuTimerGL3(override val isSupported: Boolean, private val disjointQueries
 
     /** the queries that have ended and whose results have not been read, oldest first */
     private val pending = ArrayDeque<Int>()
+
+    /** the number of disjoint events seen when the measurement of each query began */
+    private val disjointEventsAtBegin = LongArray(queryCount)
     private var next = 0
     private var running = false
     private var destroyed = false
@@ -38,8 +56,8 @@ class GpuTimerGL3(override val isSupported: Boolean, private val disjointQueries
         pending.remove(query)
         next = (next + 1) % queryCount
         if (disjointQueries) {
-            // reading GPU_DISJOINT clears it, a disjoint event from before this measurement does not count
-            glGetInteger(GL_GPU_DISJOINT_EXT)
+            // a disjoint event from before this measurement does not count
+            disjointEventsAtBegin[queries.indexOf(query)] = pollDisjoint()
         }
         glBeginQuery(GL_TIME_ELAPSED, query)
         debugGLErrors { "failed to begin a time elapsed query" }
@@ -64,8 +82,11 @@ class GpuTimerGL3(override val isSupported: Boolean, private val disjointQueries
             if (glGetQueryObjectui(query, GL_QUERY_RESULT_AVAILABLE) == 0) return
             val elapsed = glGetQueryObjectui64(query, GL_QUERY_RESULT)
             pending.removeFirst()
-            // after a disjoint event, such as a change of the GPU clock, the results that are available are unreliable
-            if (!disjointQueries || glGetInteger(GL_GPU_DISJOINT_EXT) == 0) {
+            // after a disjoint event since the measurement began, such as a change of the GPU clock, the result is
+            // unreliable
+            val disjoint = disjointQueries && pollDisjoint() != disjointEventsAtBegin[queries.indexOf(query)]
+            // a negative time, an unsigned result of 2^63 nanoseconds or more, is not a measurement
+            if (!disjoint && elapsed >= 0L) {
                 elapsedNanoseconds = elapsed
             }
         }
