@@ -1746,6 +1746,15 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         glFinish()
     }
 
+    override fun memoryBarrier(barriers: Set<MemoryBarrier>) = memoryBarrierGL3(barriers)
+
+    override fun createGpuTimer(): GpuTimer = GpuTimerGL3.create()
+
+    /** the extensions of the context */
+    val extensions: Set<String> by lazy {
+        (0 until glGetInteger(GL_NUM_EXTENSIONS)).mapNotNull { glGetStringi(GL_EXTENSIONS, it) }.toSet()
+    }
+
     /**
      * Deletes the VAOs whose keys match [predicate], those of other contexts when that context is next used
      */

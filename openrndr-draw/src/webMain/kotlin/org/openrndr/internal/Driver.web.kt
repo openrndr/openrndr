@@ -218,6 +218,8 @@ actual interface Driver {
      * waits for all drawing to complete
      */
     actual fun finish()
+    actual fun memoryBarrier(barriers: Set<MemoryBarrier>)
+    actual fun createGpuTimer(): GpuTimer
     actual fun internalShaderResource(resourceId: String): String
 
     actual fun shaderConfiguration(type: ShaderType): String

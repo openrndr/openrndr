@@ -69,5 +69,6 @@ actual abstract class VertexBuffer : AutoCloseable {
         byteLength: Int
     )
 
-    abstract fun shaderStorageBufferView(): ShaderStorageBuffer
+    actual abstract fun shaderStorageBufferView(): ShaderStorageBuffer
+    actual abstract fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int)
 }

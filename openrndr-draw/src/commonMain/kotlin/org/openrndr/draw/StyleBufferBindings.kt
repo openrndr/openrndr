@@ -17,9 +17,12 @@ interface StyleBufferBindings {
         buffers[name] = "IndexBuffer${buffer.type.name}"
     }
 
-//    fun buffer(name: String, buffer: VertexBuffer) {
-//
-//    }
+    /**
+     * Binds the vertices of [buffer] as a shader storage buffer, its vertex format must follow the std430 layout,
+     * see [VertexBuffer.shaderStorageBufferView]
+     * @since 0.5.1
+     */
+    fun buffer(name: String, buffer: VertexBuffer) = buffer(name, buffer.shaderStorageBufferView())
 
 
     @Suppress("INAPPLICABLE_JVM_NAME") // https://youtrack.jetbrains.com/issue/KT-31420

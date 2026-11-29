@@ -107,6 +107,55 @@ data class ShaderStorageBufferGL43(
         }
     }
 
+    override fun write(source: FloatArray, byteOffset: Int) {
+        val bytes = ByteBuffer.allocateDirect(source.size * 4).order(ByteOrder.nativeOrder())
+        bytes.asFloatBuffer().put(source)
+        write(bytes, byteOffset)
+    }
+
+    override fun write(source: IntArray, byteOffset: Int) {
+        val bytes = ByteBuffer.allocateDirect(source.size * 4).order(ByteOrder.nativeOrder())
+        bytes.asIntBuffer().put(source)
+        write(bytes, byteOffset)
+    }
+
+    override fun read(target: FloatArray, byteOffset: Int) {
+        readBytes(byteOffset, target.size * 4).asFloatBuffer().get(target)
+    }
+
+    override fun read(target: IntArray, byteOffset: Int) {
+        readBytes(byteOffset, target.size * 4).asIntBuffer().get(target)
+    }
+
+    /** reads [length] bytes from [offset] */
+    private fun readBytes(offset: Int, length: Int): ByteBuffer {
+        require(offset >= 0 && offset + length <= format.size) {
+            "can't read $length bytes from offset $offset, the buffer holds ${format.size} bytes"
+        }
+        val bytes = ByteBuffer.allocateDirect(length).order(ByteOrder.nativeOrder())
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, buffer)
+        debugGLErrors()
+        when (Driver.glType) {
+            DriverTypeGL.GL -> glGetBufferSubData(GL_SHADER_STORAGE_BUFFER, offset.toLong(), bytes)
+            DriverTypeGL.GLES -> {
+                val mapped = glMapBufferRange(GL_SHADER_STORAGE_BUFFER, offset.toLong(), length.toLong(), GL_MAP_READ_BIT)
+                checkGLErrors()
+                require(mapped != null)
+                bytes.put(mapped)
+                bytes.rewind()
+                glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)
+            }
+        }
+        debugGLErrors()
+        glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0)
+        return bytes
+    }
+
+    override fun copyTo(target: ShaderStorageBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) {
+        require(target is ShaderStorageBufferGL43)
+        copyBufferGL3(buffer, format.size, sourceOffset, target.buffer, target.format.size, targetOffset, sizeInBytes)
+    }
+
     /**
      * Create a byte buffer matching the format size
      * to be able to download the SSBO to the CPU.

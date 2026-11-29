@@ -55,6 +55,23 @@ expect abstract class VertexBuffer : AutoCloseable {
         byteLength: Int = source.capacity()
     )
 
+    /**
+     * A shader storage buffer that shares the memory of this vertex buffer, its vertex format must follow the std430
+     * layout, see [VertexFormat.std430LayoutViolation]
+     */
+    abstract fun shaderStorageBufferView(): ShaderStorageBuffer
+
+    /**
+     * Copies [sizeInBytes] bytes from [sourceOffset] in this vertex buffer to [targetOffset] in [target] on the GPU
+     * @since 0.5.1
+     */
+    abstract fun copyTo(
+        target: VertexBuffer,
+        sourceOffset: Int = 0,
+        targetOffset: Int = 0,
+        sizeInBytes: Int = vertexFormat.size * vertexCount - sourceOffset
+    )
+
     companion object {
         fun createDynamic(format: VertexFormat, vertexCount: Int, session: Session? = Session.active): VertexBuffer
         fun createFromFloats(format: VertexFormat, data: FloatArray, session: Session?): VertexBuffer

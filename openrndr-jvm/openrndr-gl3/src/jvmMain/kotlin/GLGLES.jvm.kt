@@ -1848,6 +1848,62 @@ actual inline fun glMemoryBarrier(barriers: Int) {
     }
 }
 
+actual inline fun glGetStringi(name: Int, index: Int): String? {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glGetStringi(name, index)
+        DriverTypeGL.GLES -> GLES.glGetStringi(name, index)
+    }
+}
+
+actual inline fun glGenQueries(): Int {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glGenQueries()
+        DriverTypeGL.GLES -> GLES.glGenQueries()
+    }
+}
+
+actual inline fun glDeleteQueries(id: Int) {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glDeleteQueries(id)
+        DriverTypeGL.GLES -> GLES.glDeleteQueries(id)
+    }
+}
+
+actual inline fun glBeginQuery(target: Int, id: Int) {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glBeginQuery(target, id)
+        DriverTypeGL.GLES -> GLES.glBeginQuery(target, id)
+    }
+}
+
+actual inline fun glEndQuery(target: Int) {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glEndQuery(target)
+        DriverTypeGL.GLES -> GLES.glEndQuery(target)
+    }
+}
+
+actual inline fun glGetQueryObjectui(id: Int, pname: Int): Int {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glGetQueryObjectui(id, pname)
+        DriverTypeGL.GLES -> GLES.glGetQueryObjectui(id, pname)
+    }
+}
+
+actual inline fun glGetQueryObjectui64(id: Int, pname: Int): Long {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glGetQueryObjectui64(id, pname)
+        DriverTypeGL.GLES -> org.lwjgl.opengles.EXTDisjointTimerQuery.glGetQueryObjectui64EXT(id, pname)
+    }
+}
+
+actual inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOffset: Long, writeOffset: Long, size: Long) {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glCopyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, size)
+        DriverTypeGL.GLES -> GLES.glCopyBufferSubData(readTarget, writeTarget, readOffset, writeOffset, size)
+    }
+}
+
 // --- [ glBindImageTexture ] ---
 actual inline fun glBindImageTexture(
     unit: Int,

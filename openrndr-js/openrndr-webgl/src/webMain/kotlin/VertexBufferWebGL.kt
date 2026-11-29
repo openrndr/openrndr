@@ -6,6 +6,8 @@ import js.typedarrays.Float32Array
 import org.openrndr.draw.*
 import org.openrndr.utils.buffer.MPPBuffer
 import web.gl.ARRAY_BUFFER
+import web.gl.COPY_READ_BUFFER
+import web.gl.COPY_WRITE_BUFFER
 import web.gl.DYNAMIC_DRAW
 import web.gl.WebGLBuffer
 import web.gl.WebGL2RenderingContext as GL
@@ -56,6 +58,26 @@ class VertexBufferWebGL(
     }
 
     private var destroyed = false
+
+    override fun shaderStorageBufferView(): ShaderStorageBuffer {
+        error("shader storage buffers are not supported by WebGL")
+    }
+
+    override fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) {
+        require(target is VertexBufferWebGL)
+        require(sourceOffset >= 0 && sizeInBytes >= 0 && sourceOffset + sizeInBytes <= vertexFormat.size * vertexCount) {
+            "can't copy $sizeInBytes bytes from offset $sourceOffset, the source holds ${vertexFormat.size * vertexCount} bytes"
+        }
+        require(targetOffset >= 0 && targetOffset + sizeInBytes <= target.vertexFormat.size * target.vertexCount) {
+            "can't copy $sizeInBytes bytes to offset $targetOffset, the target holds ${target.vertexFormat.size * target.vertexCount} bytes"
+        }
+        context.bindBuffer(COPY_READ_BUFFER, buffer)
+        context.bindBuffer(COPY_WRITE_BUFFER, target.buffer)
+        context.copyBufferSubData(COPY_READ_BUFFER, COPY_WRITE_BUFFER, sourceOffset, targetOffset, sizeInBytes)
+        context.checkErrors("VertexBufferWebGL.copyTo()")
+        context.bindBuffer(COPY_READ_BUFFER, null)
+        context.bindBuffer(COPY_WRITE_BUFFER, null)
+    }
 
     companion object {
         fun createDynamic(

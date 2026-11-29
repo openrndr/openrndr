@@ -790,6 +790,12 @@ class DriverWebGL(var context: GL) : Driver, ShareGroups {
         context.finish()
     }
 
+    // WebGL has no compute shaders or shader writes to buffers and images, there is nothing to wait for
+    override fun memoryBarrier(barriers: Set<MemoryBarrier>) {
+    }
+
+    override fun createGpuTimer(): GpuTimer = UnsupportedGpuTimer()
+
     override fun internalShaderResource(resourceId: String): String {
         return when (resourceId) {
             "filter.vert" -> {

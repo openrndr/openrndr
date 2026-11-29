@@ -33,6 +33,44 @@ expect interface ShaderStorageBuffer : AutoCloseable {
      * @return The number of elements written to the buffer.
      */
     fun put(elementOffset: Int = 0, putter: BufferWriter.() -> Unit): Int
+
+    /**
+     * Writes [source] to the buffer, starting [byteOffset] bytes into it. The values are written as they are, padding
+     * that the [format] needs must be in [source].
+     * @since 0.5.1
+     */
+    fun write(source: FloatArray, byteOffset: Int = 0)
+
+    /**
+     * Writes [source] to the buffer, starting [byteOffset] bytes into it. The values are written as they are, padding
+     * that the [format] needs must be in [source].
+     * @since 0.5.1
+     */
+    fun write(source: IntArray, byteOffset: Int = 0)
+
+    /**
+     * Reads as many values as fit in [target] from the buffer, starting [byteOffset] bytes into it
+     * @since 0.5.1
+     */
+    fun read(target: FloatArray, byteOffset: Int = 0)
+
+    /**
+     * Reads as many values as fit in [target] from the buffer, starting [byteOffset] bytes into it
+     * @since 0.5.1
+     */
+    fun read(target: IntArray, byteOffset: Int = 0)
+
+    /**
+     * Copies [sizeInBytes] bytes from [sourceOffset] in this buffer to [targetOffset] in [target] on the GPU. Use
+     * [VertexBuffer.shaderStorageBufferView] to copy between shader storage buffers and vertex buffers.
+     * @since 0.5.1
+     */
+    fun copyTo(
+        target: ShaderStorageBuffer,
+        sourceOffset: Int = 0,
+        targetOffset: Int = 0,
+        sizeInBytes: Int = format.size - sourceOffset
+    )
 }
 
 /**

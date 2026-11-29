@@ -979,6 +979,31 @@ actual inline fun glMemoryBarrier(barriers: Int) {
     GLES31.glMemoryBarrier(barriers)
 }
 
+actual inline fun glGetStringi(name: Int, index: Int): String? = GLES30.glGetStringi(name, index)
+
+actual inline fun glGenQueries(): Int {
+    val ids = IntArray(1)
+    GLES30.glGenQueries(1, ids, 0)
+    return ids[0]
+}
+
+actual inline fun glDeleteQueries(id: Int) = GLES30.glDeleteQueries(1, intArrayOf(id), 0)
+actual inline fun glBeginQuery(target: Int, id: Int) = GLES30.glBeginQuery(target, id)
+actual inline fun glEndQuery(target: Int) = GLES30.glEndQuery(target)
+
+actual inline fun glGetQueryObjectui(id: Int, pname: Int): Int {
+    val result = IntArray(1)
+    GLES30.glGetQueryObjectuiv(id, pname, result, 0)
+    return result[0]
+}
+
+// Android has no 64-bit query results, 32 bits of nanoseconds hold a little over 4 seconds
+actual inline fun glGetQueryObjectui64(id: Int, pname: Int): Long =
+    glGetQueryObjectui(id, pname).toUInt().toLong()
+
+actual inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOffset: Long, writeOffset: Long, size: Long) =
+    GLES30.glCopyBufferSubData(readTarget, writeTarget, readOffset.toInt(), writeOffset.toInt(), size.toInt())
+
 actual inline fun glBindImageTexture(
     unit: Int,
     texture: Int,

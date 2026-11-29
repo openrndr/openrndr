@@ -24,7 +24,7 @@ data class ComputeShaderGL43(
     override val useProgramUniform = Driver.capabilities.programUniform
     private var destroyed = false
 
-    override fun execute(width: Int, height: Int, depth: Int) {
+    override fun execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>) {
         (Driver.instance as DriverGL3).applyTextureBindings(textureBindings)
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo)
         checkGLErrors()
@@ -32,9 +32,7 @@ data class ComputeShaderGL43(
         checkGLErrors()
         glDispatchCompute(width, height, depth)
         checkGLErrors()
-        //glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
-        glMemoryBarrier(GL_ALL_BARRIER_BITS)
-        checkGLErrors()
+        memoryBarrierGL3(barrier)
     }
 
     override val ssbo: Int = createSSBO()

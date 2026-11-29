@@ -221,6 +221,11 @@ class DriverNullGL: Driver {
 
     }
 
+    override fun memoryBarrier(barriers: Set<MemoryBarrier>) {
+    }
+
+    override fun createGpuTimer(): GpuTimer = UnsupportedGpuTimer()
+
     override fun internalShaderResource(resourceId: String): String {
         return "mock"
     }

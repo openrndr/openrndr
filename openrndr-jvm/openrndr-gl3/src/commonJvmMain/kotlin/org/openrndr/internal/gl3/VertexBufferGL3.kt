@@ -213,6 +213,15 @@ class VertexBufferGL3(
         }
     }
 
+    override fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) {
+        require(target is VertexBufferGL3)
+        copyBufferGL3(
+            buffer, vertexFormat.size * vertexCount, sourceOffset,
+            target.buffer, target.vertexFormat.size * target.vertexCount, targetOffset,
+            sizeInBytes
+        )
+    }
+
     override fun shaderStorageBufferView(): ShaderStorageBuffer {
         require(
             (Driver.instance as DriverGL3).version.isAtLeast(

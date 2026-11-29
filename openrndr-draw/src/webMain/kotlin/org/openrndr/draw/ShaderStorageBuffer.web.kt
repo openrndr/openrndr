@@ -10,4 +10,9 @@ actual interface ShaderStorageBuffer: AutoCloseable {
         elementOffset: Int,
         putter: BufferWriter.() -> Unit
     ): Int
+    actual fun write(source: FloatArray, byteOffset: Int)
+    actual fun write(source: IntArray, byteOffset: Int)
+    actual fun read(target: FloatArray, byteOffset: Int)
+    actual fun read(target: IntArray, byteOffset: Int)
+    actual fun copyTo(target: ShaderStorageBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int)
 }

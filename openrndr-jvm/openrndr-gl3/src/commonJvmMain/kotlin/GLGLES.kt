@@ -470,6 +470,15 @@ expect inline fun glGetProgramResourceIndex(
 expect inline fun glGetProgrami(program: Int, pname: Int): Int
 expect inline fun glDispatchCompute(num_groups_x: Int, num_groups_y: Int, num_groups_z: Int)
 expect inline fun glMemoryBarrier(barriers: Int)
+expect inline fun glGetStringi(name: Int, index: Int): String?
+expect inline fun glGenQueries(): Int
+expect inline fun glDeleteQueries(id: Int)
+expect inline fun glBeginQuery(target: Int, id: Int)
+expect inline fun glEndQuery(target: Int)
+expect inline fun glGetQueryObjectui(id: Int, pname: Int): Int
+/** the 64-bit result of a query, on GLES this needs GL_EXT_disjoint_timer_query */
+expect inline fun glGetQueryObjectui64(id: Int, pname: Int): Long
+expect inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOffset: Long, writeOffset: Long, size: Long)
 expect inline fun glBindImageTexture(
     unit: Int,
     texture: Int,

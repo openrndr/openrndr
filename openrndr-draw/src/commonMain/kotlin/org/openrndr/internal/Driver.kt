@@ -466,6 +466,19 @@ expect interface Driver {
      */
     fun finish()
 
+    /**
+     * Makes the kinds of memory access in [barriers] wait for the writes of earlier compute shaders and shaders that
+     * write to images, buffers or atomic counters, see [ComputeShader.execute]
+     * @since 0.5.1
+     */
+    fun memoryBarrier(barriers: Set<MemoryBarrier>)
+
+    /**
+     * Creates a timer of the GPU, see [gpuTimer]
+     * @since 0.5.1
+     */
+    fun createGpuTimer(): GpuTimer
+
     fun internalShaderResource(resourceId: String): String
 
     /**

@@ -116,3 +116,13 @@ fun ComputeStyle.execute(width: Int = 1, height: Int = 1, depth: Int = 1) {
     cs.execute(width, height, depth)
 }
 
+/**
+ * Executes the compute style, followed by a barrier for the kinds of memory access in [barrier], see
+ * [ComputeShader.execute]
+ * @since 0.5.1
+ */
+fun ComputeStyle.execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>) {
+    val cs = computeStyleManager.shader(this, "compute-style")
+    cs.execute(width, height, depth, barrier)
+}
+

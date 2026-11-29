@@ -124,4 +124,7 @@ class VertexBufferNullGL(override val vertexFormat: VertexFormat, override val v
     override fun shaderStorageBufferView(): ShaderStorageBuffer {
         TODO("Not yet implemented")
     }
+
+    override fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) {
+    }
 }

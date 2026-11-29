@@ -18,12 +18,25 @@ interface ComputeShader : ShaderImageBindings, ShaderBufferBindings, ShaderUnifo
 
 
     /**
-     * Execute the compute shader
+     * Execute the compute shader, followed by a barrier for all kinds of memory access
      * @param width the global width
      * @param height the global height
      * @param depth the global depth
      */
-    fun execute(width: Int = 1, height: Int = 1, depth: Int = 1)
+    fun execute(width: Int = 1, height: Int = 1, depth: Int = 1) = execute(width, height, depth, MemoryBarrier.ALL)
+
+    /**
+     * Execute the compute shader
+     * @param width the global width
+     * @param height the global height
+     * @param depth the global depth
+     * @param barrier the kinds of memory access that wait for the writes of the shader. Dispatches that follow each
+     * other can pass [MemoryBarrier.NONE] and issue one [org.openrndr.internal.Driver.memoryBarrier] after the last
+     * one, but a dispatch that reads what the one before it wrote needs [MemoryBarrier.SHADER_STORAGE] or
+     * [MemoryBarrier.SHADER_IMAGE_ACCESS] between them.
+     * @since 0.5.1
+     */
+    fun execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>)
 
     /**
      * Executes the compute shader using the given dimensions specified by an IntVector3.
