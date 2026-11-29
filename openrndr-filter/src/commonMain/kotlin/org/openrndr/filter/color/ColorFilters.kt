@@ -31,7 +31,8 @@ class Delinearize : Filter1to1(filterShaderFromCode(filter_delinearize, "delinea
  */
 class HybridLogGamma : Filter1to1(filterShaderFromCode(filter_hybrid_log_gamma,"hybrid-log-gamma"))
 
-val hybridLogGamma by lazy { HybridLogGamma().apply { untrack() } }
-val delinearize by lazy { Delinearize().apply { untrack() } }
-val linearize by lazy { Linearize().apply { untrack() } }
-val copy by lazy { Copy().apply { untrack() }}
+// shared filters hold shaders, which belong to the context they were made in: there is one of each per context
+val hybridLogGamma: HybridLogGamma by perContext { HybridLogGamma().apply { untrack() } }
+val delinearize: Delinearize by perContext { Delinearize().apply { untrack() } }
+val linearize: Linearize by perContext { Linearize().apply { untrack() } }
+val copy: Copy by perContext { Copy().apply { untrack() } }
