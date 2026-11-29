@@ -1712,6 +1712,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         val current = contextID == context
         styleBlocks.remove(context)
         contextBlocks.remove(context)
+        computeStyleManagers.remove(context)
         contextStates.remove(context)?.let { state ->
             if (current) {
                 if (state.defaultVAO != 0) {

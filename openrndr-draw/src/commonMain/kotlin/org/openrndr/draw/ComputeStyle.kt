@@ -110,7 +110,15 @@ fun computeStyle(builder: ComputeStyle.() -> Unit): ComputeStyle {
     return computeStyle
 }
 
-val computeStyleManager by lazy { Driver.instance.createComputeStyleManager() }
+/**
+ * The default compute style managers by context. A compute shader belongs to the context it was created in, the
+ * driver removes the manager of a context when it destroys the context.
+ */
+val computeStyleManagers = mutableMapOf<Long, ComputeStyleManager>()
+
+/** The default compute style manager of the current context, used by [ComputeStyle.execute] */
+val computeStyleManager: ComputeStyleManager
+    get() = computeStyleManagers.getOrPut(Driver.instance.contextID) { Driver.instance.createComputeStyleManager() }
 fun ComputeStyle.execute(width: Int = 1, height: Int = 1, depth: Int = 1) {
     val cs = computeStyleManager.shader(this, "compute-style")
     cs.execute(width, height, depth)
