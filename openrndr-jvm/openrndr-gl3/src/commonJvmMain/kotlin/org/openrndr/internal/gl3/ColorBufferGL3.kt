@@ -647,7 +647,7 @@ class ColorBufferGL3(
                 this.effectiveWidth == target.width && this.effectiveHeight == target.height
             )
 
-            val rt = renderTarget(target.width, target.height) {
+            val rt = renderTarget(target.width, target.height, 1.0) {
                 arrayTexture(target, layer)
             }
             copy.apply(arrayOf(this), rt)

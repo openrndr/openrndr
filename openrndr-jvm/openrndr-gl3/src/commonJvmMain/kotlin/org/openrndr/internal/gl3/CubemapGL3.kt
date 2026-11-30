@@ -130,7 +130,7 @@ class CubemapGL3(
         val fromDiv = 1 shl fromLevel
         val toDiv = 1 shl toLevel
         for (side in CubemapSide.entries) {
-            val readTarget = renderTarget(width / fromDiv, width / fromDiv) {
+            val readTarget = renderTarget(width / fromDiv, width / fromDiv, 1.0) {
                 cubemap(this@CubemapGL3, side, fromLevel)
             } as RenderTargetGL3
 
@@ -163,7 +163,7 @@ class CubemapGL3(
         val fromDiv = 1 shl fromLevel
         val toDiv = 1 shl toLevel
         for (side in CubemapSide.entries) {
-            val readTarget = renderTarget(width / fromDiv, width / fromDiv) {
+            val readTarget = renderTarget(width / fromDiv, width / fromDiv, 1.0) {
                 cubemap(this@CubemapGL3, side, fromLevel)
                 debugGLErrors()
             } as RenderTargetGL3
@@ -198,7 +198,7 @@ class CubemapGL3(
         val fromDiv = 1 shl fromLevel
         val toDiv = 1 shl toLevel
 
-        val readTarget = renderTarget(width / fromDiv, width / fromDiv) {
+        val readTarget = renderTarget(width / fromDiv, width / fromDiv, 1.0) {
             cubemap(this@CubemapGL3, fromSide, fromLevel)
             debugGLErrors()
         } as RenderTargetGL3

@@ -140,7 +140,7 @@ class ArrayCubemapGL4(
         val toDiv = 1 shl toLevel
 
         for (side in CubemapSide.entries) {
-            val readTarget = renderTarget(width / fromDiv, width / fromDiv) {
+            val readTarget = renderTarget(width / fromDiv, width / fromDiv, 1.0) {
                 arrayCubemap(this@ArrayCubemapGL4, side, layer, fromLevel)
             } as RenderTargetGL3
 
@@ -172,7 +172,7 @@ class ArrayCubemapGL4(
         val toDiv = 1 shl toLevel
 
         for (side in CubemapSide.entries) {
-            val readTarget = renderTarget(width / fromDiv, width / fromDiv) {
+            val readTarget = renderTarget(width / fromDiv, width / fromDiv, 1.0) {
                 arrayCubemap(this@ArrayCubemapGL4, side, layer, fromLevel)
             } as RenderTargetGL3
 

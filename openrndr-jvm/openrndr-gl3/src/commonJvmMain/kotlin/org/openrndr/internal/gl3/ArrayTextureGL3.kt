@@ -84,7 +84,7 @@ class ArrayTextureGL3(
 
                 @Suppress("SpellCheckingInspection") val lwidth = (width / 2.0.pow(level.toDouble())).toInt()
                 @Suppress("SpellCheckingInspection") val lheight = (height / 2.0.pow(level.toDouble())).toInt()
-                val writeTarget = renderTarget(lwidth, lheight) {
+                val writeTarget = renderTarget(lwidth, lheight, 1.0) {
                     this.arrayTexture(this@ArrayTextureGL3, layer, level)
                 } as RenderTargetGL3
 
@@ -146,7 +146,7 @@ class ArrayTextureGL3(
         if (target.multisample == BufferMultisample.Disabled) {
             val fromDiv = 1 shl fromLevel
             val toDiv = 1 shl toLevel
-            val readTarget = renderTarget(width / fromDiv, height / fromDiv) {
+            val readTarget = renderTarget(width / fromDiv, height / fromDiv, 1.0) {
                 arrayTexture(this@ArrayTextureGL3, layer, fromLevel)
             } as RenderTargetGL3
 
@@ -169,7 +169,7 @@ class ArrayTextureGL3(
     override fun copyTo(layer: Int, target: ArrayTexture, targetLayer: Int, fromLevel: Int, toLevel: Int) {
         val fromDiv = 1 shl fromLevel
         val toDiv = 1 shl toLevel
-        val readTarget = renderTarget(width / fromDiv, height / fromDiv) {
+        val readTarget = renderTarget(width / fromDiv, height / fromDiv, 1.0) {
             arrayTexture(this@ArrayTextureGL3, layer, fromLevel)
         } as RenderTargetGL3
 

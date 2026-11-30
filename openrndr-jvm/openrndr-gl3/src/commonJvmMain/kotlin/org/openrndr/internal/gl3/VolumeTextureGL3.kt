@@ -219,7 +219,7 @@ class VolumeTextureGL3(
         if (target.multisample == BufferMultisample.Disabled) {
             val fromDiv = 1 shl fromLevel
             val toDiv = 1 shl toLevel
-            val readTarget = renderTarget(width / fromDiv, height / fromDiv) {
+            val readTarget = renderTarget(width / fromDiv, height / fromDiv, 1.0) {
                 volumeTexture(this@VolumeTextureGL3, layer, fromLevel)
             } as RenderTargetGL3
 
