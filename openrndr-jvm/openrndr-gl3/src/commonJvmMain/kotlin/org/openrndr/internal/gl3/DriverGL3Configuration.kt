@@ -125,6 +125,13 @@ object DriverGL3Configuration {
     val profile by lazy { Platform.property("org.openrndr.gl3.profile") == "true" }
 
     /**
+     * Is the GPU time of each shader measured while profiling? Pass `-Dorg.openrndr.gl3.profile_gpu_time=true`, which
+     * turns on profiling too, see [org.openrndr.draw.GpuProfile.gpuTime]. Default is false.
+     * @since openrndr 0.5.1
+     */
+    val profileGpuTime by lazy { Platform.property("org.openrndr.gl3.profile_gpu_time") == "true" }
+
+    /**
      * The directory the source of every shader program is written to when it is made, as `<name>-<hash>.<stage>`,
      * from `-Dorg.openrndr.gl3.shader_dump_directory=<directory>`. Default is null: sources are not written.
      * @since openrndr 0.5.1

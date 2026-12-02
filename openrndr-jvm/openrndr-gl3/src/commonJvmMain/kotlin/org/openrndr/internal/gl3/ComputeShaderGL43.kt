@@ -32,11 +32,11 @@ data class ComputeShaderGL43(
         checkGLErrors()
         glUseProgram(this.programObject)
         checkGLErrors()
-        val grouped = driver.beginProfiled(profileCounters, name, dispatch = true)
+        val profiled = driver.beginProfiled(profileCounters, name, dispatch = true)
         glDispatchCompute(width, height, depth)
         checkGLErrors()
         memoryBarrierGL3(barrier)
-        driver.endProfiled(grouped)
+        driver.endProfiled(profiled)
     }
 
     override val ssbo: Int = createSSBO()

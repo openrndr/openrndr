@@ -1904,6 +1904,20 @@ actual inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOff
     }
 }
 
+actual inline fun glQueryCounter(id: Int, target: Int) {
+    when (driverType) {
+        DriverTypeGL.GL -> GL.glQueryCounter(id, target)
+        DriverTypeGL.GLES -> org.lwjgl.opengles.EXTDisjointTimerQuery.glQueryCounterEXT(id, target)
+    }
+}
+
+actual inline fun glGetQueryi(target: Int, pname: Int): Int {
+    return when (driverType) {
+        DriverTypeGL.GL -> GL.glGetQueryi(target, pname)
+        DriverTypeGL.GLES -> org.lwjgl.opengles.EXTDisjointTimerQuery.glGetQueryiEXT(target, pname)
+    }
+}
+
 // on GLES the KHR_debug functions are used, contexts before GLES 3.2 have them as an extension
 actual inline fun glPushDebugGroup(source: Int, id: Int, message: String) {
     when (driverType) {

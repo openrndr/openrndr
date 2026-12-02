@@ -11,10 +11,10 @@ private var activeTimer: GpuTimerGL3? = null
  * every timer reads it through [pollDisjoint] and compares counts: a timer that read it itself would miss the events
  * that other timers cleared.
  */
-private var disjointEvents = 0L
+internal var disjointEvents = 0L
 
 /** reads and clears GPU_DISJOINT, returns the number of disjoint events seen so far */
-private fun pollDisjoint(): Long {
+internal fun pollDisjoint(): Long {
     if (glGetInteger(GL_GPU_DISJOINT_EXT) != 0) {
         disjointEvents++
     }

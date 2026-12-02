@@ -75,6 +75,31 @@ class TestGpuProfileGL3 : AbstractApplicationTestFixture() {
     }
 
     @Test
+    fun `the GPU time of a named compute style is measured`() {
+        if (!compute) return
+        GpuProfile.gpuTime = true
+        try {
+            val buffer = shaderStorageBuffer(shaderStorageFormat { primitive("values", BufferPrimitiveType.FLOAT32, 1024) })
+            val style = computeStyle {
+                name = "test-profile-timed"
+                computeTransform = "uint i = gl_GlobalInvocationID.x; b_values.values[i] = sin(b_values.values[i]);"
+                buffer("values", buffer)
+            }
+            repeat(8) { style.execute(1024, 1, 1, setOf(MemoryBarrier.SHADER_STORAGE)) }
+            Driver.instance.finish()
+            // results are read when the next measurement begins
+            style.execute(1024, 1, 1)
+            val counters = GpuProfile.byName.getValue("test-profile-timed")
+            assertEquals(9, counters.dispatches)
+            assertTrue(counters.timedRuns in 1..8, "timed runs: ${counters.timedRuns}")
+            assertTrue("gpu µs/runs" in GpuProfile.report())
+            buffer.destroy()
+        } finally {
+            GpuProfile.gpuTime = false
+        }
+    }
+
+    @Test
     fun `nothing is counted when profiling is off`() {
         GpuProfile.enabled = false
         val target = renderTarget(16, 16, 1.0) { colorBuffer() }

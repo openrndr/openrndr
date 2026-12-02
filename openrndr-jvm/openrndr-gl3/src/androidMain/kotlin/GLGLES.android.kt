@@ -1004,6 +1004,11 @@ actual inline fun glGetQueryObjectui64(id: Int, pname: Int): Long =
 actual inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOffset: Long, writeOffset: Long, size: Long) =
     GLES30.glCopyBufferSubData(readTarget, writeTarget, readOffset.toInt(), writeOffset.toInt(), size.toInt())
 
+// Android has no timestamp queries, GL_EXT_disjoint_timer_query is not in its bindings
+actual inline fun glQueryCounter(id: Int, target: Int): Unit = error("timestamp queries are not supported on Android")
+
+actual inline fun glGetQueryi(target: Int, pname: Int): Int = 0
+
 actual inline fun glPushDebugGroup(source: Int, id: Int, message: String) =
     GLES31Ext.glPushDebugGroupKHR(source, id, message.length, message)
 

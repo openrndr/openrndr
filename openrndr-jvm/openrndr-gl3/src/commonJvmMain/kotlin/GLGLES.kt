@@ -479,6 +479,9 @@ expect inline fun glGetQueryObjectui(id: Int, pname: Int): Int
 /** the 64-bit result of a query, on GLES this needs GL_EXT_disjoint_timer_query */
 expect inline fun glGetQueryObjectui64(id: Int, pname: Int): Long
 expect inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOffset: Long, writeOffset: Long, size: Long)
+/** timestamp queries, on GLES these need GL_EXT_disjoint_timer_query */
+expect inline fun glQueryCounter(id: Int, target: Int)
+expect inline fun glGetQueryi(target: Int, pname: Int): Int
 /** debug groups and labels, these need OpenGL 4.3 or GL_KHR_debug */
 expect inline fun glPushDebugGroup(source: Int, id: Int, message: String)
 expect inline fun glPopDebugGroup()
