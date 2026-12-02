@@ -75,7 +75,7 @@ $this"""
                             tesCode = tesGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_EVALUATION),
                             gsCode = gsGenerator?.invoke(structure)?.prependConfig(ShaderType.GEOMETRY),
                             fsCode = fsGenerator(structure).prependConfig(ShaderType.FRAGMENT),
-                            name = "shade-style-custom:$name-${structure.hashCode()}",
+                            name = shadeStyle.name?.let { "$it:$name" } ?: "shade-style-custom:$name-${structure.hashCode()}",
                             session = Session.root
                         )
                     } catch (e: Throwable) {

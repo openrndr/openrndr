@@ -118,7 +118,7 @@ ${structure.computePreamble}
 void main() {
 ${structure.computeTransform.prependIndent("    ")}
 }"""
-            val computeShader = Driver.instance.createComputeShader(code, name)
+            val computeShader = Driver.instance.createComputeShader(code, computeStyle.name ?: name)
             logger.debug { "created compute shader '$name', ${computeShader} " }
             computeShader
         }

@@ -117,6 +117,22 @@ object DriverGL3Configuration {
         Platform.property("org.openrndr.gl3.cache_buffer_bindings") != "false"
     }
 
+    /**
+     * Is profiling turned on? Pass `-Dorg.openrndr.gl3.profile=true` to count the work of each shader and put it in
+     * debug groups, see [org.openrndr.draw.GpuProfile]. Default is false.
+     * @since openrndr 0.5.1
+     */
+    val profile by lazy { Platform.property("org.openrndr.gl3.profile") == "true" }
+
+    /**
+     * The directory the source of every shader program is written to when it is made, as `<name>-<hash>.<stage>`,
+     * from `-Dorg.openrndr.gl3.shader_dump_directory=<directory>`. Default is null: sources are not written.
+     * @since openrndr 0.5.1
+     */
+    val shaderDumpDirectory: File? by lazy {
+        Platform.property("org.openrndr.gl3.shader_dump_directory")?.let { File(it).apply { mkdirs() } }
+    }
+
     val useBackBufferExtension by lazy {
         when (driverType) {
             DriverTypeGL.GL -> false

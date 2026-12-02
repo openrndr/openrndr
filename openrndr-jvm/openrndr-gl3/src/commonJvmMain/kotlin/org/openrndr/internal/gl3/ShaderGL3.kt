@@ -116,7 +116,8 @@ class ShaderGL3(
     private var destroyed = false
     private var running = false
     override var uniforms: MutableMap<String, Int> = hashMapOf()
-    override val uniformCache = UniformValueCache()
+    override val uniformCache = UniformValueCache(name)
+    override val profileCounters by lazy(LazyThreadSafetyMode.NONE) { GpuProfile.counters(name) }
     private var attributes: MutableMap<String, Int> = hashMapOf()
     private var blockBindings = hashMapOf<String, Int>()
     private val blocks: MutableMap<String, Int> = hashMapOf()

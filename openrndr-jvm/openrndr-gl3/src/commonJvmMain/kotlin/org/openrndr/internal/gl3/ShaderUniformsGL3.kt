@@ -27,6 +27,9 @@ interface ShaderUniformsGL3 : ShaderUniforms {
 
     val useProgramUniform: Boolean
 
+    /** the counts of the work of this shader while profiling, see [org.openrndr.draw.GpuProfile] */
+    val profileCounters: org.openrndr.draw.GpuProfile.Counters
+
     fun uniformIndex(uniform: String, query: Boolean = false): Int =
         uniforms.getOrPut(uniform) {
             val location = glGetUniformLocation(programObject, uniform)

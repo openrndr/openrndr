@@ -176,9 +176,9 @@ internal class ContextState {
 
     /**
      * Binds [buffer], the name of the buffer of [owner], to the binding point [index] of [target] unless it is bound
-     * there already, see [DriverGL3Configuration.cacheBufferBindings]
+     * there already, see [DriverGL3Configuration.cacheBufferBindings]. Returns true when it was bound.
      */
-    fun bindBufferBase(target: Int, index: Int, owner: Any, buffer: Int) {
+    fun bindBufferBase(target: Int, index: Int, owner: Any, buffer: Int): Boolean {
         val bindings = when (target) {
             GL_SHADER_STORAGE_BUFFER -> {
                 if (index >= shaderStorageBindings.size) {
@@ -198,7 +198,9 @@ internal class ContextState {
             glBindBufferBase(target, index, buffer)
             debugGLErrors()
             bindings[index] = owner
+            return true
         }
+        return false
     }
 }
 
@@ -370,12 +372,14 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
             }
         }
 
+        val grouped = beginProfiled(shader.profileCounters, shader.name, dispatch = false)
         glMultiDrawArraysIndirect(
             drawPrimitive.glType(),
             commandBufferIndex.toLong() * DRAW_ARRAYS_INDIRECT_COMMAND_SIZE,
             commandCount,
             DRAW_ARRAYS_INDIRECT_COMMAND_SIZE
         )
+        endProfiled(grouped)
 
         debugGLErrors {
             when (it) {
@@ -422,6 +426,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         }
 
         (indexBuffer as IndexBufferGL3).bind()
+        val grouped = beginProfiled(shader.profileCounters, shader.name, dispatch = false)
         glMultiDrawElementsIndirect(
             primitiveType.glType(),
             indexBuffer.type.glType(),
@@ -429,6 +434,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
             commandCount,
             DRAW_ELEMENTS_INDIRECT_COMMAND_SIZE
         )
+        endProfiled(grouped)
 
         debugGLErrors {
             when (it) {
@@ -486,7 +492,15 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
 
     fun applyTextureBindings(bindings: TextureBindings) = applyTextureBindings(bindings, contextState())
 
-    private fun applyTextureBindings(bindings: TextureBindings, state: ContextState) {
+    /** applies [bindings], counting the binds in [counters] while profiling */
+    internal fun applyTextureBindings(bindings: TextureBindings, counters: GpuProfile.Counters) =
+        applyTextureBindings(bindings, contextState(), counters)
+
+    private fun applyTextureBindings(
+        bindings: TextureBindings,
+        state: ContextState,
+        counters: GpuProfile.Counters? = null
+    ) {
         debugGLErrors { "Pre-existing error" }
         val cachedTextureBindings = state.cachedTextureBindings
         val binding = bindings.binding
@@ -518,6 +532,9 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
                 glBindTexture(target, name)
                 debugGLErrors { "Failed to bind $texture to unit $i" }
                 cachedTextureBindings[i] = resourceId
+                if (counters != null && GpuProfile.enabled) counters.textureBinds++
+            } else if (counters != null && GpuProfile.enabled) {
+                counters.textureBindsSkipped++
             }
         }
     }
@@ -793,6 +810,49 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
 
     init {
         logger.traceIfEnabled { "initializing DriverGL3" }
+        if (DriverGL3Configuration.profile) {
+            GpuProfile.enabled = true
+        }
+    }
+
+    /** can programs be labelled and work be put in debug groups? */
+    internal val debugLabels: Boolean by lazy {
+        (version.type == DriverTypeGL.GL && version >= DriverVersionGL.GL_VERSION_4_3) || "GL_KHR_debug" in extensions
+    }
+
+    /**
+     * Counts a dispatch or draw of the shader named [name] in [counters] and opens a debug group named after it, while
+     * profiling. Returns true when a group was opened, which [endProfiled] closes.
+     */
+    internal fun beginProfiled(counters: GpuProfile.Counters, name: String, dispatch: Boolean): Boolean {
+        if (!GpuProfile.enabled) return false
+        if (dispatch) counters.dispatches++ else counters.draws++
+        if (!debugLabels) return false
+        glPushDebugGroup(GL_DEBUG_SOURCE_APPLICATION, 0, name)
+        return true
+    }
+
+    /** closes the debug group [beginProfiled] opened */
+    internal fun endProfiled(grouped: Boolean) {
+        if (grouped) glPopDebugGroup()
+    }
+
+    /** labels [program] with [name] while profiling, and writes [sources] when shaders are dumped */
+    private fun registerProgram(program: Int, name: String, sources: List<Pair<String, String?>>) {
+        if (GpuProfile.enabled && debugLabels) {
+            glObjectLabel(GL_PROGRAM, program, name)
+            debugGLErrors()
+        }
+        val directory = DriverGL3Configuration.shaderDumpDirectory ?: return
+        val base = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
+        val hash = sources.joinToString("") { it.second ?: "" }.hashCode().toUInt().toString(16)
+        for ((stage, code) in sources) {
+            if (code == null) continue
+            val file = java.io.File(directory, "$base-$hash.$stage")
+            if (!file.exists()) {
+                file.writeText(code)
+            }
+        }
     }
 
     private var fontImageMapManagerInstance: FontImageMapManager? = null
@@ -902,13 +962,20 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
                 fragmentShader,
                 name,
                 session
-            )
+            ).also {
+                registerProgram(
+                    it.programObject, name,
+                    listOf("vert" to vsCode, "tesc" to tcsCode, "tese" to tesCode, "geom" to gsCode, "frag" to fsCode)
+                )
+            }
         }
     }
 
     override fun createComputeShader(code: String, name: String, session: Session?): ComputeShader {
         version.require(DriverVersionGL.GL_VERSION_4_3)
-        return ComputeShaderGL43.createFromCode(code, name)
+        return ComputeShaderGL43.createFromCode(code, name).also {
+            registerProgram(it.programObject, name, listOf("comp" to code))
+        }
     }
 
     override fun createAtomicCounterBuffer(counterCount: Int, session: Session?): AtomicCounterBuffer {
@@ -1121,7 +1188,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
 
         val context = contextID
         val state = contextState(context)
-        applyTextureBindings(shader.textureBindings, state)
+        applyTextureBindings(shader.textureBindings, state, (shader as ShaderGL3).profileCounters)
         debugGLErrors {
             "an error occurred while applying texture bindings to the shader: $it"
         }
@@ -1143,7 +1210,9 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
             }
         }
 
+        val grouped = beginProfiled(shader.profileCounters, shader.name, dispatch = false)
         glDrawArrays(drawPrimitive.glType(), vertexOffset, vertexCount)
+        endProfiled(grouped)
 
         debugGLErrors {
             when (it) {
@@ -1170,7 +1239,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         indexBuffer as IndexBufferGL3
         val context = contextID
         val state = contextState(context)
-        applyTextureBindings(shader.textureBindings, state)
+        applyTextureBindings(shader.textureBindings, state, (shader as ShaderGL3).profileCounters)
         if (drawPrimitive == DrawPrimitive.PATCHES) {
             if (Driver.glVersion >= DriverVersionGL.GL_VERSION_4_1) {
                 glPatchParameteri(GL_PATCH_VERTICES, verticesPerPatch)
@@ -1189,7 +1258,9 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         indexBuffer.bind()
 
 
+        val grouped = beginProfiled(shader.profileCounters, shader.name, dispatch = false)
         glDrawElements(drawPrimitive.glType(), indexCount, indexBuffer.type.glType(), indexOffset.toLong())
+        endProfiled(grouped)
 
 
         debugGLErrors {
@@ -1222,7 +1293,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         }
         val context = contextID
         val state = contextState(context)
-        applyTextureBindings(shader.textureBindings, state)
+        applyTextureBindings(shader.textureBindings, state, (shader as ShaderGL3).profileCounters)
 
         if (drawPrimitive == DrawPrimitive.PATCHES) {
             if (Driver.glVersion >= DriverVersionGL.GL_VERSION_4_1) {
@@ -1237,6 +1308,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         glBindVertexArray(vao)
         debugGLErrors()
 
+        val grouped = beginProfiled((shader as ShaderGL3).profileCounters, shader.name, dispatch = false)
         if (instanceOffset == 0) {
             glDrawArraysInstanced(drawPrimitive.glType(), vertexOffset, vertexCount, instanceCount)
         } else {
@@ -1248,6 +1320,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
                 instanceOffset
             )
         }
+        endProfiled(grouped)
 
         debugGLErrors {
             when (it) {
@@ -1276,7 +1349,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
     ) {
         val context = contextID
         val state = contextState(context)
-        applyTextureBindings(shader.textureBindings, state)
+        applyTextureBindings(shader.textureBindings, state, (shader as ShaderGL3).profileCounters)
         require(instanceOffset == 0 || (Driver.glVersion >= DriverVersionGL.GL_VERSION_4_2 && Driver.glVersion.type == DriverTypeGL.GL)) {
             "non-zero instance offsets require OpenGL 4.2 (current config: ${Driver.glVersion.versionString})"
         }
@@ -1295,6 +1368,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
         indexBuffer as IndexBufferGL3
         indexBuffer.bind()
 
+        val grouped = beginProfiled((shader as ShaderGL3).profileCounters, shader.name, dispatch = false)
         if (instanceOffset == 0) {
             glDrawElementsInstanced(
                 drawPrimitive.glType(),
@@ -1313,6 +1387,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
                 instanceOffset
             )
         }
+        endProfiled(grouped)
 
         debugGLErrors {
             when (it) {

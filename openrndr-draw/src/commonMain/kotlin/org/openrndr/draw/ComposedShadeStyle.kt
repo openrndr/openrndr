@@ -118,6 +118,10 @@ class ComposedShadeStyle(val members: List<ShadeStyle>) : ShadeStyle() {
 
     override val imageValues: MutableMap<String, Array<out ImageBinding>> = NamespacedValues(members) { it.imageValues }
 
+    /** the name given to this composition, or the names of its members joined by `+` */
+    override var name: String? = null
+        get() = field ?: members.mapNotNull { it.name }.joinToString("+").ifEmpty { null }
+
     /** the structure versions of the members when the composition was last updated */
     private val memberVersions = LongArray(members.size) { -1L }
 

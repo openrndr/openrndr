@@ -62,13 +62,21 @@ interface ShaderBufferBindingsGL3 : ShaderBufferBindings, ShaderUniformsGL3 {
         }
     }
 
+    /** counts a buffer bind, or a skipped one when not [bound], while profiling */
+    private fun countBind(bound: Boolean) {
+        if (GpuProfile.enabled) {
+            if (bound) profileCounters.bufferBinds++ else profileCounters.bufferBindsSkipped++
+        }
+    }
+
     override fun buffer(name: String, indexBuffer: IndexBuffer) {
         require(ssbo != -1)
         val bindingIndex = shaderStorageBindingIndex(name)
         if (bindingIndex != -1) {
             indexBuffer as IndexBufferGL3
-            (Driver.instance as DriverGL3).contextState()
+            val bound = (Driver.instance as DriverGL3).contextState()
                 .bindBufferBase(GL_SHADER_STORAGE_BUFFER, bindingIndex, indexBuffer, indexBuffer.buffer)
+            countBind(bound)
         }
     }
 
@@ -77,8 +85,9 @@ interface ShaderBufferBindingsGL3 : ShaderBufferBindings, ShaderUniformsGL3 {
         val bindingIndex = shaderStorageBindingIndex(name)
         if (bindingIndex != -1) {
             shaderStorageBuffer as ShaderStorageBufferGL43
-            (Driver.instance as DriverGL3).contextState()
+            val bound = (Driver.instance as DriverGL3).contextState()
                 .bindBufferBase(GL_SHADER_STORAGE_BUFFER, bindingIndex, shaderStorageBuffer, shaderStorageBuffer.buffer)
+            countBind(bound)
         }
     }
 
@@ -128,8 +137,9 @@ interface ShaderBufferBindingsGL3 : ShaderBufferBindings, ShaderUniformsGL3 {
         val bindingIndex = atomicCounterBindingIndex(name)
         if (bindingIndex != -1) {
             counterBuffer as AtomicCounterBufferGL42
-            (Driver.instance as DriverGL3).contextState()
+            val bound = (Driver.instance as DriverGL3).contextState()
                 .bindBufferBase(GL_ATOMIC_COUNTER_BUFFER, bindingIndex, counterBuffer, counterBuffer.buffer)
+            countBind(bound)
         }
     }
 }

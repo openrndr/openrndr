@@ -1904,6 +1904,28 @@ actual inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOff
     }
 }
 
+// on GLES the KHR_debug functions are used, contexts before GLES 3.2 have them as an extension
+actual inline fun glPushDebugGroup(source: Int, id: Int, message: String) {
+    when (driverType) {
+        DriverTypeGL.GL -> GL.glPushDebugGroup(source, id, message)
+        DriverTypeGL.GLES -> org.lwjgl.opengles.KHRDebug.glPushDebugGroupKHR(source, id, message)
+    }
+}
+
+actual inline fun glPopDebugGroup() {
+    when (driverType) {
+        DriverTypeGL.GL -> GL.glPopDebugGroup()
+        DriverTypeGL.GLES -> org.lwjgl.opengles.KHRDebug.glPopDebugGroupKHR()
+    }
+}
+
+actual inline fun glObjectLabel(identifier: Int, name: Int, label: String) {
+    when (driverType) {
+        DriverTypeGL.GL -> GL.glObjectLabel(identifier, name, label)
+        DriverTypeGL.GLES -> org.lwjgl.opengles.KHRDebug.glObjectLabelKHR(identifier, name, label)
+    }
+}
+
 // --- [ glBindImageTexture ] ---
 actual inline fun glBindImageTexture(
     unit: Int,

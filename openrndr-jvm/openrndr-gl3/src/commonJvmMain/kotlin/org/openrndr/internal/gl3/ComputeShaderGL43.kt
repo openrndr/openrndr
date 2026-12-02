@@ -20,19 +20,23 @@ data class ComputeShaderGL43(
     override var textureBindings: TextureBindings = TextureBindings()
 
     override val uniforms = mutableMapOf<String, Int>()
-    override val uniformCache = UniformValueCache()
+    override val uniformCache = UniformValueCache(name)
+    override val profileCounters by lazy(LazyThreadSafetyMode.NONE) { GpuProfile.counters(name) }
     override val useProgramUniform = Driver.capabilities.programUniform
     private var destroyed = false
 
     override fun execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>) {
-        (Driver.instance as DriverGL3).applyTextureBindings(textureBindings)
+        val driver = Driver.instance as DriverGL3
+        driver.applyTextureBindings(textureBindings, profileCounters)
         glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo)
         checkGLErrors()
         glUseProgram(this.programObject)
         checkGLErrors()
+        val grouped = driver.beginProfiled(profileCounters, name, dispatch = true)
         glDispatchCompute(width, height, depth)
         checkGLErrors()
         memoryBarrierGL3(barrier)
+        driver.endProfiled(grouped)
     }
 
     override val ssbo: Int = createSSBO()

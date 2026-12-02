@@ -26,6 +26,13 @@ data class ComputeStructure(
  */
 class ComputeStyle : StyleParameters, StyleBufferBindings, StyleImageBindings {
     /**
+     * The name of this compute style, given to the compute shader it makes. Profiles and GPU traces tell shaders
+     * apart by it, see [GpuProfile]. It is not part of the structure, styles with the same code share a shader.
+     * @since 0.5.1
+     */
+    var name: String? = null
+
+    /**
      * Counts the changes of the structure of this compute style: its code, libraries, work group size and parameter
      * types. Compute style managers key the structures of a style on it and on its bindings.
      */
@@ -120,7 +127,7 @@ val computeStyleManagers = mutableMapOf<Long, ComputeStyleManager>()
 val computeStyleManager: ComputeStyleManager
     get() = computeStyleManagers.getOrPut(Driver.instance.contextID) { Driver.instance.createComputeStyleManager() }
 fun ComputeStyle.execute(width: Int = 1, height: Int = 1, depth: Int = 1) {
-    val cs = computeStyleManager.shader(this, "compute-style")
+    val cs = computeStyleManager.shader(this, name ?: "compute-style")
     cs.execute(width, height, depth)
 }
 
@@ -130,7 +137,7 @@ fun ComputeStyle.execute(width: Int = 1, height: Int = 1, depth: Int = 1) {
  * @since 0.5.1
  */
 fun ComputeStyle.execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>) {
-    val cs = computeStyleManager.shader(this, "compute-style")
+    val cs = computeStyleManager.shader(this, name ?: "compute-style")
     cs.execute(width, height, depth, barrier)
 }
 

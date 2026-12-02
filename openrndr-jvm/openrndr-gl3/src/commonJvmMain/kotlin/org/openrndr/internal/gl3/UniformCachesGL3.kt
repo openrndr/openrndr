@@ -1,5 +1,6 @@
 package org.openrndr.internal.gl3
 
+import org.openrndr.draw.GpuProfile
 import org.openrndr.math.Matrix33
 import org.openrndr.math.Matrix44
 import org.openrndr.math.Matrix55
@@ -7,9 +8,20 @@ import org.openrndr.math.Matrix55
 /**
  * The values last set at the uniform locations of a shader, so that values that are set again are not uploaded.
  * Numbers and booleans are kept in primitive arrays, they are not boxed. Values of immutable types are kept as
- * objects and compared with `equals`.
+ * objects and compared with `equals`. While profiling, the uploads and the skipped uploads are counted in the counters
+ * of the shader named [name].
  */
-class UniformValueCache {
+class UniformValueCache(private val name: String = "") {
+    private val counters by lazy(LazyThreadSafetyMode.NONE) { GpuProfile.counters(name) }
+
+    /** counts an upload when [changed] or a skipped upload, while profiling */
+    private fun counted(changed: Boolean): Boolean {
+        if (GpuProfile.enabled) {
+            if (changed) counters.uniformUploads++ else counters.uniformUploadsSkipped++
+        }
+        return changed
+    }
+
     private var kinds = ByteArray(16)
     private var bits = LongArray(16)
     private var objects = arrayOfNulls<Any>(16)
@@ -31,15 +43,15 @@ class UniformValueCache {
     private inline fun changedBits(index: Int, kind: Byte, value: Long, boxed: () -> Any): Boolean {
         if (!fits(index)) {
             val box = boxed()
-            if (far[index] == box) return false
+            if (far[index] == box) return counted(false)
             far[index] = box
-            return true
+            return counted(true)
         }
-        if (kinds[index] == kind && bits[index] == value) return false
+        if (kinds[index] == kind && bits[index] == value) return counted(false)
         kinds[index] = kind
         bits[index] = value
         objects[index] = null
-        return true
+        return counted(true)
     }
 
     /** is [value] different from the value last set at [index]? It is recorded when it is. */
@@ -57,18 +69,19 @@ class UniformValueCache {
     /** @see changed, [value] is of an immutable type */
     fun changed(index: Int, value: Any): Boolean {
         if (!fits(index)) {
-            if (far[index] == value) return false
+            if (far[index] == value) return counted(false)
             far[index] = value
-            return true
+            return counted(true)
         }
-        if (kinds[index] == OBJECT && objects[index] == value) return false
+        if (kinds[index] == OBJECT && objects[index] == value) return counted(false)
         kinds[index] = OBJECT
         objects[index] = value
-        return true
+        return counted(true)
     }
 
-    /** forgets the value at [index], the next value set there is uploaded */
+    /** forgets the value at [index], the next value set there is uploaded. A value is uploaded right after. */
     fun clear(index: Int) {
+        counted(true)
         if (index < kinds.size) {
             kinds[index] = NONE
             objects[index] = null

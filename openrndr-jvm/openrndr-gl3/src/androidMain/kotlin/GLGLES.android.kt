@@ -1004,6 +1004,14 @@ actual inline fun glGetQueryObjectui64(id: Int, pname: Int): Long =
 actual inline fun glCopyBufferSubData(readTarget: Int, writeTarget: Int, readOffset: Long, writeOffset: Long, size: Long) =
     GLES30.glCopyBufferSubData(readTarget, writeTarget, readOffset.toInt(), writeOffset.toInt(), size.toInt())
 
+actual inline fun glPushDebugGroup(source: Int, id: Int, message: String) =
+    GLES31Ext.glPushDebugGroupKHR(source, id, message.length, message)
+
+actual inline fun glPopDebugGroup() = GLES31Ext.glPopDebugGroupKHR()
+
+actual inline fun glObjectLabel(identifier: Int, name: Int, label: String) =
+    GLES31Ext.glObjectLabelKHR(identifier, name, label.length, label)
+
 actual inline fun glBindImageTexture(
     unit: Int,
     texture: Int,

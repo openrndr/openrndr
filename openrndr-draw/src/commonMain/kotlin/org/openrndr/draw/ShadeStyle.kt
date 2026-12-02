@@ -152,6 +152,13 @@ open class ShadeStyle(
     private var version = 0L
 
     /**
+     * The name of this shade style, given to the shaders it makes. Profiles and GPU traces tell shaders apart by it,
+     * see [GpuProfile]. It is not part of the structure, styles with the same code share shaders.
+     * @since 0.5.1
+     */
+    open var name: String? = null
+
+    /**
      * Counts the changes of the structure of this shade style: its code, parameter types and outputs. Shade style
      * managers key the structures and shaders of a style on it.
      */
