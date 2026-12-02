@@ -108,6 +108,15 @@ object DriverGL3Configuration {
         }
     }
 
+    /**
+     * Are binds of a buffer to the binding point it is bound to already skipped? Default is true. Pass
+     * `-Dorg.openrndr.gl3.cache_buffer_bindings=false` to bind every time, to rule out a stale binding.
+     * @since openrndr 0.5.1
+     */
+    val cacheBufferBindings by lazy {
+        Platform.property("org.openrndr.gl3.cache_buffer_bindings") != "false"
+    }
+
     val useBackBufferExtension by lazy {
         when (driverType) {
             DriverTypeGL.GL -> false

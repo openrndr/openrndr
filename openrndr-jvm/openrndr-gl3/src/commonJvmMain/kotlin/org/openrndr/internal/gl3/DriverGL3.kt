@@ -165,6 +165,8 @@ internal class ContextState {
     var copyReadFramebuffer = 0
     var copyDrawFramebuffer = 0
 
+    private val cacheBufferBindings = DriverGL3Configuration.cacheBufferBindings
+
     /**
      * The buffers bound to the indexed shader storage and atomic counter binding points. They are compared by identity,
      * so a buffer that reuses the name of a deleted buffer is bound again.
@@ -174,7 +176,7 @@ internal class ContextState {
 
     /**
      * Binds [buffer], the name of the buffer of [owner], to the binding point [index] of [target] unless it is bound
-     * there already
+     * there already, see [DriverGL3Configuration.cacheBufferBindings]
      */
     fun bindBufferBase(target: Int, index: Int, owner: Any, buffer: Int) {
         val bindings = when (target) {
@@ -192,7 +194,7 @@ internal class ContextState {
             }
             else -> error("unsupported target $target")
         }
-        if (bindings[index] !== owner) {
+        if (!cacheBufferBindings || bindings[index] !== owner) {
             glBindBufferBase(target, index, buffer)
             debugGLErrors()
             bindings[index] = owner
