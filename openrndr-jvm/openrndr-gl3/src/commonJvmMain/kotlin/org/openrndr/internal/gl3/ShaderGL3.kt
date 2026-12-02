@@ -106,6 +106,7 @@ class ShaderGL3(
 
     override val ssbo: Int = createSSBO()
     override val ssboResourceIndices = mutableMapOf<String, Int>()
+    override val bufferBindingIndices = mutableMapOf<String, Int>()
     override val useProgramUniform = Driver.capabilities.programUniform
 
     override val types: Set<ShaderType> =

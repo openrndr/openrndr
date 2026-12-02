@@ -164,6 +164,40 @@ internal class ContextState {
     /** the framebuffers color buffers are copied with, 0 until they are created */
     var copyReadFramebuffer = 0
     var copyDrawFramebuffer = 0
+
+    /**
+     * The buffers bound to the indexed shader storage and atomic counter binding points. They are compared by identity,
+     * so a buffer that reuses the name of a deleted buffer is bound again.
+     */
+    private var shaderStorageBindings = arrayOfNulls<Any>(16)
+    private var atomicCounterBindings = arrayOfNulls<Any>(8)
+
+    /**
+     * Binds [buffer], the name of the buffer of [owner], to the binding point [index] of [target] unless it is bound
+     * there already
+     */
+    fun bindBufferBase(target: Int, index: Int, owner: Any, buffer: Int) {
+        val bindings = when (target) {
+            GL_SHADER_STORAGE_BUFFER -> {
+                if (index >= shaderStorageBindings.size) {
+                    shaderStorageBindings = shaderStorageBindings.copyOf(maxOf(index + 1, shaderStorageBindings.size * 2))
+                }
+                shaderStorageBindings
+            }
+            GL_ATOMIC_COUNTER_BUFFER -> {
+                if (index >= atomicCounterBindings.size) {
+                    atomicCounterBindings = atomicCounterBindings.copyOf(maxOf(index + 1, atomicCounterBindings.size * 2))
+                }
+                atomicCounterBindings
+            }
+            else -> error("unsupported target $target")
+        }
+        if (bindings[index] !== owner) {
+            glBindBufferBase(target, index, buffer)
+            debugGLErrors()
+            bindings[index] = owner
+        }
+    }
 }
 
 /**

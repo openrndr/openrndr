@@ -35,11 +35,17 @@ interface ShaderBufferBindingsGL3 : ShaderBufferBindings, ShaderUniformsGL3 {
         buffer(name, vertexBuffer.shaderStorageBufferView())
     }
 
-    override fun buffer(name: String, indexBuffer: IndexBuffer) {
-        require(ssbo != -1)
-        val resourceIndex = resourceIndex(name)
+    /**
+     * The binding points of the buffers by name, a binding point is fixed when the program is linked
+     */
+    val bufferBindingIndices: MutableMap<String, Int>
 
-        if (resourceIndex != -1) {
+    /** the binding point of the shader storage block [name], -1 when it has none */
+    fun shaderStorageBindingIndex(name: String): Int = bufferBindingIndices.getOrPut(name) {
+        val resourceIndex = resourceIndex(name)
+        if (resourceIndex == -1) {
+            -1
+        } else {
             val result = IntArray(1)
             glGetProgramResourceiv(
                 programObject,
@@ -49,44 +55,35 @@ interface ShaderBufferBindingsGL3 : ShaderBufferBindings, ShaderUniformsGL3 {
                 intArrayOf(1),
                 result
             )
-            val bindingIndex = result[0]
-            indexBuffer as IndexBufferGL3
-            if (bindingIndex != -1) {
-                glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo)
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, bindingIndex, indexBuffer.buffer)
-            } else {
+            if (result[0] == -1) {
                 logger.warn { "no binding index for '${name}'" }
             }
+            result[0]
+        }
+    }
+
+    override fun buffer(name: String, indexBuffer: IndexBuffer) {
+        require(ssbo != -1)
+        val bindingIndex = shaderStorageBindingIndex(name)
+        if (bindingIndex != -1) {
+            indexBuffer as IndexBufferGL3
+            (Driver.instance as DriverGL3).contextState()
+                .bindBufferBase(GL_SHADER_STORAGE_BUFFER, bindingIndex, indexBuffer, indexBuffer.buffer)
         }
     }
 
     override fun buffer(name: String, shaderStorageBuffer: ShaderStorageBuffer) {
         require(ssbo != -1)
-        val resourceIndex = resourceIndex(name)
-
-        if (resourceIndex != -1) {
-            val result = IntArray(1)
-            glGetProgramResourceiv(
-                programObject,
-                GL_SHADER_STORAGE_BLOCK,
-                resourceIndex,
-                intArrayOf(GL_BUFFER_BINDING),
-                intArrayOf(1),
-                result
-            )
-            val bindingIndex = result[0]
+        val bindingIndex = shaderStorageBindingIndex(name)
+        if (bindingIndex != -1) {
             shaderStorageBuffer as ShaderStorageBufferGL43
-            if (bindingIndex != -1) {
-                glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo)
-                glBindBufferBase(GL_SHADER_STORAGE_BUFFER, bindingIndex, shaderStorageBuffer.buffer)
-            } else {
-                logger.warn { "no binding index for '${name}'" }
-            }
+            (Driver.instance as DriverGL3).contextState()
+                .bindBufferBase(GL_SHADER_STORAGE_BUFFER, bindingIndex, shaderStorageBuffer, shaderStorageBuffer.buffer)
         }
     }
 
-    override fun buffer(name: String, counterBuffer: AtomicCounterBuffer) {
-        require(ssbo != -1)
+    /** the binding point of the atomic counter [name], -1 when it has none */
+    fun atomicCounterBindingIndex(name: String): Int = bufferBindingIndices.getOrPut(name) {
         if (name !in this.uniforms.keys) {
             val uniformCount = glGetProgrami(programObject, GL_ACTIVE_UNIFORMS)
 
@@ -96,7 +93,6 @@ interface ShaderBufferBindingsGL3 : ShaderBufferBindings, ShaderUniformsGL3 {
             }
             uniforms[name] = index
         }
-
 
         val uniformIndex = uniformIndex(name)
 
@@ -113,18 +109,27 @@ interface ShaderBufferBindingsGL3 : ShaderBufferBindings, ShaderUniformsGL3 {
                     programObject, bufferIndex,
                     GL_ATOMIC_COUNTER_BUFFER_BINDING
                 )
-                if (bindingIndex != -1) {
-                    glBindBuffer(GL_SHADER_STORAGE_BUFFER, ssbo)
-                    counterBuffer as AtomicCounterBufferGL42
-                    glBindBufferBase(GL_ATOMIC_COUNTER_BUFFER, bindingIndex, counterBuffer.buffer)
-                } else {
+                if (bindingIndex == -1) {
                     logger.warn { "no binding point for '$name'" }
                 }
+                bindingIndex
             } else {
                 logger.warn { "no atomic counter buffer for '$name'" }
+                -1
             }
         } else {
             logger.warn { "no uniform for '$name'" }
+            -1
+        }
+    }
+
+    override fun buffer(name: String, counterBuffer: AtomicCounterBuffer) {
+        require(ssbo != -1)
+        val bindingIndex = atomicCounterBindingIndex(name)
+        if (bindingIndex != -1) {
+            counterBuffer as AtomicCounterBufferGL42
+            (Driver.instance as DriverGL3).contextState()
+                .bindBufferBase(GL_ATOMIC_COUNTER_BUFFER, bindingIndex, counterBuffer, counterBuffer.buffer)
         }
     }
 }
