@@ -352,6 +352,17 @@ enum class CullTestPass {
 }
 
 /**
+ * the range of depth that clip space maps onto: [MINUS_ONE_TO_ONE], as OpenGL has it, or [ZERO_TO_ONE], as Direct3D,
+ * Metal and Vulkan have it, which with a floating point depth buffer and a projection that maps the near plane to 1
+ * and the far plane to 0, reversed depth, keeps nearly the same precision at every distance. Only where the driver
+ * has it, see [org.openrndr.internal.DriverProperties.hasZeroToOneDepth]
+ */
+enum class DepthRange {
+    MINUS_ONE_TO_ONE,
+    ZERO_TO_ONE
+}
+
+/**
  * Depth test pass condition enumeration
  */
 enum class DepthTestPass {
@@ -490,6 +501,8 @@ data class DrawStyle(
 
     var depthTestPass: DepthTestPass = DepthTestPass.ALWAYS,
     var depthWrite: Boolean = false,
+    /** the range of depth clip space maps onto, see [DepthRange] */
+    var depthRange: DepthRange = DepthRange.MINUS_ONE_TO_ONE,
     var blendMode: BlendMode? = null,
     var cullTestPass: CullTestPass = CullTestPass.ALWAYS,
     var channelWriteMask: ChannelMask = ChannelMask(red = true, green = true, blue = true, alpha = true),
@@ -543,6 +556,7 @@ data class DrawStyle(
         quality = other.quality
         depthTestPass = other.depthTestPass
         depthWrite = other.depthWrite
+        depthRange = other.depthRange
         blendMode = other.blendMode
         cullTestPass = other.cullTestPass
         channelWriteMask = other.channelWriteMask

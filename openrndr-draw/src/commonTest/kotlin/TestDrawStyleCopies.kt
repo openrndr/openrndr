@@ -31,6 +31,7 @@ class TestDrawStyleCopies {
             quality = DrawQuality.PERFORMANCE,
             depthTestPass = DepthTestPass.LESS,
             depthWrite = true,
+            depthRange = DepthRange.ZERO_TO_ONE,
             blendMode = BlendMode.ADD,
             cullTestPass = CullTestPass.BACK,
             channelWriteMask = ChannelMask(red = true, green = false, blue = true, alpha = false),

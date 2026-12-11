@@ -458,6 +458,13 @@ actual inline fun glBlendFuncSeparate(
     }
 }
 
+actual inline fun glClipControl(origin: Int, depth: Int) {
+    when (driverType) {
+        DriverTypeGL.GL -> org.lwjgl.opengl.ARBClipControl.glClipControl(origin, depth)
+        DriverTypeGL.GLES -> org.lwjgl.opengles.EXTClipControl.glClipControlEXT(origin, depth)
+    }
+}
+
 actual inline fun glDepthFunc(func: Int) {
     when (driverType) {
         DriverTypeGL.GL -> GL.glDepthFunc(func)

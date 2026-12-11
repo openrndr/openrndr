@@ -110,6 +110,12 @@ expect inline fun glBlendFuncSeparatei(
 
 
 expect inline fun glDepthFunc(func: Int)
+
+/** the origin of clip space and the range of depth it maps onto, of GL_ARB_clip_control and GL_EXT_clip_control */
+const val GL_CLIP_LOWER_LEFT = 0x8CA1
+const val GL_CLIP_NEGATIVE_ONE_TO_ONE = 0x935E
+const val GL_CLIP_ZERO_TO_ONE = 0x935F
+expect inline fun glClipControl(origin: Int, depth: Int)
 expect inline fun glCullFace(mode: Int)
 expect inline fun glGenVertexArrays(arrays: IntArray)
 expect inline fun glDrawArraysInstanced(mode: Int, first: Int, count: Int, primcount: Int)

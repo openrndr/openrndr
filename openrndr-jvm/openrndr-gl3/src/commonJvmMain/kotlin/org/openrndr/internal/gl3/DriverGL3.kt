@@ -691,6 +691,10 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
             hasCommandBuffers = when (Driver.glType) {
                 DriverTypeGL.GLES -> Driver.glVersion >= DriverVersionGL.GLES_VERSION_3_1
                 DriverTypeGL.GL -> Driver.glVersion >= DriverVersionGL.GL_VERSION_4_3
+            },
+            hasZeroToOneDepth = when (Driver.glType) {
+                DriverTypeGL.GLES -> "GL_EXT_clip_control" in extensions
+                DriverTypeGL.GL -> Driver.glVersion >= DriverVersionGL.GL_VERSION_4_5 || "GL_ARB_clip_control" in extensions
             }
         )
     }
@@ -1812,6 +1816,12 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
             }
             debugGLErrors()
             cached.depthTestPass = drawStyle.depthTestPass
+        }
+
+        if ((dirty || cached.depthRange != drawStyle.depthRange) && properties.hasZeroToOneDepth) {
+            glClipControl(GL_CLIP_LOWER_LEFT, if (drawStyle.depthRange == DepthRange.ZERO_TO_ONE) GL_CLIP_ZERO_TO_ONE else GL_CLIP_NEGATIVE_ONE_TO_ONE)
+            debugGLErrors()
+            cached.depthRange = drawStyle.depthRange
         }
 
         if (dirty || cached.cullTestPass != drawStyle.cullTestPass) {

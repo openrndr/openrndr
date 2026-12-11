@@ -272,6 +272,9 @@ actual inline fun glBlendFuncSeparatei(
 }
 
 actual inline fun glDepthFunc(func: Int) = GLES20.glDepthFunc(func)
+
+/** none on Android, where the driver's properties have no zero to one depth */
+actual inline fun glClipControl(origin: Int, depth: Int) {}
 actual inline fun glCullFace(mode: Int) = GLES20.glCullFace(mode)
 
 actual inline fun glGenVertexArrays(arrays: IntArray) =

@@ -26,6 +26,8 @@ data class DriverProperties(
     val maxTextureSize: Int,
     val hasComputeShaders: Boolean,
     val hasCommandBuffers: Boolean,
+    /** whether clip space can map onto a depth range of zero to one, see [org.openrndr.draw.DepthRange] */
+    val hasZeroToOneDepth: Boolean = false,
 )
 
 
