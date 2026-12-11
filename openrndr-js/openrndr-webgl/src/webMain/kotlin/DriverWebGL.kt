@@ -1,6 +1,8 @@
 package org.openrndr.webgl
 
+import EXT_clip_control
 import io.github.oshai.kotlinlogging.KotlinLogging
+import js.internal.InternalApi
 import js.numbers.JsUInt
 import js.numbers.plus
 import org.openrndr.color.ColorRGBa
@@ -74,6 +76,9 @@ class DriverWebGL(var context: GL) : Driver, ShareGroups {
 
     class Extensions(context: GL) {
         val multiDraw by lazy { context.getExtensionOrNull<WEBGL_multi_draw>() }
+
+        @OptIn(InternalApi::class)
+        val clipControl by lazy { context.getExtensionOrNullUnsafe<EXT_clip_control>("EXT_clip_control") }
 //        val baseInstance by lazy { context.getExtensionOrNull<WEBGL_multi_draw>() }
     }
 
@@ -744,6 +749,15 @@ class DriverWebGL(var context: GL) : Driver, ShareGroups {
             //debugGLErrors()
             cached.depthTestPass = drawStyle.depthTestPass
         }
+        if (dirty || cached.depthRange != drawStyle.depthRange) {
+            extensions.clipControl?.let {
+                it.clipControlEXT(
+                    it.LOWER_LEFT_EXT,
+                    if (drawStyle.depthRange == DepthRange.ZERO_TO_ONE) it.ZERO_TO_ONE_EXT else it.NEGATIVE_ONE_TO_ONE_EXT
+                )
+            }
+            cached.depthRange = drawStyle.depthRange
+        }
         if (dirty || cached.cullTestPass != drawStyle.cullTestPass) {
             when (drawStyle.cullTestPass) {
                 CullTestPass.ALWAYS -> {
@@ -834,7 +848,8 @@ class DriverWebGL(var context: GL) : Driver, ShareGroups {
             maxTextureSamples = 4,
             maxTextureSize = context.getParameter(MAX_TEXTURE_SIZE) as? Int ?: 4096,
             hasComputeShaders = false,
-            hasCommandBuffers = false
+            hasCommandBuffers = false,
+            hasZeroToOneDepth = extensions.clipControl != null
         )
     }
 
