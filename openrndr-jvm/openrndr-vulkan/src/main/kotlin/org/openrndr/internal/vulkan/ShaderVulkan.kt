@@ -7,24 +7,23 @@ import org.openrndr.draw.*
 import org.openrndr.math.*
 
 /**
- * A shader of the Vulkan backend. Uniforms are set by name in the default uniform blocks of its stages, the values are
- * copied to the uniform memory of the submission at each draw, so a draw keeps the values it was given.
+ * What the shaders and compute shaders of the Vulkan backend have in common: uniforms, textures and buffers, set by
+ * name. Uniforms are set in the default uniform blocks of the stages, the values are copied to the uniform memory of
+ * the submission at each draw or dispatch, so it keeps the values it was given.
  *
  * Textures are bound as in OpenGL: [textureBindings] puts textures in units, setting a sampler uniform to an int
- * chooses the unit it samples, unit 0 when it is not set.
+ * chooses the unit it samples, unit 0 when it is not set. Buffers are bound by the name of their block.
  */
-class ShaderVulkan(
-    private val driver: DriverVulkan,
-    val program: ProgramVulkan,
-    override val session: Session?
-) : Shader {
+abstract class ProgramShaderVulkan(
+    protected val driver: DriverVulkan,
+    val program: ProgramVulkan
+) : ShaderUniforms, ShaderTextureBindings, ShaderBufferBindings, ShaderImageBindings {
     /** the uniform values of each stage that has uniforms outside of blocks */
     val stageValues: Map<ShaderType, UniformBlockValues> =
         program.layout.defaultUniformBlocks.mapValues { (_, block) -> UniformBlockValues(block) }
 
-    override val types: Set<ShaderType> = program.layout.stages.map { it.type }.toSet()
-
-    private var destroyed = false
+    /** the storage buffers bound to the bindings of the program, by binding */
+    val storageBuffers = HashMap<Int, ShaderStorageBufferVulkan>()
 
     override var textureBindings = TextureBindings()
 
@@ -53,17 +52,12 @@ class ShaderVulkan(
         return true
     }
 
-    override fun begin() {
-    }
-
-    override fun end() {
-    }
-
     /** the names of the uniforms and of the textures and buffers the shader uses */
     private val names: Set<String> =
-        stageValues.values.flatMap { it.block.members.keys }.toSet() + program.layout.bindings.map { it.name }
+        stageValues.values.flatMap { it.block.members.keys }.toSet() + program.layout.bindings.flatMap { it.names }
 
-    override fun hasUniform(name: String): Boolean = name in names
+    /** does the shader use a uniform, texture or buffer named [name]? */
+    fun has(name: String): Boolean = name in names
 
     /** where a uniform is in the values of one stage */
     private class Slot(val buffer: java.nio.ByteBuffer, val offset: Int)
@@ -215,19 +209,71 @@ class ShaderVulkan(
         setArray(name, value.size, 16) { offset, i -> buffer.putInt(offset, value[i].x).putInt(offset + 4, value[i].y) }
     }
 
-    override fun createBlock(blockName: String): UniformBlock? = notImplemented("uniform blocks")
-    override fun blockLayout(blockName: String): UniformBlockLayout? = notImplemented("uniform blocks")
-    override fun block(blockName: String, block: UniformBlock): Unit = notImplemented("uniform blocks")
+    override fun buffer(name: String, vertexBuffer: VertexBuffer): Unit = notImplemented("vertex buffers as storage buffers")
+    override fun buffer(name: String, indexBuffer: IndexBuffer): Unit = notImplemented("index buffers as storage buffers")
 
-    override fun buffer(name: String, vertexBuffer: VertexBuffer): Unit = notImplemented("shader buffers")
-    override fun buffer(name: String, indexBuffer: IndexBuffer): Unit = notImplemented("shader buffers")
-    override fun buffer(name: String, shaderStorageBuffer: ShaderStorageBuffer): Unit = notImplemented("shader buffers")
+    /** binds [shaderStorageBuffer] to the storage buffer block [name], blocks the program doesn't use are ignored */
+    override fun buffer(name: String, shaderStorageBuffer: ShaderStorageBuffer) {
+        val binding = program.layout.bindingOf(name) ?: return
+        require(binding.kind == DescriptorKind.STORAGE_BUFFER) { "'$name' is not a storage buffer block" }
+        storageBuffers[binding.binding] = shaderStorageBuffer as ShaderStorageBufferVulkan
+    }
+
     override fun buffer(name: String, counterBuffer: AtomicCounterBuffer): Unit =
         throw UnsupportedOperationException("atomic counter buffers are not supported by the Vulkan backend")
 
     override fun image(name: String, image: Int, imageBinding: ImageBinding): Unit = notImplemented("image bindings")
     override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>): Unit =
         notImplemented("image bindings")
+
+}
+
+/** a shader of the Vulkan backend, see [ProgramShaderVulkan] */
+class ShaderVulkan(
+    driver: DriverVulkan,
+    program: ProgramVulkan,
+    override val session: Session?
+) : ProgramShaderVulkan(driver, program), Shader {
+    override val types: Set<ShaderType> = program.layout.stages.map { it.type }.toSet()
+
+    private var destroyed = false
+
+    override fun begin() {
+    }
+
+    override fun end() {
+    }
+
+    override fun hasUniform(name: String): Boolean = has(name)
+
+    override fun createBlock(blockName: String): UniformBlock? = notImplemented("uniform blocks")
+    override fun blockLayout(blockName: String): UniformBlockLayout? = notImplemented("uniform blocks")
+    override fun block(blockName: String, block: UniformBlock): Unit = notImplemented("uniform blocks")
+
+    override fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        session?.untrack(this)
+        driver.destroyProgram(program)
+    }
+}
+
+/**
+ * A compute shader of the Vulkan backend, see [ProgramShaderVulkan]. Its dispatches are recorded between barriers that
+ * order them after all work before and before all work after, so the barriers it is given are not needed.
+ */
+class ComputeShaderVulkan(
+    driver: DriverVulkan,
+    program: ProgramVulkan,
+    val name: String,
+    val session: Session?
+) : ProgramShaderVulkan(driver, program), ComputeShader {
+    private var destroyed = false
+
+    override fun execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>) {
+        check(!destroyed) { "compute shader '$name' is destroyed" }
+        driver.dispatch(this, width, height, depth)
+    }
 
     override fun destroy() {
         if (destroyed) return
@@ -236,6 +282,7 @@ class ShaderVulkan(
         driver.destroyProgram(program)
     }
 
+    override fun close() = destroy()
 }
 
 private fun Boolean.toInt() = if (this) 1 else 0

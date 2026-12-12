@@ -9,6 +9,7 @@ import org.lwjgl.vulkan.VK13.*
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.internal.*
+import org.openrndr.internal.glcommon.ComputeStyleManagerGLCommon
 import org.openrndr.internal.glcommon.FontImageMapManager
 import org.openrndr.internal.glcommon.ShadeStyleManagerGLCommon
 import org.openrndr.internal.glcommon.ShaderGeneratorsGLCommon
@@ -19,6 +20,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal fun notImplemented(what: String): Nothing = TODO("Vulkan backend: $what is not implemented yet")
+
+private val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
 
 /**
  * The Vulkan backend of openrndr. It draws to render targets headless: draws and transfers are recorded in one command
@@ -78,8 +81,11 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
     override fun enableErrorChecking() {
     }
 
-    override val contextID: Long
-        get() = device.device.address()
+    /**
+     * Unique for each driver, values kept per context, like the compute style manager, are not shared with a driver
+     * that came before on a device at the same address
+     */
+    override val contextID: Long = nextContextID.getAndIncrement()
 
     override val properties: DriverProperties by lazy {
         val limits = device.limits
@@ -135,8 +141,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         }
     }
 
-    override fun createComputeShader(code: String, name: String, session: Session?): ComputeShader =
-        notImplemented("createComputeShader")
+    override fun createComputeShader(code: String, name: String, session: Session?): ComputeShader {
+        val program = ProgramVulkan.fromComputeCode(device, compiler, code, name)
+        return ComputeShaderVulkan(this, program, name, session).also { session?.track(it) }
+    }
 
     override fun createShadeStyleManager(
         name: String,
@@ -153,8 +161,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         return ShadeStyleManagerGLCommon(name, vsGenerator, null, null, null, fsGenerator)
     }
 
-    override fun createComputeStyleManager(session: Session?): ComputeStyleManager =
-        notImplemented("createComputeStyleManager")
+    override fun createComputeStyleManager(session: Session?): ComputeStyleManager = ComputeStyleManagerGLCommon()
 
     override fun createCommand(vertexCount: UInt, instanceCount: UInt, baseVertex: Int, baseInstance: UInt): Command =
         notImplemented("createCommand")
@@ -534,16 +541,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             notImplemented("binding ${program.unsupportedBindings.joinToString { it.name }}")
         }
 
-        // the textures of each sampler binding, from the units the sampler uniforms chose
-        val textures = if (program.samplerBindings.isEmpty()) emptyList() else program.samplerBindings.map { binding ->
-            binding to List(binding.count) { element ->
-                when (val texture = shader.textureBindings.binding[shader.samplerUnit(binding.name, element)]) {
-                    null -> unboundTexture.also { unboundTextureMade = true }
-                    is SampledTexture -> texture
-                    else -> notImplemented("sampling ${texture::class.simpleName}")
-                }
-            }
-        }
+        val textures = textures(shader)
+        val storageBuffers = storageBuffers(shader)
         if (textures.isNotEmpty()) {
             val depthImage = (target.depthBuffer as DepthBufferVulkan?)?.image
             textures.forEach { (binding, sampled) ->
@@ -565,19 +564,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
         val generated = generatedIndices?.let { recorder.indices(it) }
 
-        // textures are put in the layout for sampling outside of rendering
-        if (textures.any { (_, sampled) -> sampled.any { it.image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } }) {
-            transfer { cmd ->
-                textures.forEach { (_, sampled) -> sampled.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) } }
-            }
-        }
-
-        // a set holds the uniform memory of the submission and the textures, the offsets of the uniforms are given when
-        // it is bound: draws of a program without textures share a set
-        val setKey: Any = if (textures.isEmpty()) program else DescriptorSetKey(
-            program, textures.flatMap { (_, sampled) -> sampled.map { it.sampledView to samplers.sampler(it.samplerKey) } }
-        )
-        val set = recorder.cachedDescriptorSet(setKey, program.descriptorSetLayout) { set -> writeDescriptorSet(set, shader, textures) }
+        val set = descriptorSet(shader, textures, storageBuffers)
 
         val cmd = beginRendering(target)
         stackPush().use { stack ->
@@ -590,15 +577,102 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         }
     }
 
-    /** what a descriptor set of a program with textures holds: the views and samplers of its textures */
-    private data class DescriptorSetKey(val program: ProgramVulkan, val textures: List<Pair<Long, Long>>)
+    /** the textures of each sampler binding of [shader], from the units the sampler uniforms chose */
+    private fun textures(shader: ProgramShaderVulkan): List<Pair<DescriptorBinding, List<SampledTexture>>> {
+        val program = shader.program
+        if (program.samplerBindings.isEmpty()) return emptyList()
+        return program.samplerBindings.map { binding ->
+            binding to List(binding.count) { element ->
+                when (val texture = shader.textureBindings.binding[shader.samplerUnit(binding.name, element)]) {
+                    null -> unboundTexture.also { unboundTextureMade = true }
+                    is SampledTexture -> texture
+                    else -> notImplemented("sampling ${texture::class.simpleName}")
+                }
+            }
+        }
+    }
 
-    /** writes the uniform memory of the submission and [textures] to [set] */
-    private fun writeDescriptorSet(set: Long, shader: ShaderVulkan, textures: List<Pair<DescriptorBinding, List<SampledTexture>>>) {
+    /** the storage buffers bound to the storage buffer bindings of [shader] */
+    private fun storageBuffers(shader: ProgramShaderVulkan): List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>> {
+        val program = shader.program
+        if (program.storageBufferBindings.isEmpty()) return emptyList()
+        return program.storageBufferBindings.map { binding ->
+            binding to (shader.storageBuffers[binding.binding]
+                ?: error("no buffer is bound to the storage buffer block '${binding.name}' of '${program.name}'"))
+        }
+    }
+
+    /**
+     * The descriptor set of a draw or dispatch of [shader]: the uniform memory of the submission, [textures] and
+     * [storageBuffers]. The offsets of the uniforms are given when it is bound, draws of a program without textures and
+     * buffers share a set. Textures are put in the layout for sampling, outside of rendering.
+     */
+    private fun descriptorSet(
+        shader: ProgramShaderVulkan,
+        textures: List<Pair<DescriptorBinding, List<SampledTexture>>>,
+        storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>
+    ): Long {
+        if (textures.any { (_, sampled) -> sampled.any { it.image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } }) {
+            transfer { cmd ->
+                textures.forEach { (_, sampled) -> sampled.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) } }
+            }
+        }
+        val program = shader.program
+        val setKey: Any = if (textures.isEmpty() && storageBuffers.isEmpty()) program else DescriptorSetKey(
+            program,
+            textures.flatMap { (_, sampled) -> sampled.map { it.sampledView to samplers.sampler(it.samplerKey) } },
+            storageBuffers.map { it.second.buffer.buffer }
+        )
+        return recorder.cachedDescriptorSet(setKey, program.descriptorSetLayout) { set ->
+            writeDescriptorSet(set, shader, textures, storageBuffers)
+        }
+    }
+
+    /** what a descriptor set holds besides the uniform memory: the views and samplers of textures and the buffers */
+    private data class DescriptorSetKey(val program: ProgramVulkan, val textures: List<Pair<Long, Long>>, val buffers: List<Long>)
+
+    /** records a dispatch of [shader] of [x] by [y] by [z] work groups, between barriers with all other work */
+    internal fun dispatch(shader: ComputeShaderVulkan, x: Int, y: Int, z: Int) {
+        val program = shader.program
+        if (program.unsupportedBindings.isNotEmpty()) {
+            notImplemented("binding ${program.unsupportedBindings.joinToString { it.name }}")
+        }
+        val textures = textures(shader)
+        val storageBuffers = storageBuffers(shader)
+        recorder.reserve(shader.stageValues.values.sumOf { recorder.uniformSize(it.block.size) }, 0)
+        val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
+        val set = descriptorSet(shader, textures, storageBuffers)
+        transfer { cmd ->
+            memoryBarrier(
+                cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+            )
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program.computePipeline)
+            stackPush().use { stack ->
+                val dynamicOffsets = stack.mallocInt(program.dynamicUniformStages.size)
+                program.dynamicUniformStages.forEach { dynamicOffsets.put(uniformOffsets.getValue(it).toInt()) }
+                dynamicOffsets.flip()
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipelineLayout, 0, stack.longs(set), dynamicOffsets)
+            }
+            vkCmdDispatch(cmd, x, y, z)
+            memoryBarrier(
+                cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+            )
+        }
+    }
+
+    /** writes the uniform memory of the submission, [textures] and [storageBuffers] to [set] */
+    private fun writeDescriptorSet(
+        set: Long,
+        shader: ProgramShaderVulkan,
+        textures: List<Pair<DescriptorBinding, List<SampledTexture>>>,
+        storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>
+    ) {
         val program = shader.program
         stackPush().use { stack ->
             val uniformStages = program.dynamicUniformStages
-            val writes = VkWriteDescriptorSet.calloc(uniformStages.size + textures.size, stack)
+            val writes = VkWriteDescriptorSet.calloc(uniformStages.size + textures.size + storageBuffers.size, stack)
             uniformStages.forEachIndexed { i, type ->
                 val bufferInfo = VkDescriptorBufferInfo.calloc(1, stack)
                 bufferInfo[0].buffer(recorder.uniformBuffer).offset(0).range(shader.stageValues.getValue(type).block.size.toLong())
@@ -625,6 +699,17 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
                     .descriptorCount(sampled.size)
                     .pImageInfo(imageInfo)
+            }
+            storageBuffers.forEachIndexed { i, (binding, buffer) ->
+                val bufferInfo = VkDescriptorBufferInfo.calloc(1, stack)
+                bufferInfo[0].buffer(buffer.buffer.buffer).offset(0).range(VK_WHOLE_SIZE)
+                writes[uniformStages.size + textures.size + i]
+                    .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                    .dstSet(set)
+                    .dstBinding(binding.binding)
+                    .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                    .descriptorCount(1)
+                    .pBufferInfo(bufferInfo)
             }
             vkUpdateDescriptorSets(device.device, writes, null)
         }

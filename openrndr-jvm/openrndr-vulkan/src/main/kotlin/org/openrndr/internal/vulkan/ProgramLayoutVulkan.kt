@@ -20,8 +20,13 @@ data class DescriptorBinding(
     val kind: DescriptorKind,
     val name: String,
     val stages: Set<ShaderType>,
-    val count: Int = 1
-)
+    val count: Int = 1,
+    /** the other name of a buffer, of its variable or block */
+    val alias: String? = null
+) {
+    /** the names the binding is known by */
+    val names: List<String> get() = listOfNotNull(name, alias)
+}
 
 /** the SPIR-V of one stage of a program as [ShaderCompilerVulkan.compile] made it, and its reflection */
 class StageCode(val type: ShaderType, val spirv: ByteBuffer, val reflection: ShaderReflection = reflect(spirv))
@@ -64,9 +69,9 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
         val blocks = mutableMapOf<ShaderType, UniformBlockReflection>()
         val named = mutableMapOf<String, UniformBlockReflection>()
 
-        fun assign(key: String, name: String, kind: DescriptorKind, type: ShaderType, count: Int = 1): Int {
+        fun assign(key: String, name: String, kind: DescriptorKind, type: ShaderType, count: Int = 1, alias: String? = null): Int {
             val index = byKey.getOrPut(key) {
-                assigned += DescriptorBinding(assigned.size, kind, name, emptySet(), count)
+                assigned += DescriptorBinding(assigned.size, kind, name, emptySet(), count, alias)
                 assigned.size - 1
             }
             val existing = assigned[index]
@@ -106,7 +111,7 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
                     ResourceKind.STORAGE_IMAGE -> DescriptorKind.STORAGE_IMAGE
                     ResourceKind.STORAGE_BUFFER -> DescriptorKind.STORAGE_BUFFER
                 }
-                val binding = assign("resource:${resource.name}", resource.name, kind, stage.type, resource.arraySize)
+                val binding = assign("resource:${resource.name}", resource.name, kind, stage.type, resource.arraySize, resource.alias)
                 patch(ints, resource.bindingWord, binding, resource.name)
             }
             previousOutputs?.let { outputs ->
@@ -133,7 +138,14 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
         bindings.firstOrNull { it.name == DEFAULT_UNIFORM_BLOCK && type in it.stages }?.binding
 
     /** the binding of the texture, buffer or uniform block named [name], null when no stage uses it */
-    fun binding(name: String): Int? = bindings.firstOrNull { it.name == name }?.binding
+    fun binding(name: String): Int? = bindingOf(name)?.binding
+
+    private val byName: Map<String, DescriptorBinding> by lazy {
+        bindings.filter { it.name != DEFAULT_UNIFORM_BLOCK }.flatMap { b -> b.names.map { it to b } }.toMap()
+    }
+
+    /** the binding of the texture or buffer known by [name], null when no stage uses it */
+    fun bindingOf(name: String): DescriptorBinding? = byName[name]
 }
 
 private fun patch(words: java.nio.IntBuffer, word: Int, value: Int, name: String) {

@@ -39,7 +39,9 @@ data class ResourceReflection(
     val binding: Int,
     val bindingWord: Int = -1,
     /** the number of elements of an array of textures or buffers, 1 when it is not an array */
-    val arraySize: Int = 1
+    val arraySize: Int = 1,
+    /** the other name of a buffer: the name of its block when [name] is the name of the variable, or the other way */
+    val alias: String? = null
 )
 
 /** an input or output of a stage at [location]. [locationWord] is the index of the SPIR-V word that holds the location */
@@ -122,8 +124,13 @@ fun reflect(spirv: ByteBuffer): ShaderReflection {
                     val typeHandle = spvc_compiler_get_type_handle(compiler, r.type_id())
                     val arraySize = (0 until spvc_type_get_num_array_dimensions(typeHandle))
                         .fold(1) { size, d -> size * spvc_type_get_array_dimension(typeHandle, d).coerceAtLeast(1) }
+                    // buffers are known by the name of their block, B_values, and of their variable, b_values
+                    val blockName = if (kind == ResourceKind.STORAGE_BUFFER) spvc_compiler_get_name(compiler, r.base_type_id()) else null
+                    val variableName = spvc_compiler_get_name(compiler, r.id())
+                    val name = blockName?.takeIf { it.isNotEmpty() } ?: r.nameString()
+                    val alias = listOf(variableName, r.nameString()).firstOrNull { !it.isNullOrEmpty() && it != name }
                     ResourceReflection(
-                        r.nameString(), kind, set(r.id()), binding(r.id()), word(r.id(), SpvDecorationBinding), arraySize
+                        name, kind, set(r.id()), binding(r.id()), word(r.id(), SpvDecorationBinding), arraySize, alias
                     )
                 }
             }
