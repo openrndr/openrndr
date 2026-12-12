@@ -320,7 +320,8 @@ enum class ColorType {
     val compressed: Boolean
         get() {
             return when (this) {
-                DXT1, DXT3, DXT5, BPTC_UNORM, BPTC_FLOAT, BPTC_UFLOAT -> true
+                DXT1, DXT3, DXT5, DXT1_SRGB, DXT3_SRGB, DXT5_SRGB,
+                BPTC_UNORM, BPTC_UNORM_SRGB, BPTC_FLOAT, BPTC_UFLOAT -> true
                 else -> false
             }
         }
