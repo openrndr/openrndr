@@ -1,11 +1,14 @@
 package org.openrndr.internal.vulkan
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.openrndr.draw.*
 import org.openrndr.internal.glcommon.StyleManagerDispatchUniform
 import org.openrndr.internal.glcommon.UniformNames
 import org.openrndr.math.Matrix44
 import org.openrndr.math.Vector2
 import org.openrndr.math.transforms.normalMatrix
+
+private val logger = KotlinLogging.logger {}
 
 /**
  * A parameter of the style of a draw, looked up once in the draw's shader: the places of its uniform, or the texture
@@ -68,6 +71,9 @@ internal class PreparedDraw(
     val contentScaleSlots = shader.uniformSlots("u_contentScale")
     val scalingFactorSlots = shader.uniformSlots("u_modelViewScalingFactor")
 
+    /** the values of the style it was prepared with, kept while counts are logged, see [DrawPipelineVulkan.logPrepare] */
+    var preparedValues: Map<String, Any>? = null
+
     /** the parameters looked up by name, those of the group and those that get their values back */
     val parameters = HashMap<String, ResolvedParameter>()
 
@@ -93,7 +99,7 @@ internal class PreparedDraw(
  */
 internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
     /** the shade style manager of draws of vertex buffers, as the drawer's */
-    private val shaderManager by lazy {
+    private val shaderManager by lazy(LazyThreadSafetyMode.NONE) {
         ShadeStyleManager.fromGenerators(
             "draw-pipeline",
             vsGenerator = driver.shaderGenerators::vertexBufferVertexShader,
@@ -109,6 +115,12 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
 
     /** counts the changes of the contexts of passes, see [PassContext.version] */
     private var contextVersions = 0L
+
+    /** are draws prepared again logged? With `-Dorg.openrndr.vulkan.counts=true`, as the counts are */
+    private val logPrepares = System.getProperty("org.openrndr.vulkan.counts") == "true"
+
+    /** the number of draws prepared again that were logged, the first [MAX_LOGGED_PREPARES] are */
+    private var loggedPrepares = 0
 
     fun execute(pipeline: DrawPipeline, drawer: Drawer?) {
         for (pass in pipeline.passes) {
@@ -237,6 +249,10 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
                     (prepared.structureVersion == style.structureVersion && prepared.styleVersion == style.valuesVersion))
         ) return prepared
 
+        if (prepared != null) {
+            driver.counts.drawsPreparedAgain++
+            if (logPrepares) logPrepare(prepared, style!!)
+        }
         val group = draw.group
         val instanced = draw.instanceCount > 0
         val instanceAttributes = if (instanced) {
@@ -254,9 +270,32 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         // the state of a draw is fixed, its uniforms, such as the fill and stroke, are written once
         draw.state.applyToShader(own)
         val next = PreparedDraw(own, style?.structureVersion ?: 0L, style?.valuesVersion ?: 0L, group?.version ?: 0L)
+        if (logPrepares && style != null) next.preparedValues = style.parameterValues.toMap() + style.bufferValues.mapKeys { "buffer ${it.key}" }
         if (style != null && group != null) writeGroup(next, style, group)
         draw.driverState = next
         return next
+    }
+
+    /**
+     * Logs why a draw is prepared again: the structure of its style changed, or the values of the parameters and
+     * buffers it names changed. Draws that are prepared again each frame cost much more than draws that aren't.
+     */
+    private fun logPrepare(prepared: PreparedDraw, style: ShadeStyle) {
+        if (loggedPrepares >= MAX_LOGGED_PREPARES) return
+        loggedPrepares++
+        val name = style.name ?: "unnamed style"
+        if (prepared.structureVersion != style.structureVersion) {
+            logger.info { "draw of '$name' prepared again: the structure of its style changed" }
+            return
+        }
+        val before = prepared.preparedValues ?: return
+        val now = style.parameterValues.toMap() + style.bufferValues.mapKeys { "buffer ${it.key}" }
+        val changed = (before.keys + now.keys).filter { before[it] != now[it] }.map { key ->
+            val value = now[key]
+            val same = value != null && before[key] != null && value::class == before[key]!!::class
+            "$key (${value?.let { it::class.simpleName } ?: "removed"}${if (same && value is Array<*>) ", a new array of equal contents: ${(before[key] as Array<*>).contentEquals(value)}" else ""})"
+        }
+        logger.info { "draw of '$name' prepared again, its style's values changed: ${changed.ifEmpty { listOf("none, set again or set to the same values") }}" }
     }
 
     /** writes the values of [group] to the draw's shader */
@@ -374,3 +413,6 @@ private fun isSingleValue(value: Any): Boolean = when (value) {
     is org.openrndr.math.IntVector3, is org.openrndr.math.IntVector2 -> true
     else -> false
 }
+
+/** the number of draws prepared again that are logged */
+private const val MAX_LOGGED_PREPARES = 50

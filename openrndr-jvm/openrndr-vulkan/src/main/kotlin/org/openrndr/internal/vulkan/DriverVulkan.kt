@@ -433,21 +433,29 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         /** transitions of textures and images before draws and dispatches, outside of rendering */
         var resourceTransitions = 0L
 
+        /**
+         * draws of draw pipelines prepared again, after the values or the structure of their styles changed, see
+         * [DrawPipelineVulkan]
+         */
+        var drawsPreparedAgain = 0L
+
         /** the counts since [before], per frame of [frames] frames */
         fun perFrame(before: Counts, frames: Int): String {
             fun f(now: Long, then: Long) = "%.1f".format((now - then) / frames.toDouble())
             return "renderings=${f(renderings, before.renderings)} broken=${f(renderingsBrokenByTransfers, before.renderingsBrokenByTransfers)} " +
                     "clears=${f(clearsInRendering, before.clearsInRendering)} deferred=${f(clearsDeferred, before.clearsDeferred)} " +
-                    "draws=${f(draws, before.draws)} dispatches=${f(dispatches, before.dispatches)} flushes=${f(flushes, before.flushes)}"
+                    "draws=${f(draws, before.draws)} dispatches=${f(dispatches, before.dispatches)} flushes=${f(flushes, before.flushes)} " +
+                    "prepared=${f(drawsPreparedAgain, before.drawsPreparedAgain)}"
         }
 
         fun copy() = Counts().also {
             it.renderings = renderings; it.renderingsBrokenByTransfers = renderingsBrokenByTransfers
             it.clearsInRendering = clearsInRendering; it.clearsDeferred = clearsDeferred
             it.draws = draws; it.dispatches = dispatches; it.flushes = flushes
+            it.drawsPreparedAgain = drawsPreparedAgain
         }
 
-        override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes sets=$descriptorSetsWritten transitions=$resourceTransitions"
+        override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes sets=$descriptorSetsWritten transitions=$resourceTransitions prepared=$drawsPreparedAgain"
     }
 
     val counts = Counts()
@@ -795,6 +803,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         if (program.samplerBindings.isEmpty()) return emptyList()
         // the textures of the last draw, used again when they are the same, as they mostly are
         val last = shader.lastTextures
+        if (last != null && shader.lastTexturesVersion == shader.textureVersion) return last
         if (last != null) {
             var same = true
             for (i in last.indices) {
@@ -807,11 +816,17 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                 }
                 if (!same) break
             }
-            if (same) return last
+            if (same) {
+                shader.lastTexturesVersion = shader.textureVersion
+                return last
+            }
         }
         return program.samplerBindings.mapIndexed { i, binding ->
             binding to List(binding.count) { element -> texture(shader, i, binding, element) }
-        }.also { shader.lastTextures = it }
+        }.also {
+            shader.lastTextures = it
+            shader.lastTexturesVersion = shader.textureVersion
+        }
     }
 
     /**
@@ -883,47 +898,29 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                 writeDescriptorSet(set, shader, textures, storageBuffers, storageImages)
             }
         }
-        // what the set holds: the textures with their sampler keys, the buffers and the images, compared with what the
-        // last set of the shader holds before a key is made
-        var size = storageBuffers.size
-        for (t in textures.indices) size += textures[t].second.size * 2
-        for (m in storageImages.indices) size += storageImages[m].second.size
-        val last = program.lastSetResources
-        var same = program.lastSetSubmission == recorder.submission && last.size == size
-        var i = 0
-        if (same) {
-            for (t in textures.indices) {
-                val sampled = textures[t].second
-                for (e in sampled.indices) {
-                    val texture = sampled[e]
-                    val key = texture.samplerKey
-                    if (last[i] !== texture || (last[i + 1] !== key && last[i + 1] != key)) same = false
-                    i += 2
-                }
-            }
-            for (b in storageBuffers.indices) {
-                if (last[i++] !== storageBuffers[b].second) same = false
-            }
-            for (m in storageImages.indices) {
-                val images = storageImages[m].second
-                for (e in images.indices) if (last[i++] != images[e]) same = false
-            }
-            if (same) return program.lastSet
+        // the set of the program's last draw, used again in the same submission when it holds the same resources
+        if (program.lastSetSubmission == recorder.submission &&
+            sameResources(program.lastSetResources, textures, storageBuffers, storageImages)
+        ) return program.lastSet
+        // the key of the shader's last set, used again in later submissions: draws of pipelines are drawn once a frame
+        // with the same resources, a key that is the same object is found without comparing or hashing its contents
+        val setKey: DescriptorSetKey
+        val resources: Array<Any?>
+        val lastKey = shader.lastSetKey
+        if (lastKey != null && sameResources(shader.lastSetKeyResources, textures, storageBuffers, storageImages)) {
+            setKey = lastKey as DescriptorSetKey
+            resources = shader.lastSetKeyResources
+        } else {
+            resources = resources(textures, storageBuffers, storageImages)
+            setKey = DescriptorSetKey(
+                program,
+                textures.flatMap { (_, sampled) -> sampled.map { it.sampledView to samplers.sampler(it.samplerKey) } },
+                storageBuffers.map { it.second.buffer.buffer },
+                storageImages.flatMap { (_, images) -> images.map { it.view } }
+            )
+            shader.lastSetKey = setKey
+            shader.lastSetKeyResources = resources
         }
-        val resources = arrayOfNulls<Any>(size)
-        i = 0
-        for ((_, sampled) in textures) for (texture in sampled) {
-            resources[i++] = texture
-            resources[i++] = texture.samplerKey
-        }
-        for ((_, buffer) in storageBuffers) resources[i++] = buffer
-        for ((_, images) in storageImages) for (image in images) resources[i++] = image
-        val setKey = DescriptorSetKey(
-            program,
-            textures.flatMap { (_, sampled) -> sampled.map { it.sampledView to samplers.sampler(it.samplerKey) } },
-            storageBuffers.map { it.second.buffer.buffer },
-            storageImages.flatMap { (_, images) -> images.map { it.view } }
-        )
         val set = recorder.cachedDescriptorSet(setKey, program.descriptorSetLayout) { set ->
             counts.descriptorSetsWritten++
             writeDescriptorSet(set, shader, textures, storageBuffers, storageImages)
@@ -934,13 +931,82 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         return set
     }
 
+    /**
+     * What a descriptor set holds, to compare with that of another draw without making a key: each texture with its
+     * sampler key and view, each buffer with its memory and each image
+     */
+    private fun resources(
+        textures: List<Pair<DescriptorBinding, List<SampledTexture>>>,
+        storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>,
+        storageImages: List<Pair<DescriptorBinding, List<ImageTarget>>>
+    ): Array<Any?> {
+        val resources = arrayOfNulls<Any>(resourceCount(textures, storageBuffers, storageImages))
+        var i = 0
+        for ((_, sampled) in textures) for (texture in sampled) {
+            resources[i++] = texture
+            resources[i++] = texture.samplerKey
+            resources[i++] = texture.sampledView
+        }
+        for ((_, buffer) in storageBuffers) {
+            resources[i++] = buffer
+            resources[i++] = buffer.buffer.buffer
+        }
+        for ((_, images) in storageImages) for (image in images) resources[i++] = image
+        return resources
+    }
+
+    private fun resourceCount(
+        textures: List<Pair<DescriptorBinding, List<SampledTexture>>>,
+        storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>,
+        storageImages: List<Pair<DescriptorBinding, List<ImageTarget>>>
+    ): Int {
+        var size = storageBuffers.size * 2
+        for (t in textures.indices) size += textures[t].second.size * 3
+        for (m in storageImages.indices) size += storageImages[m].second.size
+        return size
+    }
+
+    /** does [last], made by [resources], hold the resources of [textures], [storageBuffers] and [storageImages]? */
+    private fun sameResources(
+        last: Array<Any?>,
+        textures: List<Pair<DescriptorBinding, List<SampledTexture>>>,
+        storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>,
+        storageImages: List<Pair<DescriptorBinding, List<ImageTarget>>>
+    ): Boolean {
+        if (last.size != resourceCount(textures, storageBuffers, storageImages)) return false
+        var i = 0
+        for (t in textures.indices) {
+            val sampled = textures[t].second
+            for (e in sampled.indices) {
+                val texture = sampled[e]
+                val key = texture.samplerKey
+                if (last[i] !== texture || (last[i + 1] !== key && last[i + 1] != key) || (last[i + 2] as Long) != texture.sampledView) return false
+                i += 3
+            }
+        }
+        for (b in storageBuffers.indices) {
+            val buffer = storageBuffers[b].second
+            if (last[i] !== buffer || (last[i + 1] as Long) != buffer.buffer.buffer) return false
+            i += 2
+        }
+        for (m in storageImages.indices) {
+            val images = storageImages[m].second
+            for (e in images.indices) if (last[i++] != images[e]) return false
+        }
+        return true
+    }
+
     /** what a descriptor set holds besides the uniform memory: the views and samplers of textures, buffers and images */
     private data class DescriptorSetKey(
         val program: ProgramVulkan,
         val textures: List<Pair<Long, Long>>,
         val buffers: List<Long>,
         val images: List<Long>
-    )
+    ) {
+        /** worked out once, keys of draws that are the same each frame are used again */
+        private val hash = java.util.Objects.hash(program, textures, buffers, images)
+        override fun hashCode() = hash
+    }
 
     /** records a dispatch of [shader] of [x] by [y] by [z] work groups, between barriers with all other work */
     internal fun dispatch(shader: ComputeShaderVulkan, x: Int, y: Int, z: Int, barriers: Boolean = true) {
@@ -1046,7 +1112,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             val writes = VkWriteDescriptorSet.calloc(uniformStages.size + textures.size + storageBuffers.size + storageImages.size, stack)
             uniformStages.forEachIndexed { i, binding ->
                 val bufferInfo = VkDescriptorBufferInfo.calloc(1, stack)
-                bufferInfo[0].buffer(recorder.uniformBuffer).offset(0).range(shader.uniformData(binding).capacity().toLong())
+                bufferInfo[0].buffer(recorder.uniformBuffer).offset(0).range(shader.uniformData(i).capacity().toLong())
                 writes[i]
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                     .dstSet(set)
