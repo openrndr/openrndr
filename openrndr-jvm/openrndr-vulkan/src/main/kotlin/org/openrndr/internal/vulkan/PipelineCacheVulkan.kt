@@ -7,9 +7,30 @@ import org.lwjgl.vulkan.VK13.*
 import org.openrndr.draw.BlendMode
 import org.openrndr.draw.CullTestPass
 import org.openrndr.draw.DepthTestPass
+import org.openrndr.draw.StencilOperation
+import org.openrndr.draw.StencilStyle
+import org.openrndr.draw.StencilTest
 
 /** a vertex buffer binding: the bytes from one vertex or instance to the next */
 data class VertexBindingKey(val binding: Int, val stride: Int, val perInstance: Boolean)
+
+/** the stencil test and operations of one face, a copy of a [org.openrndr.draw.StencilStyle] */
+data class StencilKey(
+    val test: StencilTest,
+    val reference: Int,
+    val testMask: Int,
+    val writeMask: Int,
+    val stencilFail: StencilOperation,
+    val depthFail: StencilOperation,
+    val depthPass: StencilOperation
+) {
+    companion object {
+        fun of(style: StencilStyle) = StencilKey(
+            style.stencilTest, style.stencilTestReference, style.stencilTestMask, style.stencilWriteMask,
+            style.stencilFailOperation, style.depthFailOperation, style.depthPassOperation
+        )
+    }
+}
 
 /** a vertex attribute location read from [binding] at [offset] in [format] */
 data class VertexAttributeKey(val location: Int, val binding: Int, val format: Int, val offset: Int)
@@ -32,7 +53,10 @@ data class PipelineKey(
     val colorWriteMask: Int = VK_COLOR_COMPONENT_R_BIT or VK_COLOR_COMPONENT_G_BIT or VK_COLOR_COMPONENT_B_BIT or VK_COLOR_COMPONENT_A_BIT,
     val depthTestPass: DepthTestPass = DepthTestPass.ALWAYS,
     val depthWrite: Boolean = false,
-    val cullTestPass: CullTestPass = CullTestPass.ALWAYS
+    val cullTestPass: CullTestPass = CullTestPass.ALWAYS,
+    /** the stencil of front and back faces, null when the stencil test is off */
+    val frontStencil: StencilKey? = null,
+    val backStencil: StencilKey? = null
 )
 
 /** the graphics pipelines made so far by [PipelineKey] */
@@ -122,11 +146,17 @@ fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
 
         val hasDepth = key.depthFormat != VK_FORMAT_UNDEFINED
         val depthStencil = if (hasDepth) {
-            VkPipelineDepthStencilStateCreateInfo.calloc(stack)
+            val state = VkPipelineDepthStencilStateCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO)
                 .depthTestEnable(true)
                 .depthWriteEnable(key.depthWrite)
                 .depthCompareOp(compareOp(key.depthTestPass))
+            if (key.hasStencil && key.frontStencil != null && key.backStencil != null) {
+                state.stencilTestEnable(true)
+                stencilOpState(state.front(), key.frontStencil)
+                stencilOpState(state.back(), key.backStencil)
+            }
+            state
         } else null
 
         val dynamicState = VkPipelineDynamicStateCreateInfo.calloc(stack)
@@ -160,4 +190,36 @@ fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
         check(vkCreateGraphicsPipelines(device.device, VK_NULL_HANDLE, pipelineInfo, null, pPipeline), "vkCreateGraphicsPipelines")
         return pPipeline.get(0)
     }
+}
+
+private fun stencilOpState(state: VkStencilOpState, key: StencilKey) {
+    state.failOp(stencilOp(key.stencilFail))
+        .depthFailOp(stencilOp(key.depthFail))
+        .passOp(stencilOp(key.depthPass))
+        .compareOp(stencilCompareOp(key.test))
+        .compareMask(key.testMask)
+        .writeMask(key.writeMask)
+        .reference(key.reference)
+}
+
+private fun stencilOp(operation: StencilOperation): Int = when (operation) {
+    StencilOperation.KEEP -> VK_STENCIL_OP_KEEP
+    StencilOperation.ZERO -> VK_STENCIL_OP_ZERO
+    StencilOperation.REPLACE -> VK_STENCIL_OP_REPLACE
+    StencilOperation.INCREASE -> VK_STENCIL_OP_INCREMENT_AND_CLAMP
+    StencilOperation.INCREASE_WRAP -> VK_STENCIL_OP_INCREMENT_AND_WRAP
+    StencilOperation.DECREASE -> VK_STENCIL_OP_DECREMENT_AND_CLAMP
+    StencilOperation.DECREASE_WRAP -> VK_STENCIL_OP_DECREMENT_AND_WRAP
+    StencilOperation.INVERT -> VK_STENCIL_OP_INVERT
+}
+
+private fun stencilCompareOp(test: StencilTest): Int = when (test) {
+    StencilTest.NEVER -> VK_COMPARE_OP_NEVER
+    StencilTest.LESS -> VK_COMPARE_OP_LESS
+    StencilTest.LESS_OR_EQUAL -> VK_COMPARE_OP_LESS_OR_EQUAL
+    StencilTest.GREATER -> VK_COMPARE_OP_GREATER
+    StencilTest.GREATER_OR_EQUAL -> VK_COMPARE_OP_GREATER_OR_EQUAL
+    StencilTest.EQUAL -> VK_COMPARE_OP_EQUAL
+    StencilTest.NOT_EQUAL -> VK_COMPARE_OP_NOT_EQUAL
+    StencilTest.ALWAYS, StencilTest.DISABLED -> VK_COMPARE_OP_ALWAYS
 }

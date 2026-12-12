@@ -9,6 +9,9 @@ import org.lwjgl.vulkan.VK13.*
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.internal.*
+import org.openrndr.internal.glcommon.FontImageMapManager
+import org.openrndr.internal.glcommon.ShadeStyleManagerGLCommon
+import org.openrndr.internal.glcommon.ShaderGeneratorsGLCommon
 import java.nio.Buffer
 import java.nio.ByteBuffer
 import kotlin.math.max
@@ -93,10 +96,18 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
 
     override val shaderLanguage: ShaderLanguage = GLSL("450")
 
-    override fun shaderConfiguration(type: ShaderType): String = "#version 450\n"
+    /**
+     * The preamble of the shaders of shade styles and filters. The GLSL openrndr generates for desktop OpenGL compiles
+     * with the relaxed Vulkan rules, so OR_GL is defined, OR_VULKAN tells Vulkan apart.
+     */
+    override fun shaderConfiguration(type: ShaderType): String = """
+        #version 450
+        #define OR_IN_OUT
+        #define OR_GL
+        #define OR_VULKAN
+    """.trimIndent()
 
-    override val shaderGenerators: ShaderGenerators
-        get() = notImplemented("shader generators")
+    override val shaderGenerators: ShaderGenerators = ShaderGeneratorsGLCommon()
 
     override fun createShader(
         vsCode: String,
@@ -133,7 +144,12 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         gsGenerator: ((ShadeStructure) -> String)?,
         fsGenerator: (ShadeStructure) -> String,
         session: Session?
-    ): ShadeStyleManager = notImplemented("createShadeStyleManager")
+    ): ShadeStyleManager {
+        require(tcsGenerator == null && tesGenerator == null && gsGenerator == null) {
+            "geometry and tessellation shaders are not supported by the Vulkan backend"
+        }
+        return ShadeStyleManagerGLCommon(name, vsGenerator, null, null, null, fsGenerator)
+    }
 
     override fun createComputeStyleManager(session: Session?): ComputeStyleManager =
         notImplemented("createComputeStyleManager")
@@ -332,8 +348,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
     override fun destroyContext(context: Long) {
     }
 
-    override val fontImageMapManager: FontMapManager
-        get() = notImplemented("fontImageMapManager")
+    override val fontImageMapManager: FontMapManager by lazy { FontImageMapManager() }
 
     override val fontVectorMapManager: FontMapManager
         get() = notImplemented("fontVectorMapManager")
@@ -679,9 +694,23 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                     (if (mask.blue) VK_COLOR_COMPONENT_B_BIT else 0) or (if (mask.alpha) VK_COLOR_COMPONENT_A_BIT else 0),
             depthTestPass = style.depthTestPass,
             depthWrite = style.depthWrite,
-            cullTestPass = style.cullTestPass
+            cullTestPass = style.cullTestPass,
+            frontStencil = stencilKeys(style).first,
+            backStencil = stencilKeys(style).second
         )
     }
+
+    /**
+     * The stencil of front and back faces as the OpenGL driver sets it: [DrawStyle.stencil] for both when the front
+     * and back stencils are the same object, which is off when its test is disabled, else each of them
+     */
+    private fun stencilKeys(style: DrawStyle): Pair<StencilKey?, StencilKey?> =
+        if (style.frontStencil === style.backStencil) {
+            if (style.stencil.stencilTest == StencilTest.DISABLED) null to null
+            else StencilKey.of(style.stencil).let { it to it }
+        } else {
+            StencilKey.of(style.frontStencil) to StencilKey.of(style.backStencil)
+        }
 
     override fun close() {
         flush()
