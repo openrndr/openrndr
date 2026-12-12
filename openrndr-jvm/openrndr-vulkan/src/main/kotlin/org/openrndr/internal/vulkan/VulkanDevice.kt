@@ -9,8 +9,12 @@ import org.lwjgl.vulkan.EXTDebugUtils.*
 import org.lwjgl.vulkan.KHRPortabilityEnumeration.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
 import org.lwjgl.vulkan.KHRPortabilityEnumeration.VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
 import org.lwjgl.vulkan.VK10.*
-import org.lwjgl.vulkan.VK11.VK_API_VERSION_1_1
-import org.lwjgl.vulkan.VK13.VK_API_VERSION_1_3
+import org.lwjgl.util.vma.Vma.*
+import org.lwjgl.util.vma.VmaAllocatorCreateInfo
+import org.lwjgl.util.vma.VmaVulkanFunctions
+import org.lwjgl.vulkan.VK11.*
+import org.lwjgl.vulkan.VK12.*
+import org.lwjgl.vulkan.VK13.*
 
 private val logger = KotlinLogging.logger { }
 
@@ -21,7 +25,10 @@ private const val VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation"
 
 /**
  * A Vulkan instance, the physical device it picked and a logical device with one queue for graphics, compute and
- * transfers. It has no surface, swapchains are made per window by the application.
+ * transfers, a VMA allocator for its memory and a command pool for its queue. It has no surface, swapchains are made
+ * per window by the application.
+ *
+ * It needs Vulkan 1.3, for dynamic rendering and synchronization2, which MoltenVK has.
  *
  * Validation is turned on with `-Dorg.openrndr.vulkan.validation=true` and needs the Khronos validation layer to be
  * installed, its messages are logged.
@@ -46,6 +53,12 @@ class VulkanDevice(
 
     /** the device extensions that were enabled */
     val enabledExtensions: Set<String>
+
+    /** the VMA allocator that buffers and images are allocated with */
+    val allocator: Long
+
+    /** the pool of the command buffers of [submit], for [queue] */
+    val commandPool: Long
 
     private var debugMessenger = VK_NULL_HANDLE
 
@@ -133,8 +146,14 @@ class VulkanDevice(
                 .queueFamilyIndex(queueFamilyIndex)
                 .pQueuePriorities(stack.floats(1.0f))
 
+            val features13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
+                .dynamicRendering(true)
+                .synchronization2(true)
+
             val deviceInfo = VkDeviceCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO)
+                .pNext(features13.address())
                 .pQueueCreateInfos(queueInfo)
                 .ppEnabledExtensionNames(stack.utf8List(enabledExtensions))
 
@@ -146,9 +165,68 @@ class VulkanDevice(
             vkGetDeviceQueue(device, queueFamilyIndex, 0, pQueue)
             queue = VkQueue(pQueue.get(0), device)
 
+            val functions = VmaVulkanFunctions.calloc(stack).set(instance, device)
+            val allocatorInfo = VmaAllocatorCreateInfo.calloc(stack)
+                .physicalDevice(physicalDevice)
+                .device(device)
+                .instance(instance)
+                .pVulkanFunctions(functions)
+                .vulkanApiVersion(VK_API_VERSION_1_3)
+            val pAllocator = stack.mallocPointer(1)
+            check(vmaCreateAllocator(allocatorInfo, pAllocator), "vmaCreateAllocator")
+            allocator = pAllocator.get(0)
+
+            val poolInfo = VkCommandPoolCreateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO)
+                .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT or VK_COMMAND_POOL_CREATE_TRANSIENT_BIT)
+                .queueFamilyIndex(queueFamilyIndex)
+            val pPool = stack.mallocLong(1)
+            check(vkCreateCommandPool(device, poolInfo, null, pPool), "vkCreateCommandPool")
+            commandPool = pPool.get(0)
+
             logger.info {
                 "Vulkan ${VK_API_VERSION_MAJOR(apiVersion)}.${VK_API_VERSION_MINOR(apiVersion)} on $deviceName" +
                         if (useValidation) " with validation" else ""
+            }
+        }
+    }
+
+    /**
+     * Records commands with [record] in a new command buffer, submits it to [queue] and waits until the GPU has
+     * executed them.
+     */
+    fun submit(record: (VkCommandBuffer) -> Unit) {
+        stackPush().use { stack ->
+            val allocateInfo = VkCommandBufferAllocateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                .commandPool(commandPool)
+                .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                .commandBufferCount(1)
+            val pCommandBuffer = stack.mallocPointer(1)
+            check(vkAllocateCommandBuffers(device, allocateInfo, pCommandBuffer), "vkAllocateCommandBuffers")
+            val commandBuffer = VkCommandBuffer(pCommandBuffer.get(0), device)
+            try {
+                val beginInfo = VkCommandBufferBeginInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                    .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
+                check(vkBeginCommandBuffer(commandBuffer, beginInfo), "vkBeginCommandBuffer")
+                record(commandBuffer)
+                check(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer")
+
+                val fenceInfo = VkFenceCreateInfo.calloc(stack).sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO)
+                val pFence = stack.mallocLong(1)
+                check(vkCreateFence(device, fenceInfo, null, pFence), "vkCreateFence")
+                try {
+                    val submitInfo = VkSubmitInfo.calloc(stack)
+                        .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                        .pCommandBuffers(pCommandBuffer)
+                    check(vkQueueSubmit(queue, submitInfo, pFence.get(0)), "vkQueueSubmit")
+                    check(vkWaitForFences(device, pFence, true, Long.MAX_VALUE), "vkWaitForFences")
+                } finally {
+                    vkDestroyFence(device, pFence.get(0), null)
+                }
+            } finally {
+                vkFreeCommandBuffers(device, commandPool, commandBuffer)
             }
         }
     }
@@ -166,7 +244,14 @@ class VulkanDevice(
             val physicalDevice = VkPhysicalDevice(handles.get(i), instance)
             val properties = VkPhysicalDeviceProperties.calloc(stack)
             vkGetPhysicalDeviceProperties(physicalDevice, properties)
-            if (properties.apiVersion() < VK_API_VERSION_1_1) return@mapNotNull null
+            if (properties.apiVersion() < VK_API_VERSION_1_3) return@mapNotNull null
+            val features13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
+            val features = VkPhysicalDeviceFeatures2.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+                .pNext(features13.address())
+            vkGetPhysicalDeviceFeatures2(physicalDevice, features)
+            if (!features13.dynamicRendering() || !features13.synchronization2()) return@mapNotNull null
 
             val familyCount = stack.mallocInt(1)
             vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, familyCount, null)
@@ -177,7 +262,7 @@ class VulkanDevice(
             Triple(physicalDevice, family, properties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
         }
         val picked = candidates.firstOrNull { it.third } ?: candidates.firstOrNull()
-        ?: error("no Vulkan 1.1 device with a graphics, compute and transfer queue found")
+        ?: error("no Vulkan 1.3 device with dynamic rendering and a graphics, compute and transfer queue found")
         return picked.first to picked.second
     }
 
@@ -207,6 +292,8 @@ class VulkanDevice(
 
     override fun close() {
         vkDeviceWaitIdle(device)
+        vkDestroyCommandPool(device, commandPool, null)
+        vmaDestroyAllocator(allocator)
         vkDestroyDevice(device, null)
         if (debugMessenger != VK_NULL_HANDLE) {
             vkDestroyDebugUtilsMessengerEXT(instance, debugMessenger, null)
