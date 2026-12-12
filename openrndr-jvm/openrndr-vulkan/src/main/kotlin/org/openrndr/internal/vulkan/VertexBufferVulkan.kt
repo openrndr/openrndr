@@ -105,3 +105,67 @@ class VertexBufferShadowVulkan(override val vertexBuffer: VertexBufferVulkan) : 
 
     override fun close() = destroy()
 }
+
+/**
+ * An index buffer of the Vulkan backend, in memory the CPU writes directly. Like [VertexBufferVulkan] it flushes the
+ * recorded draws that use it before it is written.
+ */
+class IndexBufferVulkan(
+    private val driver: DriverVulkan,
+    override val indexCount: Int,
+    override val type: IndexType,
+    override val session: Session?
+) : IndexBuffer {
+    private val size = (indexCount * type.sizeInBytes).toLong().coerceAtLeast(4)
+
+    val buffer = VulkanBuffer(
+        driver.device, size,
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT or VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        HostAccess.SEQUENTIAL_WRITE
+    )
+
+    /** the submission of the last draw that used this buffer */
+    var usedIn = -1L
+
+    private var destroyed = false
+
+    val indexType: Int
+        get() = when (type) {
+            IndexType.INT16 -> VK_INDEX_TYPE_UINT16
+            IndexType.INT32 -> VK_INDEX_TYPE_UINT32
+        }
+
+    private fun waitUntilUnused() {
+        if (usedIn == driver.recorder.submission && driver.recorder.recording) {
+            driver.flush()
+        }
+    }
+
+    override fun write(data: ByteBuffer, offsetInBytes: Int) {
+        require(offsetInBytes + data.remaining() <= size) {
+            "writing ${data.remaining()} bytes at $offsetInBytes exceeds the $size bytes of the index buffer"
+        }
+        waitUntilUnused()
+        buffer.mapped!!.duplicate().position(offsetInBytes).put(data.duplicate())
+        buffer.flush()
+    }
+
+    override fun read(data: ByteBuffer, offsetInBytes: Int) {
+        waitUntilUnused()
+        val source = buffer.mapped!!.duplicate()
+        source.position(offsetInBytes).limit(offsetInBytes + minOf(data.remaining(), size.toInt() - offsetInBytes))
+        data.duplicate().put(source)
+    }
+
+    override fun shaderStorageBufferView(): ShaderStorageBuffer = notImplemented("shaderStorageBufferView")
+
+    override fun destroy() {
+        if (destroyed) return
+        destroyed = true
+        session?.untrack(this)
+        driver.recorder.afterCompletion { buffer.close() }
+    }
+
+    override fun close() = destroy()
+}

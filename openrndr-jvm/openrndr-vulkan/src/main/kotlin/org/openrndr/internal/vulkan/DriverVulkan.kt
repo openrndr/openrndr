@@ -25,8 +25,9 @@ internal fun notImplemented(what: String): Nothing = TODO("Vulkan backend: $what
  * Clip space is mapped to pixels as in OpenGL, y up and the bottom row first in memory, so that images, texture
  * coordinates and `gl_FragCoord` agree with the OpenGL driver. Presenting to a window flips the image.
  *
- * Implemented so far: shaders with uniforms, color and depth buffers, render targets, vertex buffers, non-indexed
- * draws with blending, depth testing, culling, color masks and clipping. Everything else throws.
+ * Implemented so far: shaders with uniforms and textures, color and depth buffers, render targets, vertex and index
+ * buffers, plain, indexed and instanced draws with blending, depth testing, culling, color masks and clipping.
+ * Everything else throws.
  */
 class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoCloseable {
     val compiler = ShaderCompilerVulkan()
@@ -271,7 +272,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
     }
 
     override fun createDynamicIndexBuffer(elementCount: Int, type: IndexType, session: Session?): IndexBuffer =
-        notImplemented("createDynamicIndexBuffer")
+        IndexBufferVulkan(this, elementCount, type, session).also { session?.track(it) }
 
     override fun createShaderStorageBuffer(format: ShaderStorageFormat, session: Session?): ShaderStorageBuffer =
         notImplemented("createShaderStorageBuffer")
@@ -293,7 +294,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         indexOffset: Int,
         indexCount: Int,
         verticesPerPatch: Int
-    ): Unit = notImplemented("drawIndexedVertexBuffer")
+    ): Unit = draw(shader, vertexBuffers, emptyList(), drawPrimitive, 0, indexCount, 0, 1, indexBuffer, indexOffset)
 
     override fun drawInstances(
         shader: Shader,
@@ -318,7 +319,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         instanceOffset: Int,
         instanceCount: Int,
         verticesPerPatch: Int
-    ): Unit = notImplemented("drawIndexedInstances")
+    ): Unit = draw(
+        shader, vertexBuffers, instanceAttributes, drawPrimitive, 0, indexCount, instanceOffset, instanceCount,
+        indexBuffer, indexOffset
+    )
 
     override fun setState(drawStyle: DrawStyle) {
         this.drawStyle = drawStyle
@@ -443,9 +447,17 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         first: Int,
         count: Int,
         firstInstance: Int,
-        instanceCount: Int
+        instanceCount: Int,
+        indexBuffer: IndexBuffer? = null,
+        indexOffsetInBytes: Int = 0
     ) {
         if (count == 0 || instanceCount == 0) return
+        // indexOffset is in bytes, as the OpenGL driver passes it to glDrawElements
+        if (indexBuffer != null) {
+            require(indexOffsetInBytes % indexBuffer.type.sizeInBytes == 0) {
+                "the index offset of $indexOffsetInBytes bytes is not a multiple of the ${indexBuffer.type.sizeInBytes} bytes of an index"
+            }
+        }
         shader as ShaderVulkan
         val program = shader.program
         val target = activeRenderTarget as RenderTargetVulkan
@@ -555,7 +567,14 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             handles.flip()
             vkCmdBindVertexBuffers(cmd, 0, handles, stack.callocLong(buffers.size))
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), null)
-            vkCmdDraw(cmd, count, instanceCount, first, firstInstance)
+            if (indexBuffer != null) {
+                indexBuffer as IndexBufferVulkan
+                indexBuffer.usedIn = recorder.submission
+                vkCmdBindIndexBuffer(cmd, indexBuffer.buffer.buffer, indexOffsetInBytes.toLong(), indexBuffer.indexType)
+                vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
+            } else {
+                vkCmdDraw(cmd, count, instanceCount, first, firstInstance)
+            }
         }
     }
 
