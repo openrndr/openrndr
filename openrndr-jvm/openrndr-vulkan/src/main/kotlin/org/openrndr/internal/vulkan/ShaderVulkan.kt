@@ -209,8 +209,20 @@ abstract class ProgramShaderVulkan(
         setArray(name, value.size, 16) { offset, i -> buffer.putInt(offset, value[i].x).putInt(offset + 4, value[i].y) }
     }
 
-    override fun buffer(name: String, vertexBuffer: VertexBuffer): Unit = notImplemented("vertex buffers as storage buffers")
-    override fun buffer(name: String, indexBuffer: IndexBuffer): Unit = notImplemented("index buffers as storage buffers")
+    /**
+     * Binds the memory of [vertexBuffer] to the storage buffer block [name], the GPU owns the buffer after this. Blocks
+     * the program doesn't use are ignored, the buffer stays as it is.
+     */
+    override fun buffer(name: String, vertexBuffer: VertexBuffer) {
+        if (program.layout.bindingOf(name) == null) return
+        buffer(name, vertexBuffer.shaderStorageBufferView())
+    }
+
+    /** binds the memory of [indexBuffer] to the storage buffer block [name], see the vertex buffer variant */
+    override fun buffer(name: String, indexBuffer: IndexBuffer) {
+        if (program.layout.bindingOf(name) == null) return
+        buffer(name, indexBuffer.shaderStorageBufferView())
+    }
 
     /** binds [shaderStorageBuffer] to the storage buffer block [name], blocks the program doesn't use are ignored */
     override fun buffer(name: String, shaderStorageBuffer: ShaderStorageBuffer) {

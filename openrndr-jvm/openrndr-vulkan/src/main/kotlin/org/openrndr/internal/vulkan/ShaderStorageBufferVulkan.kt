@@ -11,23 +11,87 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
+ * Copies [source] to [offset] in [target], in the order of the recorded work: the bytes are staged in stream memory of
+ * the submission, or in memory of their own when they are many. The copy is put between barriers that order it after
+ * and before every other use of the buffer.
+ */
+internal fun uploadToBuffer(driver: DriverVulkan, target: VulkanBuffer, offset: Long, source: ByteBuffer) {
+    val length = source.remaining()
+    if (length == 0) return
+    val region = driver.recorder.stream(length.toLong())
+    val staging = region?.buffer ?: VulkanBuffer(driver.device, length.toLong(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, HostAccess.SEQUENTIAL_WRITE)
+    val stagingOffset = region?.offset ?: 0L
+    staging.mapped!!.duplicate().position(stagingOffset.toInt()).put(source.duplicate())
+    if (region == null) {
+        staging.flush()
+        driver.recorder.afterCompletion { staging.close() }
+    }
+    driver.transfer { cmd ->
+        beforeTransfer(cmd, write = true)
+        stackPush().use { stack ->
+            val copy = VkBufferCopy.calloc(1, stack)
+            copy[0].srcOffset(stagingOffset).dstOffset(offset).size(length.toLong())
+            vkCmdCopyBuffer(cmd, staging.buffer, target.buffer, copy)
+        }
+        afterTransfer(cmd)
+    }
+}
+
+/** copies [length] bytes from [offset] in [source] to [target] once the recorded work has written them, waits for the GPU */
+internal fun downloadFromBuffer(driver: DriverVulkan, source: VulkanBuffer, offset: Long, length: Int, target: ByteBuffer) {
+    if (length == 0) return
+    VulkanBuffer(driver.device, length.toLong(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, HostAccess.READ).use { readback ->
+        driver.transfer { cmd ->
+            beforeTransfer(cmd, write = false)
+            stackPush().use { stack ->
+                val copy = VkBufferCopy.calloc(1, stack)
+                copy[0].srcOffset(offset).dstOffset(0).size(length.toLong())
+                vkCmdCopyBuffer(cmd, source.buffer, readback.buffer, copy)
+            }
+        }
+        driver.flush()
+        readback.invalidate()
+        target.duplicate().put(readback.mapped!!.duplicate().limit(length))
+    }
+}
+
+/** copies [length] bytes from [sourceOffset] in [source] to [targetOffset] in [target] on the GPU, between barriers */
+internal fun copyBuffer(driver: DriverVulkan, source: VulkanBuffer, sourceOffset: Long, target: VulkanBuffer, targetOffset: Long, length: Long) {
+    if (length == 0L) return
+    driver.transfer { cmd ->
+        beforeTransfer(cmd, write = true)
+        stackPush().use { stack ->
+            val copy = VkBufferCopy.calloc(1, stack)
+            copy[0].srcOffset(sourceOffset).dstOffset(targetOffset).size(length)
+            vkCmdCopyBuffer(cmd, source.buffer, target.buffer, copy)
+        }
+        afterTransfer(cmd)
+    }
+}
+
+/** the usage of buffers shaders read and write, which may also be drawn, used as indices or copied */
+internal const val STORAGE_BUFFER_USAGE = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or
+        VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT or VK_BUFFER_USAGE_TRANSFER_SRC_BIT or
+        VK_BUFFER_USAGE_TRANSFER_DST_BIT
+
+/**
  * A shader storage buffer of the Vulkan backend. Shaders write it, so unlike vertex buffers it has no copy on the CPU
  * that stays true: it lives in device memory, writes are copied to it in the order of the recorded work and reads
  * copy it back, waiting for the GPU. Copies are put between barriers that order them after and before every other use
  * of the buffer.
+ *
+ * It is a view of the memory of a vertex or index buffer when [viewOf] is given, the memory is that buffer's and
+ * destroying the view leaves it.
  */
 class ShaderStorageBufferVulkan(
     private val driver: DriverVulkan,
     override val format: ShaderStorageFormat,
-    override val session: Session?
+    override val session: Session?,
+    private val viewOf: VulkanBuffer? = null
 ) : ShaderStorageBuffer {
     private val size = format.size.toLong().coerceAtLeast(4)
 
-    val buffer = VulkanBuffer(
-        driver.device, size,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or VK_BUFFER_USAGE_INDEX_BUFFER_BIT or
-                VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT or VK_BUFFER_USAGE_TRANSFER_SRC_BIT or VK_BUFFER_USAGE_TRANSFER_DST_BIT
-    )
+    val buffer = viewOf ?: VulkanBuffer(driver.device, size, STORAGE_BUFFER_USAGE)
 
     private var destroyed = false
     private var realShadow: ShaderStorageBufferShadowVulkan? = null
@@ -45,46 +109,14 @@ class ShaderStorageBufferVulkan(
     }
 
     override fun write(source: ByteBuffer, writeOffset: Int) {
-        val length = source.remaining()
-        requireRange(writeOffset, length)
-        if (length == 0) return
-        // the bytes are staged in stream memory of the submission, or in memory of their own when they are many
-        val region = driver.recorder.stream(length.toLong())
-        val staging = region?.buffer ?: VulkanBuffer(driver.device, length.toLong(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, HostAccess.SEQUENTIAL_WRITE)
-        val stagingOffset = region?.offset ?: 0L
-        staging.mapped!!.duplicate().position(stagingOffset.toInt()).put(source.duplicate())
-        if (region == null) {
-            staging.flush()
-            driver.recorder.afterCompletion { staging.close() }
-        }
-        driver.transfer { cmd ->
-            beforeTransfer(cmd, write = true)
-            stackPush().use { stack ->
-                val copy = VkBufferCopy.calloc(1, stack)
-                copy[0].srcOffset(stagingOffset).dstOffset(writeOffset.toLong()).size(length.toLong())
-                vkCmdCopyBuffer(cmd, staging.buffer, buffer.buffer, copy)
-            }
-            afterTransfer(cmd)
-        }
+        requireRange(writeOffset, source.remaining())
+        uploadToBuffer(driver, buffer, writeOffset.toLong(), source)
     }
 
     override fun read(target: ByteBuffer, readOffset: Int) {
         val length = minOf(target.remaining(), format.size - readOffset)
         requireRange(readOffset, length)
-        if (length == 0) return
-        VulkanBuffer(driver.device, length.toLong(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, HostAccess.READ).use { readback ->
-            driver.transfer { cmd ->
-                beforeTransfer(cmd, write = false)
-                stackPush().use { stack ->
-                    val copy = VkBufferCopy.calloc(1, stack)
-                    copy[0].srcOffset(readOffset.toLong()).dstOffset(0).size(length.toLong())
-                    vkCmdCopyBuffer(cmd, buffer.buffer, readback.buffer, copy)
-                }
-            }
-            driver.flush()
-            readback.invalidate()
-            target.duplicate().put(readback.mapped!!.duplicate().limit(length))
-        }
+        downloadFromBuffer(driver, buffer, readOffset.toLong(), length, target)
     }
 
     override fun write(source: FloatArray, byteOffset: Int) {
@@ -143,16 +175,7 @@ class ShaderStorageBufferVulkan(
         require(targetOffset >= 0 && targetOffset + sizeInBytes <= target.format.size) {
             "$sizeInBytes bytes at $targetOffset exceed the ${target.format.size} bytes of the target"
         }
-        if (sizeInBytes == 0) return
-        driver.transfer { cmd ->
-            beforeTransfer(cmd, write = true)
-            stackPush().use { stack ->
-                val copy = VkBufferCopy.calloc(1, stack)
-                copy[0].srcOffset(sourceOffset.toLong()).dstOffset(targetOffset.toLong()).size(sizeInBytes.toLong())
-                vkCmdCopyBuffer(cmd, buffer.buffer, target.buffer.buffer, copy)
-            }
-            afterTransfer(cmd)
-        }
+        copyBuffer(driver, buffer, sourceOffset.toLong(), target.buffer, targetOffset.toLong(), sizeInBytes.toLong())
     }
 
     override fun createByteBuffer(): ByteBuffer = ByteBuffer.allocateDirect(format.size).order(ByteOrder.nativeOrder())
@@ -181,7 +204,7 @@ class ShaderStorageBufferVulkan(
         destroyed = true
         session?.untrack(this)
         realShadow?.destroy()
-        driver.recorder.afterCompletion { buffer.close() }
+        if (viewOf == null) driver.recorder.afterCompletion { buffer.close() }
     }
 
     override fun close() = destroy()
