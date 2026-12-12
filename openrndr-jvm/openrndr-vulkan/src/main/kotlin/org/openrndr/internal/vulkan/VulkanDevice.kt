@@ -1,0 +1,270 @@
+package org.openrndr.internal.vulkan
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import org.lwjgl.PointerBuffer
+import org.lwjgl.system.MemoryStack
+import org.lwjgl.system.MemoryStack.stackPush
+import org.lwjgl.vulkan.*
+import org.lwjgl.vulkan.EXTDebugUtils.*
+import org.lwjgl.vulkan.KHRPortabilityEnumeration.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
+import org.lwjgl.vulkan.KHRPortabilityEnumeration.VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
+import org.lwjgl.vulkan.VK10.*
+import org.lwjgl.vulkan.VK11.VK_API_VERSION_1_1
+import org.lwjgl.vulkan.VK13.VK_API_VERSION_1_3
+
+private val logger = KotlinLogging.logger { }
+
+/** the device extension that MoltenVK and other implementations that are not fully conformant list, it must be enabled */
+private const val VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME = "VK_KHR_portability_subset"
+
+private const val VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation"
+
+/**
+ * A Vulkan instance, the physical device it picked and a logical device with one queue for graphics, compute and
+ * transfers. It has no surface, swapchains are made per window by the application.
+ *
+ * Validation is turned on with `-Dorg.openrndr.vulkan.validation=true` and needs the Khronos validation layer to be
+ * installed, its messages are logged.
+ */
+class VulkanDevice(
+    applicationName: String = "openrndr",
+    validation: Boolean = System.getProperty("org.openrndr.vulkan.validation") == "true",
+    instanceExtensions: List<String> = emptyList()
+) : AutoCloseable {
+    val instance: VkInstance
+    val physicalDevice: VkPhysicalDevice
+    val device: VkDevice
+
+    /** the family of [queue], which supports graphics, compute and transfers */
+    val queueFamilyIndex: Int
+    val queue: VkQueue
+
+    /** the Vulkan version of [physicalDevice], see [VK_API_VERSION_MAJOR] and [VK_API_VERSION_MINOR] */
+    val apiVersion: Int
+    val deviceName: String
+    val limits: Limits
+
+    /** the device extensions that were enabled */
+    val enabledExtensions: Set<String>
+
+    private var debugMessenger = VK_NULL_HANDLE
+
+    /** the limits of the physical device openrndr's [org.openrndr.internal.DriverProperties] are made from */
+    data class Limits(
+        val maxImageDimension2D: Int,
+        val maxColorAttachments: Int,
+        val framebufferColorSampleCounts: Int,
+        val sampledImageColorSampleCounts: Int,
+        val timestampPeriod: Float,
+        val minUniformBufferOffsetAlignment: Long,
+        val minStorageBufferOffsetAlignment: Long
+    )
+
+    init {
+        stackPush().use { stack ->
+            val availableLayers = availableLayers(stack)
+            val useValidation = validation && VALIDATION_LAYER in availableLayers
+            if (validation && !useValidation) {
+                logger.warn { "Vulkan validation was asked for but $VALIDATION_LAYER is not installed" }
+            }
+
+            val availableInstanceExtensions = availableInstanceExtensions(stack)
+            val extensions = instanceExtensions.toMutableSet()
+            var flags = 0
+            // without the Vulkan loader, as with LWJGL's MoltenVK on macOS, portability enumeration is not listed
+            if (VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME in availableInstanceExtensions) {
+                extensions += VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
+                flags = flags or VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
+            }
+            val debugUtils = VK_EXT_DEBUG_UTILS_EXTENSION_NAME in availableInstanceExtensions
+            if (debugUtils) {
+                extensions += VK_EXT_DEBUG_UTILS_EXTENSION_NAME
+            }
+
+            val appInfo = VkApplicationInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_APPLICATION_INFO)
+                .pApplicationName(stack.UTF8(applicationName))
+                .pEngineName(stack.UTF8("openrndr"))
+                .apiVersion(VK_API_VERSION_1_3)
+
+            val createInfo = VkInstanceCreateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
+                .flags(flags)
+                .pApplicationInfo(appInfo)
+                .ppEnabledExtensionNames(stack.utf8List(extensions))
+                .ppEnabledLayerNames(if (useValidation) stack.utf8List(listOf(VALIDATION_LAYER)) else null)
+
+            val pInstance = stack.mallocPointer(1)
+            check(vkCreateInstance(createInfo, null, pInstance), "vkCreateInstance")
+            instance = VkInstance(pInstance.get(0), createInfo)
+
+            if (debugUtils && useValidation) {
+                debugMessenger = createDebugMessenger(stack)
+            }
+
+            val picked = pickPhysicalDevice(stack)
+            physicalDevice = picked.first
+            queueFamilyIndex = picked.second
+
+            val properties = VkPhysicalDeviceProperties.calloc(stack)
+            vkGetPhysicalDeviceProperties(physicalDevice, properties)
+            apiVersion = properties.apiVersion()
+            deviceName = properties.deviceNameString()
+            val l = properties.limits()
+            limits = Limits(
+                maxImageDimension2D = l.maxImageDimension2D(),
+                maxColorAttachments = l.maxColorAttachments(),
+                framebufferColorSampleCounts = l.framebufferColorSampleCounts(),
+                sampledImageColorSampleCounts = l.sampledImageColorSampleCounts(),
+                timestampPeriod = l.timestampPeriod(),
+                minUniformBufferOffsetAlignment = l.minUniformBufferOffsetAlignment(),
+                minStorageBufferOffsetAlignment = l.minStorageBufferOffsetAlignment()
+            )
+
+            val availableDeviceExtensions = availableDeviceExtensions(stack, physicalDevice)
+            enabledExtensions = buildSet {
+                if (VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME in availableDeviceExtensions) {
+                    add(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
+                }
+            }
+
+            val queueInfo = VkDeviceQueueCreateInfo.calloc(1, stack)
+                .sType(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO)
+                .queueFamilyIndex(queueFamilyIndex)
+                .pQueuePriorities(stack.floats(1.0f))
+
+            val deviceInfo = VkDeviceCreateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO)
+                .pQueueCreateInfos(queueInfo)
+                .ppEnabledExtensionNames(stack.utf8List(enabledExtensions))
+
+            val pDevice = stack.mallocPointer(1)
+            check(vkCreateDevice(physicalDevice, deviceInfo, null, pDevice), "vkCreateDevice")
+            device = VkDevice(pDevice.get(0), physicalDevice, deviceInfo, VK_API_VERSION_1_3)
+
+            val pQueue = stack.mallocPointer(1)
+            vkGetDeviceQueue(device, queueFamilyIndex, 0, pQueue)
+            queue = VkQueue(pQueue.get(0), device)
+
+            logger.info {
+                "Vulkan ${VK_API_VERSION_MAJOR(apiVersion)}.${VK_API_VERSION_MINOR(apiVersion)} on $deviceName" +
+                        if (useValidation) " with validation" else ""
+            }
+        }
+    }
+
+    /** picks a discrete GPU over others, with a queue family that does graphics, compute and transfers */
+    private fun pickPhysicalDevice(stack: MemoryStack): Pair<VkPhysicalDevice, Int> {
+        val count = stack.mallocInt(1)
+        check(vkEnumeratePhysicalDevices(instance, count, null), "vkEnumeratePhysicalDevices")
+        require(count.get(0) > 0) { "no Vulkan devices found" }
+        val handles = stack.mallocPointer(count.get(0))
+        check(vkEnumeratePhysicalDevices(instance, count, handles), "vkEnumeratePhysicalDevices")
+
+        val wanted = VK_QUEUE_GRAPHICS_BIT or VK_QUEUE_COMPUTE_BIT or VK_QUEUE_TRANSFER_BIT
+        val candidates = (0 until handles.capacity()).mapNotNull { i ->
+            val physicalDevice = VkPhysicalDevice(handles.get(i), instance)
+            val properties = VkPhysicalDeviceProperties.calloc(stack)
+            vkGetPhysicalDeviceProperties(physicalDevice, properties)
+            if (properties.apiVersion() < VK_API_VERSION_1_1) return@mapNotNull null
+
+            val familyCount = stack.mallocInt(1)
+            vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, familyCount, null)
+            val families = VkQueueFamilyProperties.malloc(familyCount.get(0), stack)
+            vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, familyCount, families)
+            val family = (0 until families.capacity()).firstOrNull { families[it].queueFlags() and wanted == wanted }
+                ?: return@mapNotNull null
+            Triple(physicalDevice, family, properties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
+        }
+        val picked = candidates.firstOrNull { it.third } ?: candidates.firstOrNull()
+        ?: error("no Vulkan 1.1 device with a graphics, compute and transfer queue found")
+        return picked.first to picked.second
+    }
+
+    private fun createDebugMessenger(stack: MemoryStack): Long {
+        val info = VkDebugUtilsMessengerCreateInfoEXT.calloc(stack)
+            .sType(VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT)
+            .messageSeverity(
+                VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT or VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT
+            )
+            .messageType(
+                VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT or VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT or
+                        VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT
+            )
+            .pfnUserCallback { severity, _, pCallbackData, _ ->
+                val message = VkDebugUtilsMessengerCallbackDataEXT.create(pCallbackData).pMessageString()
+                if (severity and VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT != 0) {
+                    logger.error { message }
+                } else {
+                    logger.warn { message }
+                }
+                VK_FALSE
+            }
+        val pMessenger = stack.mallocLong(1)
+        check(vkCreateDebugUtilsMessengerEXT(instance, info, null, pMessenger), "vkCreateDebugUtilsMessengerEXT")
+        return pMessenger.get(0)
+    }
+
+    override fun close() {
+        vkDeviceWaitIdle(device)
+        vkDestroyDevice(device, null)
+        if (debugMessenger != VK_NULL_HANDLE) {
+            vkDestroyDebugUtilsMessengerEXT(instance, debugMessenger, null)
+        }
+        vkDestroyInstance(instance, null)
+    }
+}
+
+/** throws when [result] is not [VK_SUCCESS] */
+internal fun check(result: Int, call: String) {
+    if (result != VK_SUCCESS) {
+        error("$call failed: ${resultName(result)}")
+    }
+}
+
+internal fun resultName(result: Int): String = when (result) {
+    VK_NOT_READY -> "VK_NOT_READY"
+    VK_TIMEOUT -> "VK_TIMEOUT"
+    VK_INCOMPLETE -> "VK_INCOMPLETE"
+    VK_ERROR_OUT_OF_HOST_MEMORY -> "VK_ERROR_OUT_OF_HOST_MEMORY"
+    VK_ERROR_OUT_OF_DEVICE_MEMORY -> "VK_ERROR_OUT_OF_DEVICE_MEMORY"
+    VK_ERROR_INITIALIZATION_FAILED -> "VK_ERROR_INITIALIZATION_FAILED"
+    VK_ERROR_DEVICE_LOST -> "VK_ERROR_DEVICE_LOST"
+    VK_ERROR_LAYER_NOT_PRESENT -> "VK_ERROR_LAYER_NOT_PRESENT"
+    VK_ERROR_EXTENSION_NOT_PRESENT -> "VK_ERROR_EXTENSION_NOT_PRESENT"
+    VK_ERROR_FEATURE_NOT_PRESENT -> "VK_ERROR_FEATURE_NOT_PRESENT"
+    VK_ERROR_INCOMPATIBLE_DRIVER -> "VK_ERROR_INCOMPATIBLE_DRIVER"
+    else -> "VkResult $result"
+}
+
+private fun availableLayers(stack: MemoryStack): Set<String> {
+    val count = stack.mallocInt(1)
+    vkEnumerateInstanceLayerProperties(count, null)
+    if (count.get(0) == 0) return emptySet()
+    val layers = VkLayerProperties.malloc(count.get(0), stack)
+    vkEnumerateInstanceLayerProperties(count, layers)
+    return layers.map { it.layerNameString() }.toSet()
+}
+
+private fun availableInstanceExtensions(stack: MemoryStack): Set<String> {
+    val count = stack.mallocInt(1)
+    vkEnumerateInstanceExtensionProperties(null as String?, count, null)
+    val extensions = VkExtensionProperties.malloc(count.get(0), stack)
+    vkEnumerateInstanceExtensionProperties(null as String?, count, extensions)
+    return extensions.map { it.extensionNameString() }.toSet()
+}
+
+private fun availableDeviceExtensions(stack: MemoryStack, physicalDevice: VkPhysicalDevice): Set<String> {
+    val count = stack.mallocInt(1)
+    vkEnumerateDeviceExtensionProperties(physicalDevice, null as String?, count, null)
+    val extensions = VkExtensionProperties.malloc(count.get(0), stack)
+    vkEnumerateDeviceExtensionProperties(physicalDevice, null as String?, count, extensions)
+    return extensions.map { it.extensionNameString() }.toSet()
+}
+
+private fun MemoryStack.utf8List(strings: Collection<String>): PointerBuffer? {
+    if (strings.isEmpty()) return null
+    val buffer = mallocPointer(strings.size)
+    strings.forEach { buffer.put(UTF8(it)) }
+    return buffer.flip()
+}
