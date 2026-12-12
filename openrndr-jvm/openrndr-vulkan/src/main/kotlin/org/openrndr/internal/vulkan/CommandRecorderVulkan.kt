@@ -5,68 +5,144 @@ import org.lwjgl.vulkan.*
 import org.lwjgl.vulkan.VK10.*
 import org.lwjgl.vulkan.VK13.*
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 private const val UNIFORM_RING_SIZE = 4L shl 20
 private const val INDEX_RING_SIZE = 4L shl 20
+private const val STREAM_SIZE = 16L shl 20
 
-/** the memory of moved buffers the recorded work may hold on to before a write flushes instead of moving */
+/** the alignment of the memory [CommandRecorderVulkan.stream] hands out, enough for every kind of buffer binding */
+private const val STREAM_ALIGNMENT = 256L
+
+/** the submissions the GPU may work on while the next one is recorded */
+private const val SUBMISSIONS_IN_FLIGHT = 3
+
+/** the memory of moved buffers that submissions the GPU has not finished may hold on to */
 private const val RETIRE_BUDGET = 256L shl 20
 private const val SETS_PER_POOL = 1024
 
 /**
- * Records the work of the driver in one command buffer until [flush] submits it and waits for the GPU to finish it.
- * Uniform values, generated indices and descriptor sets of the recorded work are allocated from memory and pools that
- * are reused after each flush. A draw [reserve]s what it needs first, so that its allocations don't flush halfway.
+ * Records the work of the driver in a command buffer and submits it. Up to [SUBMISSIONS_IN_FLIGHT] submissions run on
+ * the GPU while the next is recorded, each has a slot with its own command buffer, uniform and index memory and
+ * descriptor pools, which are reused once the GPU has finished the submission that last used them. [submit] submits
+ * without waiting, [flush] also waits until the GPU has finished all submissions, for when the CPU needs their results.
  *
- * Resources remember the [submission] they were last used in: while it is the current one, the GPU may still read
- * them once the commands are submitted, and changing them from the CPU needs a [flush] first.
+ * A draw [reserve]s the memory it needs first, so that its allocations don't submit halfway.
+ *
+ * Resources remember the [submission] they were last used in: until [completed] has reached it, the GPU may still use
+ * them, and changing them from the CPU needs another copy or a [flush] first.
  */
 class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
-    private var current: VkCommandBuffer? = null
+
+    /** the memory, pools and command buffer of a submission */
+    private inner class Slot {
+        val commandBuffer: VkCommandBuffer
+        val fence: Long
+        val uniforms = VulkanBuffer(device, UNIFORM_RING_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+        var uniformOffset = 0L
+        val indices = VulkanBuffer(device, INDEX_RING_SIZE, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+        var indexOffset = 0L
+        val stream = VulkanBuffer(
+            device, STREAM_SIZE,
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            HostAccess.SEQUENTIAL_WRITE
+        )
+        var streamOffset = 0L
+        val pools = mutableListOf<Long>()
+        var poolIndex = 0
+        val completions = mutableListOf<() -> Unit>()
+
+        /** the submission the GPU works on with this slot, -1 when it has none */
+        var pending = -1L
+
+        init {
+            stackPush().use { stack ->
+                val allocateInfo = VkCommandBufferAllocateInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                    .commandPool(device.commandPool)
+                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                    .commandBufferCount(1)
+                val pCommandBuffer = stack.mallocPointer(1)
+                check(vkAllocateCommandBuffers(device.device, allocateInfo, pCommandBuffer), "vkAllocateCommandBuffers")
+                commandBuffer = VkCommandBuffer(pCommandBuffer.get(0), device.device)
+                val fenceInfo = VkFenceCreateInfo.calloc(stack).sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO)
+                val pFence = stack.mallocLong(1)
+                check(vkCreateFence(device.device, fenceInfo, null, pFence), "vkCreateFence")
+                fence = pFence.get(0)
+            }
+        }
+
+        /** waits until the GPU has finished the submission of the slot, then makes it ready for the next */
+        fun complete() {
+            if (pending == -1L) return
+            stackPush().use { stack ->
+                check(vkWaitForFences(device.device, stack.longs(fence), true, Long.MAX_VALUE), "vkWaitForFences")
+                check(vkResetFences(device.device, stack.longs(fence)), "vkResetFences")
+            }
+            completed = maxOf(completed, pending)
+            pending = -1L
+            pools.forEach { vkResetDescriptorPool(device.device, it, 0) }
+            poolIndex = 0
+            uniformOffset = 0
+            indexOffset = 0
+            streamOffset = 0
+            val callbacks = completions.toList()
+            completions.clear()
+            callbacks.forEach { it() }
+        }
+
+        fun destroy() {
+            complete()
+            vkDestroyFence(device.device, fence, null)
+            vkFreeCommandBuffers(device.device, device.commandPool, commandBuffer)
+            pools.forEach { vkDestroyDescriptorPool(device.device, it, null) }
+            uniforms.close()
+            indices.close()
+            stream.close()
+        }
+    }
+
+    private val slots = List(SUBMISSIONS_IN_FLIGHT) { Slot() }
 
     /** the number of the submission that is being recorded */
     var submission = 0L
         private set
 
+    /** the number of the last submission the GPU has finished, -1 before any */
+    var completed = -1L
+        private set
+
     /** called before the commands are ended, to end the rendering the driver began */
     var beforeFlush: () -> Unit = {}
 
-    private val uniforms = VulkanBuffer(device, UNIFORM_RING_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
-    private var uniformOffset = 0L
     private val uniformAlignment = device.limits.minUniformBufferOffsetAlignment.coerceAtLeast(16)
-
-    private val indices = VulkanBuffer(device, INDEX_RING_SIZE, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
-    private var indexOffset = 0L
-
-    private val pools = mutableListOf<Long>()
-    private var poolIndex = 0
     private var retired = 0L
-    private val afterCompletion = mutableListOf<() -> Unit>()
 
     /** is there work that has not been submitted? */
-    val recording: Boolean get() = current != null
+    var recording = false
+        private set
+
+    /** the slot of the submission that is being recorded */
+    private val slot: Slot get() = slots[(submission % SUBMISSIONS_IN_FLIGHT).toInt()]
 
     /** the command buffer that is being recorded, it is begun when needed */
     val commandBuffer: VkCommandBuffer
-        get() = current ?: begin()
+        get() {
+            if (!recording) begin()
+            return slot.commandBuffer
+        }
 
-    private fun begin(): VkCommandBuffer {
+    /** begins recording in the slot of [submission], once the GPU has finished what it was used for before */
+    private fun begin() {
+        val slot = slot
+        slot.complete()
         stackPush().use { stack ->
-            val allocateInfo = VkCommandBufferAllocateInfo.calloc(stack)
-                .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
-                .commandPool(device.commandPool)
-                .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-                .commandBufferCount(1)
-            val pCommandBuffer = stack.mallocPointer(1)
-            check(vkAllocateCommandBuffers(device.device, allocateInfo, pCommandBuffer), "vkAllocateCommandBuffers")
-            val commandBuffer = VkCommandBuffer(pCommandBuffer.get(0), device.device)
             val beginInfo = VkCommandBufferBeginInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
                 .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
-            check(vkBeginCommandBuffer(commandBuffer, beginInfo), "vkBeginCommandBuffer")
-            current = commandBuffer
-            return commandBuffer
+            check(vkBeginCommandBuffer(slot.commandBuffer, beginInfo), "vkBeginCommandBuffer")
         }
+        recording = true
     }
 
     /**
@@ -76,29 +152,36 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
     fun uniforms(values: ByteBuffer): Long {
         val size = values.remaining().toLong()
         require(size <= UNIFORM_RING_SIZE) { "a uniform block of $size bytes is larger than the uniform memory" }
-        if (uniformOffset + size > UNIFORM_RING_SIZE) {
-            flush()
+        if (!recording) begin()
+        if (slot.uniformOffset + size > UNIFORM_RING_SIZE) {
+            submit()
+            begin()
         }
-        val offset = uniformOffset
-        uniforms.mapped!!.duplicate().position(offset.toInt()).put(values.duplicate())
-        uniformOffset = (offset + size + uniformAlignment - 1) / uniformAlignment * uniformAlignment
+        val slot = slot
+        val offset = slot.uniformOffset
+        slot.uniforms.mapped!!.duplicate().position(offset.toInt()).put(values.duplicate())
+        slot.uniformOffset = (offset + size + uniformAlignment - 1) / uniformAlignment * uniformAlignment
         return offset
     }
 
     /** the buffer [uniforms] copies to */
-    val uniformBuffer: Long get() = uniforms.buffer
+    val uniformBuffer: Long get() = slot.uniforms.buffer
 
     /** the bytes [uniforms] takes for a block of [size] bytes, with the alignment of uniform buffer offsets */
     fun uniformSize(size: Int): Long = (size + uniformAlignment - 1) / uniformAlignment * uniformAlignment
 
     /**
-     * Flushes when [uniformBytes] of uniforms and [indexBytes] of indices don't fit in what is left of their memory,
-     * so that allocating them after this doesn't flush. Indices that don't fit at all get memory of their own.
+     * Submits when [uniformBytes] of uniforms and [indexBytes] of indices don't fit in what is left of the memory of
+     * this submission, so that allocating them after this doesn't submit. Indices that don't fit at all get memory of
+     * their own.
      */
     fun reserve(uniformBytes: Long, indexBytes: Long) {
-        val indicesFit = indexBytes > INDEX_RING_SIZE || indexOffset + indexBytes <= INDEX_RING_SIZE
-        if (uniformOffset + uniformBytes > UNIFORM_RING_SIZE || !indicesFit) {
-            flush()
+        if (!recording) begin()
+        val slot = slot
+        val indicesFit = indexBytes > INDEX_RING_SIZE || slot.indexOffset + indexBytes <= INDEX_RING_SIZE
+        if (slot.uniformOffset + uniformBytes > UNIFORM_RING_SIZE || !indicesFit) {
+            submit()
+            begin()
         }
     }
 
@@ -108,6 +191,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
      */
     fun indices(values: IntArray): Pair<Long, Long> {
         val size = values.size * 4L
+        if (!recording) begin()
         if (size > INDEX_RING_SIZE) {
             val own = VulkanBuffer(device, size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
             own.mapped!!.asIntBuffer().put(values)
@@ -115,30 +199,53 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
             afterCompletion { own.close() }
             return own.buffer to 0L
         }
-        if (indexOffset + size > INDEX_RING_SIZE) {
-            flush()
+        if (slot.indexOffset + size > INDEX_RING_SIZE) {
+            submit()
+            begin()
         }
-        val offset = indexOffset
-        indices.mapped!!.duplicate().order(java.nio.ByteOrder.nativeOrder()).position(offset.toInt()).asIntBuffer().put(values)
-        indexOffset = offset + size
-        return indices.buffer to offset
+        val slot = slot
+        val offset = slot.indexOffset
+        slot.indices.mapped!!.duplicate().order(ByteOrder.nativeOrder()).position(offset.toInt()).asIntBuffer().put(values)
+        slot.indexOffset = offset + size
+        return slot.indices.buffer to offset
     }
 
-    /** allocates a descriptor set of [layout] that is valid until the next flush */
+    /** memory of a buffer for one submission, see [stream] */
+    class StreamRegion(val buffer: VulkanBuffer, val offset: Long, val size: Long, val submission: Long)
+
+    /**
+     * Hands out [size] bytes of memory the CPU writes for buffers that are drawn in this submission, without
+     * allocating: it is taken from the stream memory of the submission's slot, which is reused once the GPU has
+     * finished the submission.
+     * @return null when it doesn't fit in what is left of the stream memory
+     */
+    fun stream(size: Long): StreamRegion? {
+        if (size > STREAM_SIZE / 4) return null
+        if (!recording) begin()
+        val slot = slot
+        val offset = (slot.streamOffset + STREAM_ALIGNMENT - 1) / STREAM_ALIGNMENT * STREAM_ALIGNMENT
+        if (offset + size > STREAM_SIZE) return null
+        slot.streamOffset = offset + size
+        return StreamRegion(slot.stream, offset, size, submission)
+    }
+
+    /** allocates a descriptor set of [layout] that is valid until the GPU has finished this submission */
     fun descriptorSet(layout: Long): Long {
+        if (!recording) begin()
+        val slot = slot
         stackPush().use { stack ->
             while (true) {
-                if (poolIndex == pools.size) {
-                    pools += createPool()
+                if (slot.poolIndex == slot.pools.size) {
+                    slot.pools += createPool()
                 }
                 val allocateInfo = VkDescriptorSetAllocateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
-                    .descriptorPool(pools[poolIndex])
+                    .descriptorPool(slot.pools[slot.poolIndex])
                     .pSetLayouts(stack.longs(layout))
                 val pSet = stack.mallocLong(1)
                 when (val result = vkAllocateDescriptorSets(device.device, allocateInfo, pSet)) {
                     VK_SUCCESS -> return pSet.get(0)
-                    VK_ERROR_OUT_OF_POOL_MEMORY, VK_ERROR_FRAGMENTED_POOL -> poolIndex++
+                    VK_ERROR_OUT_OF_POOL_MEMORY, VK_ERROR_FRAGMENTED_POOL -> slot.poolIndex++
                     else -> check(result, "vkAllocateDescriptorSets")
                 }
             }
@@ -164,60 +271,73 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
     }
 
     /**
-     * Asks to hold on to [bytes] of memory of a buffer that moves to fresh memory until the recorded work is done.
+     * Asks to hold on to [bytes] of memory of a buffer that moves to fresh memory until the GPU has finished the
+     * submissions that use it.
+     * @param force hold on to it even beyond the budget
      * @return false when that exceeds the budget, then the caller flushes instead
      */
-    fun retire(bytes: Long): Boolean {
-        if (retired + bytes > RETIRE_BUDGET) return false
+    fun retire(bytes: Long, force: Boolean = false): Boolean {
+        if (!force && retired + bytes > RETIRE_BUDGET) return false
         retired += bytes
+        afterCompletion { retired -= bytes }
         return true
     }
 
-    /** runs [f] once the GPU has finished the work recorded so far, to release what it uses */
+    /**
+     * Runs [f] once the GPU has finished the work submitted and recorded so far, to release what it uses. Submissions
+     * finish in the order they were submitted.
+     */
     fun afterCompletion(f: () -> Unit) {
-        if (recording) afterCompletion += f else f()
-    }
-
-    /** submits the recorded work and waits for the GPU to finish it */
-    fun flush() {
-        if (current == null) return
-        beforeFlush()
-        val commandBuffer = current!!
-        current = null
-        check(vkEndCommandBuffer(commandBuffer), "vkEndCommandBuffer")
-        stackPush().use { stack ->
-            val fenceInfo = VkFenceCreateInfo.calloc(stack).sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO)
-            val pFence = stack.mallocLong(1)
-            check(vkCreateFence(device.device, fenceInfo, null, pFence), "vkCreateFence")
-            try {
-                uniforms.flush()
-                indices.flush()
-                val submitInfo = VkSubmitInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
-                    .pCommandBuffers(stack.pointers(commandBuffer))
-                check(vkQueueSubmit(device.queue, submitInfo, pFence.get(0)), "vkQueueSubmit")
-                check(vkWaitForFences(device.device, pFence, true, Long.MAX_VALUE), "vkWaitForFences")
-            } finally {
-                vkDestroyFence(device.device, pFence.get(0), null)
+        when {
+            recording -> slot.completions += f
+            else -> {
+                val last = slots.filter { it.pending != -1L }.maxByOrNull { it.pending }
+                if (last != null) last.completions += f else f()
             }
         }
-        vkFreeCommandBuffers(device.device, device.commandPool, commandBuffer)
-        pools.forEach { vkResetDescriptorPool(device.device, it, 0) }
-        poolIndex = 0
-        uniformOffset = 0
-        indexOffset = 0
-        retired = 0
+    }
+
+    /**
+     * Submits the recorded work without waiting for it. The submission waits for [waitSemaphore] in the stages of
+     * [waitStage] and signals [signalSemaphore] when it is done, when they are given.
+     */
+    fun submit(waitSemaphore: Long = VK_NULL_HANDLE, waitStage: Int = 0, signalSemaphore: Long = VK_NULL_HANDLE) {
+        if (!recording) {
+            if (waitSemaphore == VK_NULL_HANDLE && signalSemaphore == VK_NULL_HANDLE) return
+            begin()
+        }
+        beforeFlush()
+        val slot = slot
+        check(vkEndCommandBuffer(slot.commandBuffer), "vkEndCommandBuffer")
+        recording = false
+        slot.uniforms.flush()
+        slot.indices.flush()
+        slot.stream.flush()
+        stackPush().use { stack ->
+            val submitInfo = VkSubmitInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                .pCommandBuffers(stack.pointers(slot.commandBuffer))
+            if (waitSemaphore != VK_NULL_HANDLE) {
+                submitInfo.waitSemaphoreCount(1).pWaitSemaphores(stack.longs(waitSemaphore)).pWaitDstStageMask(stack.ints(waitStage))
+            }
+            if (signalSemaphore != VK_NULL_HANDLE) {
+                submitInfo.pSignalSemaphores(stack.longs(signalSemaphore))
+            }
+            check(vkQueueSubmit(device.queue, submitInfo, slot.fence), "vkQueueSubmit")
+        }
+        slot.pending = submission
         submission++
-        val completions = afterCompletion.toList()
-        afterCompletion.clear()
-        completions.forEach { it() }
+    }
+
+    /** submits the recorded work and waits until the GPU has finished all submissions */
+    fun flush() {
+        submit()
+        slots.filter { it.pending != -1L }.sortedBy { it.pending }.forEach { it.complete() }
     }
 
     override fun close() {
         flush()
-        pools.forEach { vkDestroyDescriptorPool(device.device, it, null) }
-        uniforms.close()
-        indices.close()
+        slots.forEach { it.destroy() }
     }
 }
 

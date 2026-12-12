@@ -16,7 +16,9 @@ private val logger = KotlinLogging.logger { }
  * buffers have their bottom row first, as in OpenGL, swapchain images their top row. It is made again when the window
  * changes size or the swapchain is out of date.
  *
- * Presenting waits for the copy to finish, as everything the driver submits does for now.
+ * Presenting doesn't wait for the GPU: the submission with the copy waits for the image to be acquired and the
+ * presentation for the copy, with semaphores. With vsync the swapchain presents in FIFO order, acquiring an image
+ * then waits while all images are queued for presentation, which keeps the loop at the rate of the display.
  */
 class SwapchainVulkan(
     private val driver: DriverVulkan,
@@ -27,6 +29,13 @@ class SwapchainVulkan(
     private val device = driver.device
     private var swapchain = VK_NULL_HANDLE
     private var images = LongArray(0)
+
+    /** the semaphores images are acquired with, used in turn, one more than there are images */
+    private var acquired = LongArray(0)
+    private var nextAcquired = 0
+
+    /** the semaphore the copy to each image signals and its presentation waits for */
+    private var copied = LongArray(0)
     private var extentWidth = 0
     private var extentHeight = 0
 
@@ -72,6 +81,10 @@ class SwapchainVulkan(
                 VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR
             ).first { capabilities.supportedCompositeAlpha() and it != 0 }
 
+            // the old swapchain, its images and semaphores are no longer used once the queue is idle
+            driver.flush()
+            vkQueueWaitIdle(device.queue)
+            destroySemaphores()
             val old = swapchain
             val info = VkSwapchainCreateInfoKHR.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR)
@@ -100,8 +113,26 @@ class SwapchainVulkan(
             val handles = stack.mallocLong(count.get(0))
             vkGetSwapchainImagesKHR(device.device, swapchain, count, handles)
             images = LongArray(count.get(0)) { handles.get(it) }
+            acquired = LongArray(images.size + 1) { semaphore() }
+            copied = LongArray(images.size) { semaphore() }
+            nextAcquired = 0
             logger.debug { "swapchain of ${images.size} images of ${extentWidth}x$extentHeight in format $format" }
         }
+    }
+
+    private fun semaphore(): Long {
+        stackPush().use { stack ->
+            val info = VkSemaphoreCreateInfo.calloc(stack).sType(VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO)
+            val pSemaphore = stack.mallocLong(1)
+            check(vkCreateSemaphore(device.device, info, null, pSemaphore), "vkCreateSemaphore")
+            return pSemaphore.get(0)
+        }
+    }
+
+    private fun destroySemaphores() {
+        (acquired + copied).forEach { vkDestroySemaphore(device.device, it, null) }
+        acquired = LongArray(0)
+        copied = LongArray(0)
     }
 
     private fun chooseFormat(stack: MemoryStack): Pair<Int, Int> {
@@ -132,72 +163,68 @@ class SwapchainVulkan(
      */
     fun present(source: ColorBufferVulkan, width: Int, height: Int) {
         if (swapchain == VK_NULL_HANDLE || width != extentWidth || height != extentHeight) {
-            driver.flush()
             create(width, height)
         }
         if (swapchain == VK_NULL_HANDLE || extentWidth == 0 || extentHeight == 0) return
 
         stackPush().use { stack ->
-            val fenceInfo = VkFenceCreateInfo.calloc(stack).sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO)
-            val pFence = stack.mallocLong(1)
-            check(vkCreateFence(device.device, fenceInfo, null, pFence), "vkCreateFence")
-            val fence = pFence.get(0)
-            try {
-                val pIndex = stack.mallocInt(1)
-                when (val result = vkAcquireNextImageKHR(device.device, swapchain, Long.MAX_VALUE, VK_NULL_HANDLE, fence, pIndex)) {
-                    VK_SUCCESS, VK_SUBOPTIMAL_KHR -> Unit
-                    VK_ERROR_OUT_OF_DATE_KHR -> {
-                        create(width, height)
-                        return
-                    }
-
-                    else -> check(result, "vkAcquireNextImageKHR")
+            // a semaphore is used again after as many acquisitions as there are images, the GPU has long finished the
+            // submission that waited for it then: the recorder waits for submissions before it reuses their slots
+            val acquire = acquired[nextAcquired]
+            nextAcquired = (nextAcquired + 1) % acquired.size
+            val pIndex = stack.mallocInt(1)
+            when (val result = vkAcquireNextImageKHR(device.device, swapchain, Long.MAX_VALUE, acquire, VK_NULL_HANDLE, pIndex)) {
+                VK_SUCCESS, VK_SUBOPTIMAL_KHR -> Unit
+                VK_ERROR_OUT_OF_DATE_KHR -> {
+                    create(width, height)
+                    return
                 }
-                check(vkWaitForFences(device.device, pFence, true, Long.MAX_VALUE), "vkWaitForFences")
-                val image = images[pIndex.get(0)]
 
-                driver.transfer { cmd ->
-                    imageBarrier(
-                        cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                        VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE,
-                        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT
-                    )
-                    source.image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
-                    stackPush().use { s ->
-                        val blit = VkImageBlit.calloc(1, s)
-                        blit[0].srcSubresource { it.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1) }
-                        blit[0].srcOffsets(0).set(0, 0, 0)
-                        blit[0].srcOffsets(1).set(source.image.width, source.image.height, 1)
-                        blit[0].dstSubresource { it.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1) }
-                        // the bottom row of the color buffer goes to the bottom of the image, which is its last row
-                        blit[0].dstOffsets(0).set(0, extentHeight, 0)
-                        blit[0].dstOffsets(1).set(extentWidth, 0, 1)
-                        vkCmdBlitImage(
-                            cmd, source.image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                            image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blit, VK_FILTER_LINEAR
-                        )
-                    }
-                    imageBarrier(
-                        cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-                        VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE
+                else -> check(result, "vkAcquireNextImageKHR")
+            }
+            val index = pIndex.get(0)
+            val image = images[index]
+
+            driver.transfer { cmd ->
+                // the copy waits for the acquisition in the transfer stage, the barrier follows that wait
+                imageBarrier(
+                    cmd, image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_NONE,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT
+                )
+                source.image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                stackPush().use { s ->
+                    val blit = VkImageBlit.calloc(1, s)
+                    blit[0].srcSubresource { it.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1) }
+                    blit[0].srcOffsets(0).set(0, 0, 0)
+                    blit[0].srcOffsets(1).set(source.image.width, source.image.height, 1)
+                    blit[0].dstSubresource { it.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1) }
+                    // the bottom row of the color buffer goes to the bottom of the image, which is its last row
+                    blit[0].dstOffsets(0).set(0, extentHeight, 0)
+                    blit[0].dstOffsets(1).set(extentWidth, 0, 1)
+                    vkCmdBlitImage(
+                        cmd, source.image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                        image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blit, VK_FILTER_LINEAR
                     )
                 }
-                // the copy is done when the flush returns, presenting needs no semaphore
-                driver.flush()
+                imageBarrier(
+                    cmd, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_NONE, VK_ACCESS_2_NONE
+                )
+            }
+            driver.recorder.submit(acquire, VK_PIPELINE_STAGE_TRANSFER_BIT, copied[index])
 
-                val presentInfo = VkPresentInfoKHR.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR)
-                    .swapchainCount(1)
-                    .pSwapchains(stack.longs(swapchain))
-                    .pImageIndices(pIndex)
-                when (val result = vkQueuePresentKHR(device.queue, presentInfo)) {
-                    VK_SUCCESS -> Unit
-                    VK_SUBOPTIMAL_KHR, VK_ERROR_OUT_OF_DATE_KHR -> create(width, height)
-                    else -> check(result, "vkQueuePresentKHR")
-                }
-            } finally {
-                vkDestroyFence(device.device, fence, null)
+            val presentInfo = VkPresentInfoKHR.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR)
+                .pWaitSemaphores(stack.longs(copied[index]))
+                .swapchainCount(1)
+                .pSwapchains(stack.longs(swapchain))
+                .pImageIndices(pIndex)
+            when (val result = vkQueuePresentKHR(device.queue, presentInfo)) {
+                VK_SUCCESS -> Unit
+                VK_SUBOPTIMAL_KHR, VK_ERROR_OUT_OF_DATE_KHR -> create(width, height)
+                else -> check(result, "vkQueuePresentKHR")
             }
         }
     }
@@ -205,6 +232,7 @@ class SwapchainVulkan(
     override fun close() {
         driver.flush()
         vkQueueWaitIdle(device.queue)
+        destroySemaphores()
         if (swapchain != VK_NULL_HANDLE) {
             vkDestroySwapchainKHR(device.device, swapchain, null)
             swapchain = VK_NULL_HANDLE
