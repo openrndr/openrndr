@@ -37,6 +37,9 @@ abstract class ProgramShaderVulkan(
     /** the [textureVersion] of [lastTextures] */
     internal var lastTexturesVersion = -1L
 
+    /** the pipeline of the last draw of the shader and its inputs, see [DriverVulkan.pipeline] */
+    internal var lastPipeline: DriverVulkan.LastPipeline? = null
+
     /** the key of the descriptor set of the last draw or dispatch and what it holds, see [DriverVulkan.descriptorSet] */
     internal var lastSetKey: Any? = null
     internal var lastSetKeyResources: Array<Any?> = emptyArray()

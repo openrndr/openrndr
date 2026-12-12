@@ -311,4 +311,55 @@ class TestDrawPipelineGL3 : AbstractApplicationTestFixture() {
         pipeline.execute()
         assertEquals(listOf(0.25f, 0.25f, 0.0f, 0.0f), reds(target))
     }
+
+    @Test
+    fun `draws follow parameters of passes that change each execution, also after executions they were left out of`() {
+        val target = target()
+        val style = style()
+        var red = 0.25
+        var scale = 1.0
+        var selection = intArrayOf(0, 1)
+        var blockScale: Double? = null
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each {
+                    projection = pixels
+                    drawOnly(selection)
+                    parameter("color", Vector4(red, 0.0, 0.0, 1.0))
+                    parameter("scale", scale)
+                }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(0); blockScale?.let { parameter("scale", it) } }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(1) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.25f, 0.0f, 0.0f), reds(target))
+        // one value changes
+        red = 0.5
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.0f, 0.0f), reds(target))
+        // the second draw is left out while both values change twice
+        selection = intArrayOf(0)
+        red = 1.0
+        scale = 0.5
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.0f, 0.0f, 0.0f), reds(target))
+        scale = 0.75
+        pipeline.execute()
+        assertEquals(listOf(0.75f, 0.0f, 0.0f, 0.0f), reds(target))
+        selection = intArrayOf(0, 1)
+        pipeline.execute()
+        assertEquals(listOf(0.75f, 0.75f, 0.0f, 0.0f), reds(target))
+        // a block overrides a value of the pass while the other changes, then stops
+        blockScale = 0.25
+        red = 0.5
+        pipeline.execute()
+        assertEquals(listOf(0.125f, 0.375f, 0.0f, 0.0f), reds(target))
+        blockScale = null
+        red = 1.0
+        pipeline.execute()
+        assertEquals(listOf(0.75f, 0.75f, 0.0f, 0.0f), reds(target))
+    }
 }
