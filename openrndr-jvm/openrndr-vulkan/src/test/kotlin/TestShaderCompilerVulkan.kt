@@ -1,0 +1,85 @@
+import org.openrndr.draw.ShaderType
+import org.openrndr.internal.vulkan.ResourceKind
+import org.openrndr.internal.vulkan.ShaderCompilationException
+import org.openrndr.internal.vulkan.ShaderCompilerVulkan
+import org.openrndr.internal.vulkan.reflect
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+
+/**
+ * GLSL as openrndr writes it, with uniforms outside of blocks and without bindings and locations, compiles to SPIR-V
+ * and reflection tells where its uniforms, textures and inputs ended up
+ */
+class TestShaderCompilerVulkan {
+    private val compiler = ShaderCompilerVulkan()
+
+    @AfterTest
+    fun close() = compiler.close()
+
+    private val vertexShader = """
+        #version 330 core
+        in vec3 a_position;
+        in vec2 a_texCoord0;
+        uniform mat4 u_viewMatrix;
+        uniform vec4 p_tint;
+        uniform float p_scale;
+        uniform sampler2D p_image;
+        out vec2 v_texCoord0;
+        void main() {
+            v_texCoord0 = a_texCoord0 + texture(p_image, vec2(0.0)).xy * float(gl_VertexID + gl_InstanceID);
+            gl_Position = u_viewMatrix * vec4(a_position * p_scale, 1.0) * p_tint.x;
+        }
+    """.trimIndent()
+
+    private val fragmentShader = """
+        #version 450
+        in vec2 v_texCoord0;
+        uniform vec4 p_tint;
+        uniform sampler2D p_image;
+        uniform sampler2D p_other;
+        out vec4 o_color;
+        void main() { o_color = texture(p_image, v_texCoord0) * texture(p_other, v_texCoord0) * p_tint; }
+    """.trimIndent()
+
+    @Test
+    fun `loose uniforms are gathered in the default uniform block`() {
+        val reflection = reflect(compiler.compile(vertexShader, ShaderType.VERTEX, "vertex"))
+        val block = reflection.uniformBlocks.single()
+        assertEquals("gl_DefaultUniformBlock", block.name)
+        // std140 offsets, in the order of declaration
+        assertEquals(0, block.members.getValue("u_viewMatrix").offset)
+        assertEquals(64, block.members.getValue("p_tint").offset)
+        assertEquals(80, block.members.getValue("p_scale").offset)
+        assertEquals(84, block.size)
+    }
+
+    @Test
+    fun `textures and inputs get bindings and locations`() {
+        val vertex = reflect(compiler.compile(vertexShader, ShaderType.VERTEX, "vertex"))
+        val image = vertex.resources.single()
+        assertEquals("p_image" to ResourceKind.SAMPLED_IMAGE, image.name to image.kind)
+        assertEquals(setOf(0, 1), vertex.inputs.map { it.location }.toSet())
+
+        val fragment = reflect(compiler.compile(fragmentShader, ShaderType.FRAGMENT, "fragment"))
+        val bindings = fragment.resources.map { it.binding } + fragment.uniformBlocks.map { it.binding }
+        assertEquals(bindings.size, bindings.toSet().size, "bindings within a stage are unique: $fragment")
+    }
+
+    @Test
+    fun `errors name the shader`() {
+        val e = assertFailsWith<ShaderCompilationException> {
+            compiler.compile("#version 450\nvoid main() { undefined(); }", ShaderType.FRAGMENT, "broken")
+        }
+        assertEquals("broken", e.name)
+    }
+
+    @Test
+    fun `geometry shaders are rejected`() {
+        assertFailsWith<IllegalArgumentException> {
+            @Suppress("DEPRECATION")
+            compiler.compile("#version 450\nvoid main() {}", ShaderType.GEOMETRY, "geometry")
+        }
+    }
+}

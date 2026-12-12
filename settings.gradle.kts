@@ -35,6 +35,7 @@ include(
         "openrndr-jvm:openrndr-application-sdl",
         "openrndr-jvm:openrndr-gl3",
         "openrndr-jvm:openrndr-gl3-support",
+        "openrndr-jvm:openrndr-vulkan",
         "openrndr-jvm:openrndr-openal",
 
 
