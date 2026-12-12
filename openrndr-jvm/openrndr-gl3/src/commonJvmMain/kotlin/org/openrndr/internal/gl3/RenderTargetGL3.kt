@@ -504,7 +504,8 @@ open class RenderTargetGL3(
 
     override fun clearColor(index: Int, color: ColorRGBa) {
         require(!destroyed)
-        val type = (colorAttachments[index] as ColorBufferAttachment).colorBuffer.type
+        // attachments of cubemaps, array textures and volume textures are cleared as those of color buffers
+        val type = colorAttachments[index].type
         // sRGB attachments encode the cleared color, unless the driver skips that
         val encodes = type.isSRGB && !(Driver.instance as DriverGL3).quirks.clearBufferIgnoresSRGB
         val targetColor = color.toLinearity(if (type.isSRGB && !encodes) Linearity.SRGB else Linearity.LINEAR)
