@@ -294,7 +294,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         IndexBufferVulkan(this, elementCount, type, session).also { session?.track(it) }
 
     override fun createShaderStorageBuffer(format: ShaderStorageFormat, session: Session?): ShaderStorageBuffer =
-        notImplemented("createShaderStorageBuffer")
+        ShaderStorageBufferVulkan(this, format, session).also { session?.track(it) }
 
     override fun drawVertexBuffer(
         shader: Shader,
@@ -846,7 +846,19 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         device.close()
     }
 
-    override fun memoryBarrier(barriers: Set<MemoryBarrier>): Unit = notImplemented("memoryBarrier")
+    /**
+     * Orders all memory writes of the work before after all accesses after. The driver puts barriers where it knows
+     * they are needed, this one is for what it doesn't know about, the kinds of [barriers] are not told apart.
+     */
+    override fun memoryBarrier(barriers: Set<MemoryBarrier>) {
+        if (barriers.isEmpty()) return
+        transfer { cmd ->
+            memoryBarrier(
+                cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+            )
+        }
+    }
 
     override fun createGpuTimer(): GpuTimer = UnsupportedGpuTimer()
 
