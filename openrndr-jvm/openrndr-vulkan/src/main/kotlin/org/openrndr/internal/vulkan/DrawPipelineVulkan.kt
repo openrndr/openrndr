@@ -33,6 +33,13 @@ internal class PassContext {
     var values = arrayOfNulls<Any>(0)
     var parametersVersion = 0L
 
+    /**
+     * the [parametersVersion] before the last change and which parameters changed then, by index: draws that have the
+     * values of that version write only those, [NO_VERSION] when the names or types of the parameters changed
+     */
+    var previousParametersVersion = NO_VERSION
+    var changed = BooleanArray(0)
+
     var view: Matrix44? = null
     var projection: Matrix44? = null
     var viewNormal: Matrix44 = Matrix44.IDENTITY
@@ -158,21 +165,34 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
     private fun passContext(pass: DrawPass, values: DrawPassValues, view: Matrix44, projection: Matrix44, target: RenderTarget): PassContext {
         val context = pass.driverState as? PassContext ?: PassContext().also { pass.driverState = it }
         val count = values.parameterCount
-        var same = context.parametersVersion != 0L && context.names.size == count
-        if (same) {
+        // the same names and types in the same order, as each mostly sets them, then only values may have changed
+        var sameNames = context.parametersVersion != 0L && context.names.size == count
+        if (sameNames) {
             for (i in 0 until count) {
-                if (context.names[i] != values.parameterName(i) || context.types[i] != values.parameterType(i) ||
-                    context.values[i] != values.parameterValue(i)
-                ) {
-                    same = false
+                if (context.names[i] != values.parameterName(i) || context.types[i] != values.parameterType(i)) {
+                    sameNames = false
                     break
                 }
             }
         }
-        if (!same) {
+        if (sameNames) {
+            var anyChanged = false
+            for (i in 0 until count) if (context.values[i] != values.parameterValue(i)) anyChanged = true
+            if (anyChanged) {
+                val changed = if (context.changed.size == count) context.changed else BooleanArray(count).also { context.changed = it }
+                for (i in 0 until count) {
+                    val value = values.parameterValue(i)
+                    changed[i] = context.values[i] != value
+                    context.values[i] = value
+                }
+                context.previousParametersVersion = context.parametersVersion
+                context.parametersVersion = ++contextVersions
+            }
+        } else {
             context.names = Array(count) { values.parameterName(it) }
             context.types = Array(count) { values.parameterType(it) }
             context.values = Array(count) { values.parameterValue(it) }
+            context.previousParametersVersion = NO_VERSION
             context.parametersVersion = ++contextVersions
         }
         if (context.version == 0L || view != context.view || projection != context.projection ||
@@ -320,8 +340,17 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
             // the group's values may be of parameters the blocks set, those are written again over them
             prepared.passVersion = -1L
         }
-        // the parameters of the pass are mostly the same for all draws of the pass and from one execution to the next
-        if (prepared.passVersion != context.parametersVersion) {
+        // the parameters of the pass are mostly the same for all draws of the pass and from one execution to the next,
+        // when some changed, such as a time, draws that have the values of the version before write only those
+        if (prepared.passVersion != context.parametersVersion && prepared.passVersion == context.previousParametersVersion) {
+            val changed = context.changed
+            for (i in 0 until pass.parameterCount) {
+                if (!changed[i]) continue
+                val parameter = positional(prepared, prepared.passParameters, i, style, pass.parameterName(i), pass.parameterType(i))
+                write(shader, parameter, pass.parameterValue(i))
+            }
+            prepared.passVersion = context.parametersVersion
+        } else if (prepared.passVersion != context.parametersVersion) {
             val now = prepared.passOverriddenNow
             now.clear()
             for (i in 0 until pass.parameterCount) {
@@ -416,3 +445,6 @@ private fun isSingleValue(value: Any): Boolean = when (value) {
 
 /** the number of draws prepared again that are logged */
 private const val MAX_LOGGED_PREPARES = 50
+
+/** no version of the parameters of a pass: draws never have it, see [PassContext.previousParametersVersion] */
+private const val NO_VERSION = Long.MIN_VALUE

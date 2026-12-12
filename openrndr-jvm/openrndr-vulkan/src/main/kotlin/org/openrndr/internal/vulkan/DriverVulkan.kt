@@ -758,7 +758,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             }
         }
 
-        val pipeline = pipeline(program, vertexBuffers, instanceAttributes, primitive, target, style)
+        val pipeline = pipeline(shader, vertexBuffers, instanceAttributes, primitive, target, style)
 
         // what the draw allocates fits after this, a flush would reset the allocations and the descriptor sets
         val uniformOffsets = copyUniforms(shader, (generatedIndices?.size ?: 0) * 4L)
@@ -1252,7 +1252,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     }
 
     /** the inputs of the last pipeline that was chosen and the pipeline, see [pipeline] */
-    private class LastPipeline(
+    internal class LastPipeline(
         val program: ProgramVulkan,
         val vertexFormats: List<VertexFormat>,
         val instanceFormats: List<VertexFormat>,
@@ -1270,29 +1270,50 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
      * the same: the inputs are compared to those of the last draw first, which costs less than making a key and
      * looking it up.
      */
+    /**
+     * The pipeline of a draw of [shader]: that of the last draw when it has the same inputs, as draws in a row mostly
+     * do, otherwise that of the last draw of the shader when it does. Draws of draw pipelines have shaders of their own,
+     * so each finds its pipeline without a key, also when the draws before it had other pipelines.
+     */
     private fun pipeline(
-        program: ProgramVulkan,
+        shader: ProgramShaderVulkan,
         vertexBuffers: List<VertexBuffer>,
         instanceAttributes: List<VertexBuffer>,
         primitive: DrawPrimitive,
         target: RenderTargetVulkan,
         style: DrawStyle
     ): Long {
+        val program = shader.program
         val last = lastPipeline
-        if (last != null && last.program === program && last.primitive == primitive && last.target === target &&
-            last.targetVersion == target.version && sameFormats(last.vertexFormats, vertexBuffers) &&
-            sameFormats(last.instanceFormats, instanceAttributes) && sameStyle(last.key, style, target)
-        ) {
-            return last.pipeline
+        if (last != null && same(last, program, vertexBuffers, instanceAttributes, primitive, target, style)) return last.pipeline
+        val shaderLast = shader.lastPipeline
+        if (shaderLast != null && shaderLast !== last && same(shaderLast, program, vertexBuffers, instanceAttributes, primitive, target, style)) {
+            lastPipeline = shaderLast
+            return shaderLast.pipeline
         }
         val key = pipelineKey(program, vertexBuffers, instanceAttributes, primitive, target, style)
         val pipeline = pipelines.pipeline(key)
-        lastPipeline = LastPipeline(
+        val chosen = LastPipeline(
             program, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
             primitive, target, target.version, key, pipeline
         )
+        lastPipeline = chosen
+        shader.lastPipeline = chosen
         return pipeline
     }
+
+    /** does [last] have the inputs of a draw of [program]? */
+    private fun same(
+        last: LastPipeline,
+        program: ProgramVulkan,
+        vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        target: RenderTargetVulkan,
+        style: DrawStyle
+    ): Boolean = last.program === program && last.primitive == primitive && last.target === target &&
+            last.targetVersion == target.version && sameFormats(last.vertexFormats, vertexBuffers) &&
+            sameFormats(last.instanceFormats, instanceAttributes) && sameStyle(last.key, style, target)
 
     private fun sameFormats(formats: List<VertexFormat>, buffers: List<VertexBuffer>): Boolean {
         if (formats.size != buffers.size) return false
