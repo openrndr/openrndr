@@ -110,8 +110,18 @@ class WindowSurfaceSDLVulkan(
         defaultRenderTarget.resize()
     }
 
+    /** logs the counts of the driver per frame every 60 frames with `-Dorg.openrndr.vulkan.counts=true` */
+    private val logCounts = System.getProperty("org.openrndr.vulkan.counts") == "true"
+    private var countsBefore = driver.counts.copy()
+    private var frames = 0
+
     /** the swapchain waits for vertical blanks when the window was configured with vsync, independent of pacing */
     override fun present(waitForVerticalBlank: Boolean) {
+        if (logCounts && ++frames == 60) {
+            logger.info { "per frame: ${driver.counts.perFrame(countsBefore, frames)}" }
+            countsBefore = driver.counts.copy()
+            frames = 0
+        }
         val colorBuffer = defaultRenderTarget.presentedColorBuffer ?: return
         stackPush().use { stack ->
             val w = stack.mallocInt(1)

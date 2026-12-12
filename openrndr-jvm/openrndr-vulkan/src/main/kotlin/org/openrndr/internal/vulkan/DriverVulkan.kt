@@ -400,65 +400,146 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     override fun finish() = flush()
 
     /** submits the recorded work and waits for the GPU to finish it */
-    fun flush() = recorder.flush()
+    fun flush() {
+        counts.flushes++
+        recorder.flush()
+    }
+
+    /** counts of what the driver recorded, for finding out where time goes; they only increase */
+    class Counts {
+        /** renderings begun, each loads and stores the attachments of its target */
+        var renderings = 0L
+
+        /** renderings ended by work outside of rendering, such as layout transitions of textures, copies and clears */
+        var renderingsBrokenByTransfers = 0L
+
+        /** clears recorded inside of rendering, after the attachments were loaded */
+        var clearsInRendering = 0L
+
+        /** clears applied as the load operations of the rendering that follows them */
+        var clearsDeferred = 0L
+
+        /** draws and dispatches */
+        var draws = 0L
+        var dispatches = 0L
+
+        /** waits of the CPU for the GPU */
+        var flushes = 0L
+
+        /** the counts since [before], per frame of [frames] frames */
+        fun perFrame(before: Counts, frames: Int): String {
+            fun f(now: Long, then: Long) = "%.1f".format((now - then) / frames.toDouble())
+            return "renderings=${f(renderings, before.renderings)} broken=${f(renderingsBrokenByTransfers, before.renderingsBrokenByTransfers)} " +
+                    "clears=${f(clearsInRendering, before.clearsInRendering)} deferred=${f(clearsDeferred, before.clearsDeferred)} " +
+                    "draws=${f(draws, before.draws)} dispatches=${f(dispatches, before.dispatches)} flushes=${f(flushes, before.flushes)}"
+        }
+
+        fun copy() = Counts().also {
+            it.renderings = renderings; it.renderingsBrokenByTransfers = renderingsBrokenByTransfers
+            it.clearsInRendering = clearsInRendering; it.clearsDeferred = clearsDeferred
+            it.draws = draws; it.dispatches = dispatches; it.flushes = flushes
+        }
+
+        override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes"
+    }
+
+    val counts = Counts()
 
     internal fun bindTarget(target: RenderTargetVulkan) {
         targets.addLast(target)
     }
 
+    /**
+     * Unbinds [target], which ends its rendering. Its attachments are put in the layout for sampling right away: passes
+     * that sample them then don't end their own rendering to transition them.
+     */
     internal fun unbindTarget(target: RenderTargetVulkan) {
         check(targets.lastOrNull() === target) { "the render target that is unbound is not the one that was bound last" }
         targets.removeLast()
         endRendering(target)
+        val depth = target.depthBuffer as DepthBufferVulkan?
+        val images = target.attachmentViews.map { it.image } + listOfNotNull(depth?.image)
+        if (images.any { it.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && it.layout != VK_IMAGE_LAYOUT_UNDEFINED }) {
+            transfer { cmd -> images.forEach { if (it.layout != VK_IMAGE_LAYOUT_UNDEFINED) it.prepare(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) } }
+        }
     }
 
     /** records work outside of rendering, such as copies and clears of images, with [record] */
     internal fun transfer(record: (VkCommandBuffer) -> Unit) {
+        if (renderingTarget != null) counts.renderingsBrokenByTransfers++
         endRendering()
         record(recorder.commandBuffer)
     }
 
-    /** ends the rendering that is going on, only when it renders to [target] if that is given */
+    /**
+     * Ends the rendering that is going on, only when it renders to [target] if that is given. The clears of [target]
+     * that are deferred are applied, its attachments are about to change or be used otherwise.
+     */
     internal fun endRendering(target: RenderTargetVulkan? = null) {
+        if (target != null && target.hasPendingClears) applyPendingClears(target)
         val rendering = renderingTarget ?: return
         if (target != null && target !== rendering) return
         vkCmdEndRendering(recorder.commandBuffer)
         renderingTarget = null
     }
 
+    /** applies the deferred clears of [target] with a rendering that does nothing but clear */
+    private fun applyPendingClears(target: RenderTargetVulkan) {
+        if (!target.hasPendingClears) return
+        beginRendering(target)
+        endRendering()
+    }
+
     /** begins rendering to [target] unless that is going on already, the contents of its attachments are kept */
     private fun beginRendering(target: RenderTargetVulkan): VkCommandBuffer {
         if (renderingTarget === target) return recorder.commandBuffer
         endRendering()
+        counts.renderings++
         val cmd = recorder.commandBuffer
         val attachments = target.attachmentViews
         val depth = target.depthBuffer as DepthBufferVulkan?
+        // the deferred clears are the load operations of this rendering
+        val clearColors = HashMap(target.pendingColors)
+        val clearDepth = target.pendingDepth
+        val clearStencil = target.pendingStencil
+        target.pendingColors.clear()
+        target.pendingDepth = null
+        target.pendingStencil = null
+        attachments.forEach { it.image.pendingClear = null }
+        depth?.image?.pendingClear = null
         attachments.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) }
         depth?.image?.prepare(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
         stackPush().use { stack ->
             val colors = VkRenderingAttachmentInfo.calloc(attachments.size, stack)
             attachments.forEachIndexed { i, attachment ->
+                val clear = clearColors[i]
                 colors[i]
                     .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
                     .imageView(attachment.view)
                     .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-                    .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD)
+                    .loadOp(if (clear != null) VK_ATTACHMENT_LOAD_OP_CLEAR else VK_ATTACHMENT_LOAD_OP_LOAD)
                     .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                if (clear != null) {
+                    colors[i].clearValue().color()
+                        .float32(0, clear.r.toFloat()).float32(1, clear.g.toFloat())
+                        .float32(2, clear.b.toFloat()).float32(3, clear.alpha.toFloat())
+                }
             }
-            fun depthAttachment() = VkRenderingAttachmentInfo.calloc(stack)
+            fun depthAttachment(clear: Boolean) = VkRenderingAttachmentInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
                 .imageView(depth!!.image.view)
                 .imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
-                .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD)
+                .loadOp(if (clear) VK_ATTACHMENT_LOAD_OP_CLEAR else VK_ATTACHMENT_LOAD_OP_LOAD)
                 .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                .also { it.clearValue().depthStencil().depth((clearDepth ?: 1.0).toFloat()).stencil(clearStencil ?: 0) }
 
             val info = VkRenderingInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_RENDERING_INFO)
                 .renderArea { it.extent().width(target.effectiveWidth).height(target.effectiveHeight) }
                 .layerCount(target.layerCount)
                 .pColorAttachments(colors)
-            if (depth != null && depth.format.hasDepth) info.pDepthAttachment(depthAttachment())
-            if (depth != null && depth.format.hasStencil) info.pStencilAttachment(depthAttachment())
+            if (depth != null && depth.format.hasDepth) info.pDepthAttachment(depthAttachment(clearDepth != null))
+            if (depth != null && depth.format.hasStencil) info.pStencilAttachment(depthAttachment(clearStencil != null))
             vkCmdBeginRendering(cmd, info)
         }
         renderingTarget = target
@@ -500,7 +581,6 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
      * stencil to [depth] and [stencil] when those are given. Write masks are ignored, as in the OpenGL driver.
      */
     internal fun clearAttachments(target: RenderTargetVulkan, index: Int?, color: ColorRGBa?, depth: Double?, stencil: Int?) {
-        val cmd = beginRendering(target)
         val depthBuffer = target.depthBuffer as DepthBufferVulkan?
         val colorIndices = if (color == null) emptyList() else index?.let { listOf(it) } ?: target.attachmentViews.indices.toList()
         val depthAspects = if (depthBuffer == null) 0 else
@@ -508,6 +588,21 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                     (if (stencil != null && depthBuffer.format.hasStencil) VK_IMAGE_ASPECT_STENCIL_BIT else 0)
         val count = colorIndices.size + if (depthAspects != 0) 1 else 0
         if (count == 0) return
+        if (renderingTarget !== target) {
+            // the clear waits for the rendering of the target, whose attachments it clears as they are loaded
+            counts.clearsDeferred++
+            val apply = { applyPendingClears(target) }
+            colorIndices.forEach { i ->
+                target.pendingColors[i] = color!!
+                target.attachmentViews[i].image.pendingClear = apply
+            }
+            if (depthAspects and VK_IMAGE_ASPECT_DEPTH_BIT != 0) target.pendingDepth = depth
+            if (depthAspects and VK_IMAGE_ASPECT_STENCIL_BIT != 0) target.pendingStencil = stencil
+            if (depthAspects != 0) depthBuffer!!.image.pendingClear = apply
+            return
+        }
+        counts.clearsInRendering++
+        val cmd = recorder.commandBuffer
         stackPush().use { stack ->
             val attachments = VkClearAttachment.calloc(count, stack)
             colorIndices.forEachIndexed { i, attachment ->
@@ -663,6 +758,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             uniformOffsets.forEach { dynamicOffsets.put(it.toInt()) }
             dynamicOffsets.flip()
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), dynamicOffsets)
+            counts.draws++
             val profiled = beginProfiled(cmd, shader, dispatch = false)
             recordDraw(cmd, stack, target, style, buffers, vertexBuffers.size, first, count, firstInstance, instanceCount, indexBuffer, indexOffsetInBytes, generated, indirect)
             endProfiled(cmd, profiled)
@@ -720,7 +816,9 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>,
         storageImages: List<Pair<DescriptorBinding, List<ImageTarget>>> = emptyList()
     ): Long {
-        val texturesToPrepare = textures.any { (_, sampled) -> sampled.any { it.image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } }
+        val texturesToPrepare = textures.any { (_, sampled) ->
+            sampled.any { it.image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || it.image.pendingClear != null }
+        }
         if (texturesToPrepare || storageImages.isNotEmpty()) {
             transfer { cmd ->
                 textures.forEach { (_, sampled) -> sampled.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) } }
@@ -750,6 +848,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
 
     /** records a dispatch of [shader] of [x] by [y] by [z] work groups, between barriers with all other work */
     internal fun dispatch(shader: ComputeShaderVulkan, x: Int, y: Int, z: Int, barriers: Boolean = true) {
+        counts.dispatches++
         val program = shader.program
         // on Apple GPUs a timed dispatch is a submission of its own, between timestamps at the end of the submission
         // before it and the start of the one after it, see [TimestampsVulkan.split]

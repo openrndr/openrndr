@@ -109,6 +109,12 @@ class VulkanImage(
     private val allocation: Long
     var layout = VK_IMAGE_LAYOUT_UNDEFINED
 
+    /**
+     * Applies the clear of a render target the image is attached to that was deferred to the start of its rendering,
+     * set while there is one. Work that uses the image otherwise applies it first, see [prepare].
+     */
+    var pendingClear: (() -> Unit)? = null
+
     init {
         stackPush().use { stack ->
             val flags = when (kind) {

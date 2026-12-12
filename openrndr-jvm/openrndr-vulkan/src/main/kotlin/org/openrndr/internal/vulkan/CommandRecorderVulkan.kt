@@ -411,6 +411,10 @@ private fun layoutAccess(layout: Int): Pair<Long, Long> = when (layout) {
  * when their layout doesn't change.
  */
 fun VulkanImage.prepare(commandBuffer: VkCommandBuffer, layout: Int) {
+    pendingClear?.let {
+        pendingClear = null
+        it()
+    }
     if (this.layout == layout && layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) return
     val (srcStage, srcAccess) = layoutAccess(this.layout)
     val (dstStage, dstAccess) = layoutAccess(layout)
