@@ -8,6 +8,9 @@ import java.nio.ByteBuffer
 
 private const val UNIFORM_RING_SIZE = 4L shl 20
 private const val INDEX_RING_SIZE = 4L shl 20
+
+/** the memory of moved buffers the recorded work may hold on to before a write flushes instead of moving */
+private const val RETIRE_BUDGET = 256L shl 20
 private const val SETS_PER_POOL = 1024
 
 /**
@@ -37,6 +40,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
 
     private val pools = mutableListOf<Long>()
     private var poolIndex = 0
+    private var retired = 0L
     private val afterCompletion = mutableListOf<() -> Unit>()
 
     /** is there work that has not been submitted? */
@@ -159,6 +163,16 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         }
     }
 
+    /**
+     * Asks to hold on to [bytes] of memory of a buffer that moves to fresh memory until the recorded work is done.
+     * @return false when that exceeds the budget, then the caller flushes instead
+     */
+    fun retire(bytes: Long): Boolean {
+        if (retired + bytes > RETIRE_BUDGET) return false
+        retired += bytes
+        return true
+    }
+
     /** runs [f] once the GPU has finished the work recorded so far, to release what it uses */
     fun afterCompletion(f: () -> Unit) {
         if (recording) afterCompletion += f else f()
@@ -192,6 +206,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         poolIndex = 0
         uniformOffset = 0
         indexOffset = 0
+        retired = 0
         submission++
         val completions = afterCompletion.toList()
         afterCompletion.clear()
