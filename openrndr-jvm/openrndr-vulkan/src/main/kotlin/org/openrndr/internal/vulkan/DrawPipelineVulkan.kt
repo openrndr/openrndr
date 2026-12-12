@@ -66,9 +66,9 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
             try {
                 // deferred clears, they are the load operations of the pass's rendering
                 pass.clear()
-                for (draw in pass.draws) {
+                pass.forEachDraw(passValues) { draw ->
                     val values = draw.runBlock()
-                    if (!values.enabled) continue
+                    if (!values.enabled) return@forEachDraw
                     val prepared = prepare(draw)
                     val shader = prepared.shader
                     writeValues(prepared, draw, passValues, values)
