@@ -179,6 +179,9 @@ class DrawPass(
     /** the values the block of the pass set when the pipeline was executed last */
     val values = DrawPassValues()
 
+    /** what a driver keeps of the pass, see [DrawPipelineExecutor] */
+    var driverState: Any? = null
+
     /** runs the block of the pass for this execution, returns [values] */
     fun runEach(): DrawPassValues {
         values.reset()

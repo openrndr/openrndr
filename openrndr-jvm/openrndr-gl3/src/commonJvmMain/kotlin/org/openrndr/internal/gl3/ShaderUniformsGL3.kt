@@ -43,8 +43,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
 
     @Suppress("DuplicatedCode")
-    override fun uniform(name: String, value: ColorRGBa) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: ColorRGBa) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: ColorRGBa) {
         if (index != -1 && uniformCache.changed(index, value)) {
             val linearValue = value.toLinear()
             if (useProgramUniform) {
@@ -71,8 +73,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Vector3) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Vector3) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Vector3) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform3f(programObject, index, value.x.toFloat(), value.y.toFloat(), value.z.toFloat())
@@ -86,8 +90,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
     }
 
     @Suppress("DuplicatedCode")
-    override fun uniform(name: String, value: Vector4) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Vector4) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Vector4) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform4f(
@@ -152,8 +158,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Int) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Int) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Int) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform1i(programObject, index, value)
@@ -178,8 +186,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         uniform(name, value.toIntVector4())
     }
 
-    override fun uniform(name: String, value: IntVector2) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: IntVector2) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: IntVector2) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform2i(programObject, index, value.x, value.y)
@@ -192,8 +202,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: IntVector3) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: IntVector3) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: IntVector3) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform3i(programObject, index, value.x, value.y, value.z)
@@ -206,8 +218,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: IntVector4) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: IntVector4) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: IntVector4) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform4i(programObject, index, value.x, value.y, value.z, value.w)
@@ -220,8 +234,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Boolean) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Boolean) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Boolean) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform1i(programObject, index, if (value) 1 else 0)
@@ -234,8 +250,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Vector2) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Vector2) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Vector2) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform2f(programObject, index, value.x.toFloat(), value.y.toFloat())
@@ -248,8 +266,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Float) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Float) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Float) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform1f(programObject, index, value)
@@ -262,8 +282,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Double) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Double) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Double) {
         if (index != -1 && uniformCache.changed(index, value)) {
             if (useProgramUniform) {
                 glProgramUniform1f(programObject, index, value.toFloat())
@@ -276,8 +298,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Matrix33) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Matrix33) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Matrix33) {
         if (index != -1 && uniformCache.changed(index, value)) {
             val floats = UniformScratch.current.floats(9)
             value.copyInto(floats)
@@ -293,8 +317,10 @@ interface ShaderUniformsGL3 : ShaderUniforms {
         }
     }
 
-    override fun uniform(name: String, value: Matrix44) {
-        val index = uniformIndex(name)
+    override fun uniform(name: String, value: Matrix44) = uniformAt(uniformIndex(name), name, value)
+
+    /** sets [value] at the location [index] of the uniform [name], see [uniformIndex] */
+    fun uniformAt(index: Int, name: String, value: Matrix44) {
         if (index != -1 && uniformCache.changed(index, value)) {
             val floats = UniformScratch.current.floats(16)
             value.copyInto(floats)

@@ -100,13 +100,19 @@ abstract class ProgramShaderVulkan(
     fun has(name: String): Boolean = name in names
 
     /** where a uniform is in the values of one stage */
-    private class Slot(val buffer: java.nio.ByteBuffer, val offset: Int)
+    internal class Slot(val buffer: java.nio.ByteBuffer, val offset: Int)
 
     /** the places of each uniform in the values of the stages that have it, looked up once per value that is set */
     private val slots: Map<String, Array<Slot>> = stageValues.values
         .flatMap { values -> values.block.members.values.map { it.name to Slot(values.buffer, it.offset) } }
         .groupBy({ it.first }, { it.second })
         .mapValues { it.value.toTypedArray() }
+
+    /**
+     * The places of the uniform [name], null when the shader has no uniform of that name. Draws that write the same
+     * uniforms each time look them up once and write them with [writeValue], see [DrawPipelineVulkan].
+     */
+    internal fun uniformSlots(name: String): Array<Slot>? = slots[name]
 
     private inline fun each(f: UniformBlockValues.() -> Unit) = stageValues.values.forEach(f)
 
@@ -116,13 +122,46 @@ abstract class ProgramShaderVulkan(
         for (slot in places) write(slot.buffer, slot.offset)
     }
 
-    override fun uniform(name: String, value: Matrix33) = slots(name) { b, o ->
+    /** writes to [places] */
+    private inline fun places(places: Array<Slot>, write: (java.nio.ByteBuffer, Int) -> Unit) {
+        for (slot in places) write(slot.buffer, slot.offset)
+    }
+
+    /**
+     * Writes [value] of a parameter of [type] to [places], as [uniform] writes it. Returns false for values that are
+     * not single values, such as arrays, which are set by name.
+     */
+    internal fun writeValue(places: Array<Slot>, type: String, value: Any): Boolean {
+        when (value) {
+            is Boolean -> places(places) { b, o -> b.putInt(o, if (value) 1 else 0) }
+            is Int -> when (type) {
+                "int" -> places(places) { b, o -> b.putInt(o, value) }
+                "float" -> places(places) { b, o -> b.putFloat(o, value.toFloat()) }
+                else -> return false
+            }
+            is Float -> places(places) { b, o -> b.putFloat(o, value) }
+            is Double -> places(places) { b, o -> b.putFloat(o, value.toFloat()) }
+            is Matrix44 -> places(places) { b, o -> putMatrix44(b, o, value) }
+            is Matrix33 -> places(places) { b, o -> putMatrix33(b, o, value) }
+            is Vector4 -> places(places) { b, o -> putVector4(b, o, value) }
+            is Vector3 -> places(places) { b, o -> putVector3(b, o, value) }
+            is Vector2 -> places(places) { b, o -> b.putFloat(o, value.x.toFloat()).putFloat(o + 4, value.y.toFloat()) }
+            is ColorRGBa -> places(places) { b, o -> putColor(b, o, value) }
+            is IntVector4 -> places(places) { b, o -> b.putInt(o, value.x).putInt(o + 4, value.y).putInt(o + 8, value.z).putInt(o + 12, value.w) }
+            is IntVector3 -> places(places) { b, o -> b.putInt(o, value.x).putInt(o + 4, value.y).putInt(o + 8, value.z) }
+            is IntVector2 -> places(places) { b, o -> b.putInt(o, value.x).putInt(o + 4, value.y) }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun putMatrix33(b: ByteBuffer, o: Int, value: Matrix33) {
         b.putFloat(o, value.c0r0.toFloat()).putFloat(o + 4, value.c0r1.toFloat()).putFloat(o + 8, value.c0r2.toFloat())
         b.putFloat(o + 16, value.c1r0.toFloat()).putFloat(o + 20, value.c1r1.toFloat()).putFloat(o + 24, value.c1r2.toFloat())
         b.putFloat(o + 32, value.c2r0.toFloat()).putFloat(o + 36, value.c2r1.toFloat()).putFloat(o + 40, value.c2r2.toFloat())
     }
 
-    override fun uniform(name: String, value: Matrix44) = slots(name) { b, o ->
+    private fun putMatrix44(b: ByteBuffer, o: Int, value: Matrix44) {
         b.putFloat(o, value.c0r0.toFloat()).putFloat(o + 4, value.c0r1.toFloat())
             .putFloat(o + 8, value.c0r2.toFloat()).putFloat(o + 12, value.c0r3.toFloat())
         b.putFloat(o + 16, value.c1r0.toFloat()).putFloat(o + 20, value.c1r1.toFloat())
@@ -133,19 +172,25 @@ abstract class ProgramShaderVulkan(
             .putFloat(o + 56, value.c3r2.toFloat()).putFloat(o + 60, value.c3r3.toFloat())
     }
 
-    override fun uniform(name: String, value: ColorRGBa) = slots(name) { b, o ->
+    private fun putColor(b: ByteBuffer, o: Int, value: ColorRGBa) {
         b.putFloat(o, value.r.toFloat()).putFloat(o + 4, value.g.toFloat())
             .putFloat(o + 8, value.b.toFloat()).putFloat(o + 12, value.alpha.toFloat())
     }
 
-    override fun uniform(name: String, value: Vector4) = slots(name) { b, o ->
+    private fun putVector4(b: ByteBuffer, o: Int, value: Vector4) {
         b.putFloat(o, value.x.toFloat()).putFloat(o + 4, value.y.toFloat())
             .putFloat(o + 8, value.z.toFloat()).putFloat(o + 12, value.w.toFloat())
     }
 
-    override fun uniform(name: String, value: Vector3) = slots(name) { b, o ->
+    private fun putVector3(b: ByteBuffer, o: Int, value: Vector3) {
         b.putFloat(o, value.x.toFloat()).putFloat(o + 4, value.y.toFloat()).putFloat(o + 8, value.z.toFloat())
     }
+
+    override fun uniform(name: String, value: Matrix33) = slots(name) { b, o -> putMatrix33(b, o, value) }
+    override fun uniform(name: String, value: Matrix44) = slots(name) { b, o -> putMatrix44(b, o, value) }
+    override fun uniform(name: String, value: ColorRGBa) = slots(name) { b, o -> putColor(b, o, value) }
+    override fun uniform(name: String, value: Vector4) = slots(name) { b, o -> putVector4(b, o, value) }
+    override fun uniform(name: String, value: Vector3) = slots(name) { b, o -> putVector3(b, o, value) }
 
     override fun uniform(name: String, value: Vector2) = slots(name) { b, o ->
         b.putFloat(o, value.x.toFloat()).putFloat(o + 4, value.y.toFloat())

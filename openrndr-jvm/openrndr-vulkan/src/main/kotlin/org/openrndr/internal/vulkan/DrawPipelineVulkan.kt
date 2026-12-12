@@ -4,13 +4,41 @@ import org.openrndr.draw.*
 import org.openrndr.internal.glcommon.StyleManagerDispatchUniform
 import org.openrndr.internal.glcommon.UniformNames
 import org.openrndr.math.Matrix44
+import org.openrndr.math.Vector2
 import org.openrndr.math.transforms.normalMatrix
+
+/**
+ * A parameter of the style of a draw, looked up once in the draw's shader: the places of its uniform, or the texture
+ * unit of its sampler. Values that are not single values, such as arrays, are set by name.
+ */
+internal class ResolvedParameter(
+    val name: String,
+    val type: String,
+    val uniformName: String,
+    val slots: Array<ProgramShaderVulkan.Slot>?,
+    val unit: Int
+)
+
+/**
+ * The drawer's context of the draws of a pass, as it was the last time the pass was executed. [version] changes when
+ * the view, the projection or the target change, by value.
+ */
+internal class PassContext {
+    var view: Matrix44? = null
+    var projection: Matrix44? = null
+    var viewNormal: Matrix44 = Matrix44.IDENTITY
+    var width = -1
+    var height = -1
+    var contentScale = 0.0
+    var version = 0L
+}
 
 /**
  * What the Vulkan driver keeps of a draw of a [DrawPipeline]: a shader of its own, of the program of its style, which
  * holds the values of its uniforms, its textures and buffers from one execution to the next. Only the values that
  * changed are written again: those of the style when its [ShadeStyle.valuesVersion] changed, those of the group when
- * its [ParameterGroup.version] changed and those the blocks of the pass and the draw set.
+ * its [ParameterGroup.version] changed, those of the context when it changed and those the blocks of the pass and the
+ * draw set. Their uniforms are looked up once.
  */
 internal class PreparedDraw(
     val shader: ShaderVulkan,
@@ -18,19 +46,29 @@ internal class PreparedDraw(
     var styleVersion: Long,
     var groupVersion: Long
 ) {
-    /** the context the draw's shader has the uniforms of, see [DrawPipelineVulkan.writeContext] */
-    var view: Matrix44? = null
-    var projection: Matrix44? = null
-    var width = -1
-    var height = -1
-    var contentScale = 0.0
+    /** the [PassContext.version] the draw's shader has the context uniforms of, see [DrawPipelineVulkan.writeContext] */
+    var contextVersion = -1L
     var model: Matrix44? = null
-    val hasModel = shader.hasUniform("u_modelMatrix")
-    val hasModelNormal = shader.hasUniform("u_modelNormalMatrix")
+
+    val modelSlots = shader.uniformSlots("u_modelMatrix")
+    val modelNormalSlots = shader.uniformSlots("u_modelNormalMatrix")
+    val viewSlots = shader.uniformSlots("u_viewMatrix")
+    val viewNormalSlots = shader.uniformSlots("u_viewNormalMatrix")
+    val projectionSlots = shader.uniformSlots("u_projectionMatrix")
+    val viewDimensionsSlots = shader.uniformSlots("u_viewDimensions")
+    val contentScaleSlots = shader.uniformSlots("u_contentScale")
+    val scalingFactorSlots = shader.uniformSlots("u_modelViewScalingFactor")
+
+    /** the parameters looked up by name, those of the group and those that get their values back */
+    val parameters = HashMap<String, ResolvedParameter>()
+
+    /** the parameters the blocks of the pass and of the draw set the last time, by position: mostly the same each time */
+    val passParameters = ArrayList<ResolvedParameter>()
+    val blockParameters = ArrayList<ResolvedParameter>()
 
     /** the parameters the blocks set when the pipeline was executed last, their values come from the group or style otherwise */
-    var overridden = HashSet<String>()
-    var overriddenNow = HashSet<String>()
+    var overridden = ArrayList<ResolvedParameter>()
+    var overriddenNow = ArrayList<ResolvedParameter>()
 }
 
 /**
@@ -55,6 +93,9 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         override val uniformNames = UniformNames()
     }
 
+    /** counts the changes of the contexts of passes, see [PassContext.version] */
+    private var contextVersions = 0L
+
     fun execute(pipeline: DrawPipeline, drawer: Drawer?) {
         for (pass in pipeline.passes) {
             val passValues = pass.runEach()
@@ -62,6 +103,7 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
             val view = passValues.view ?: drawer?.view ?: Matrix44.IDENTITY
             val projection = passValues.projection ?: drawer?.projection ?: Matrix44.IDENTITY
             val target = pass.target
+            val context = passContext(pass, view, projection, target)
             target.bind()
             try {
                 // deferred clears, they are the load operations of the pass's rendering
@@ -73,7 +115,7 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
                     val shader = prepared.shader
                     writeValues(prepared, draw, passValues, values)
                     val state = values.cullTestPass?.let { draw.state.copy(cullTestPass = it) } ?: draw.state
-                    writeContext(prepared, values.model, view, projection, target)
+                    writeContext(prepared, values.model, context)
                     driver.setState(state)
                     record(draw, values, state, shader)
                 }
@@ -83,27 +125,44 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         }
     }
 
-    /**
-     * Writes the uniforms of the drawer's context that changed to the draw's shader: all of them when the view,
-     * projection or target changed, as [DrawContext.applyToShader] writes them, otherwise only the model matrix and its
-     * normal matrix
-     */
-    private fun writeContext(prepared: PreparedDraw, model: Matrix44, view: Matrix44, projection: Matrix44, target: RenderTarget) {
-        val shader = prepared.shader
-        if (view !== prepared.view || projection !== prepared.projection || target.width != prepared.width ||
-            target.height != prepared.height || target.contentScale != prepared.contentScale
+    /** the context of the draws of [pass], with a new version when the view, projection or target changed by value */
+    private fun passContext(pass: DrawPass, view: Matrix44, projection: Matrix44, target: RenderTarget): PassContext {
+        val context = pass.driverState as? PassContext ?: PassContext().also { pass.driverState = it }
+        if (context.version == 0L || view != context.view || projection != context.projection ||
+            target.width != context.width || target.height != context.height || target.contentScale != context.contentScale
         ) {
-            DrawContext(model, view, projection, target.width, target.height, target.contentScale, 1.0).applyToShader(shader)
-            prepared.view = view
-            prepared.projection = projection
-            prepared.width = target.width
-            prepared.height = target.height
-            prepared.contentScale = target.contentScale
-            prepared.model = model
-        } else if (model !== prepared.model) {
-            if (prepared.hasModel) shader.uniform("u_modelMatrix", model)
-            if (prepared.hasModelNormal) {
-                shader.uniform("u_modelNormalMatrix", if (model === Matrix44.IDENTITY) Matrix44.IDENTITY else normalMatrix(model))
+            if (view != context.view) context.viewNormal = if (view == Matrix44.IDENTITY) Matrix44.IDENTITY else normalMatrix(view)
+            context.view = view
+            context.projection = projection
+            context.width = target.width
+            context.height = target.height
+            context.contentScale = target.contentScale
+            context.version = ++contextVersions
+        }
+        return context
+    }
+
+    /**
+     * Writes the uniforms of the drawer's context that changed to the draw's shader, as [DrawContext.applyToShader]
+     * writes them: those of the pass when its context changed, the model matrix and its normal matrix when the model
+     * changed by value
+     */
+    private fun writeContext(prepared: PreparedDraw, model: Matrix44, context: PassContext) {
+        val shader = prepared.shader
+        if (prepared.contextVersion != context.version) {
+            prepared.viewSlots?.let { shader.writeValue(it, "", context.view!!) }
+            prepared.projectionSlots?.let { shader.writeValue(it, "", context.projection!!) }
+            prepared.viewNormalSlots?.let { shader.writeValue(it, "", context.viewNormal) }
+            prepared.viewDimensionsSlots?.let { shader.writeValue(it, "", Vector2(context.width.toDouble(), context.height.toDouble())) }
+            prepared.contentScaleSlots?.let { shader.writeValue(it, "", context.contentScale) }
+            prepared.scalingFactorSlots?.let { shader.writeValue(it, "", 1.0) }
+            prepared.contextVersion = context.version
+        }
+        val last = prepared.model
+        if (model !== last && model != last) {
+            prepared.modelSlots?.let { shader.writeValue(it, "", model) }
+            prepared.modelNormalSlots?.let {
+                shader.writeValue(it, "", if (model == Matrix44.IDENTITY) Matrix44.IDENTITY else normalMatrix(model))
             }
             prepared.model = model
         }
@@ -159,11 +218,18 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         own.copyStateFrom(shared)
         // the state of a draw is fixed, its uniforms, such as the fill and stroke, are written once
         draw.state.applyToShader(own)
-        if (style != null && group != null) {
-            for ((name, value) in group.parameterValues) write(own, style, name, group.parameterTypes.getValue(name), value)
+        val next = PreparedDraw(own, style?.structureVersion ?: 0L, style?.valuesVersion ?: 0L, group?.version ?: 0L)
+        if (style != null && group != null) writeGroup(next, style, group)
+        draw.driverState = next
+        return next
+    }
+
+    /** writes the values of [group] to the draw's shader */
+    private fun writeGroup(prepared: PreparedDraw, style: ShadeStyle, group: ParameterGroup) {
+        for ((name, value) in group.parameterValues) {
+            write(prepared.shader, resolve(prepared, style, name, group.parameterTypes.getValue(name)), value)
         }
-        return PreparedDraw(own, style?.structureVersion ?: 0L, style?.valuesVersion ?: 0L, group?.version ?: 0L)
-            .also { draw.driverState = it }
+        prepared.groupVersion = group.version
     }
 
     /**
@@ -175,42 +241,78 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         val style = draw.style ?: return
         val group = draw.group
         val shader = prepared.shader
-        if (group != null && group.version != prepared.groupVersion) {
-            for ((name, value) in group.parameterValues) write(shader, style, name, group.parameterTypes.getValue(name), value)
-            prepared.groupVersion = group.version
-        }
+        if (group != null && group.version != prepared.groupVersion) writeGroup(prepared, style, group)
+        // mostly blocks set no parameters, such as those of shadow passes that set the model only
+        if (pass.parameterCount == 0 && values.parameterCount == 0 && prepared.overridden.isEmpty()) return
         val now = prepared.overriddenNow
         now.clear()
         for (i in 0 until pass.parameterCount) {
-            write(shader, style, pass.parameterName(i), pass.parameterType(i), pass.parameterValue(i))
-            now += pass.parameterName(i)
+            val parameter = positional(prepared, prepared.passParameters, i, style, pass.parameterName(i), pass.parameterType(i))
+            write(shader, parameter, pass.parameterValue(i))
+            now += parameter
         }
         for (i in 0 until values.parameterCount) {
-            write(shader, style, values.parameterName(i), values.parameterType(i), values.parameterValue(i))
-            now += values.parameterName(i)
+            val parameter = positional(prepared, prepared.blockParameters, i, style, values.parameterName(i), values.parameterType(i))
+            write(shader, parameter, values.parameterValue(i))
+            now += parameter
         }
         // parameters a block set before but not now get the values of the group or the style back
-        for (name in prepared.overridden) {
-            if (name in now) continue
-            val value = group?.parameterValues?.get(name) ?: style.parameterValues[name] ?: continue
-            write(shader, style, name, style.parameterTypes.getValue(name), value)
+        for (parameter in prepared.overridden) {
+            if (now.any { it.name == parameter.name }) continue
+            val value = group?.parameterValues?.get(parameter.name) ?: style.parameterValues[parameter.name] ?: continue
+            write(shader, parameter, value)
         }
         prepared.overriddenNow = prepared.overridden
         prepared.overridden = now
     }
 
-    /** writes [value] of the parameter [name] of [type] of [style] to [shader], textures to the units they have */
-    private fun write(shader: ShaderVulkan, style: ShadeStyle, name: String, type: String, value: Any) {
+    /** the parameter at [index] of a block, looked up when it is another than the last time */
+    private fun positional(
+        prepared: PreparedDraw, list: ArrayList<ResolvedParameter>, index: Int, style: ShadeStyle, name: String, type: String
+    ): ResolvedParameter {
+        if (index < list.size) {
+            val parameter = list[index]
+            if (parameter.name == name && parameter.type == type) return parameter
+            return resolve(prepared, style, name, type).also { list[index] = it }
+        }
+        return resolve(prepared, style, name, type).also { list.add(it) }
+    }
+
+    /** the parameter [name] of [type] of [style] in the draw's shader, looked up the first time */
+    private fun resolve(prepared: PreparedDraw, style: ShadeStyle, name: String, type: String): ResolvedParameter {
+        val known = prepared.parameters[name]
+        if (known != null && known.type == type) return known
         require(style.parameterTypes[name] == type) {
             "'$name' is set as $type, the style has it as ${style.parameterTypes[name] ?: "no parameter"}: " +
                     "parameters of draw pipelines must be parameters of the style of the same type"
         }
+        val shader = prepared.shader
         val uniformName = dispatch.uniformNames.parameter(name)
+        return ResolvedParameter(name, type, uniformName, shader.uniformSlots(uniformName), shader.samplerUnit(uniformName, 0))
+            .also { prepared.parameters[name] = it }
+    }
+
+    /** writes [value] of [parameter] to [shader], textures to the units they have */
+    private fun write(shader: ShaderVulkan, parameter: ResolvedParameter, value: Any) {
         when (value) {
             is ColorBuffer, is DepthBuffer, is Cubemap, is ArrayTexture, is ArrayCubemap, is VolumeTexture ->
-                shader.textureBindings[shader.samplerUnit(uniformName, 0)] = value as Texture
+                shader.textureBindings[parameter.unit] = value as Texture
 
-            else -> dispatch.setUniform(shader, shader.textureBindings, uniformName, type, name, value)
+            else -> {
+                val slots = parameter.slots
+                if (slots != null && shader.writeValue(slots, parameter.type, value)) return
+                // a single value of a uniform the shader doesn't have, such as one the compiler left out
+                if (slots == null && isSingleValue(value)) return
+                dispatch.setUniform(shader, shader.textureBindings, parameter.uniformName, parameter.type, parameter.name, value)
+            }
         }
     }
+}
+
+/** is [value] the value of one uniform, not of an array or a struct of uniforms? */
+private fun isSingleValue(value: Any): Boolean = when (value) {
+    is Boolean, is Int, is Float, is Double, is Matrix44, is org.openrndr.math.Matrix33, is org.openrndr.math.Vector4,
+    is org.openrndr.math.Vector3, is Vector2, is org.openrndr.color.ColorRGBa, is org.openrndr.math.IntVector4,
+    is org.openrndr.math.IntVector3, is org.openrndr.math.IntVector2 -> true
+    else -> false
 }
