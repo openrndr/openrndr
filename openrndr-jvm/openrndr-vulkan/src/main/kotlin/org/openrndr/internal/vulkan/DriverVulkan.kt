@@ -629,10 +629,18 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             }
             vkCmdSetScissor(cmd, 0, scissor)
 
+            // the ranges the draw reads are made valid in the memory of each buffer, all of it for indexed draws
             val handles = stack.mallocLong(buffers.size)
-            buffers.forEach {
-                handles.put(it.buffer.buffer)
-                it.usedIn = recorder.submission
+            buffers.forEachIndexed { i, buffer ->
+                val stride = buffer.vertexFormat.size.toLong()
+                val perInstance = i >= vertexBuffers.size
+                handles.put(
+                    when {
+                        perInstance -> buffer.memory.prepare(firstInstance * stride, (firstInstance + instanceCount) * stride)
+                        indexBuffer != null || generated != null -> buffer.memory.prepare()
+                        else -> buffer.memory.prepare(first * stride, (first + count) * stride)
+                    }
+                )
             }
             handles.flip()
             vkCmdBindVertexBuffers(cmd, 0, handles, stack.callocLong(buffers.size))
@@ -641,8 +649,9 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                 vkCmdBindIndexBuffer(cmd, generated.first, generated.second, VK_INDEX_TYPE_UINT32)
                 vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
             } else if (indexBuffer != null) {
-                indexBuffer.usedIn = recorder.submission
-                vkCmdBindIndexBuffer(cmd, indexBuffer.buffer.buffer, indexOffsetInBytes.toLong(), indexBuffer.indexType)
+                val indexBytes = indexOffsetInBytes.toLong() + count.toLong() * indexBuffer.type.sizeInBytes
+                val handle = indexBuffer.memory.prepare(indexOffsetInBytes.toLong(), indexBytes)
+                vkCmdBindIndexBuffer(cmd, handle, indexOffsetInBytes.toLong(), indexBuffer.indexType)
                 vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
             } else {
                 vkCmdDraw(cmd, count, instanceCount, first, firstInstance)

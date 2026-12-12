@@ -1,5 +1,7 @@
 package org.openrndr.internal.vulkan
 
+import org.lwjgl.system.MemoryUtil.memCalloc
+import org.lwjgl.system.MemoryUtil.memFree
 import org.lwjgl.vulkan.VK10.*
 import org.openrndr.draw.*
 import org.openrndr.internal.ByteBufferWriter
@@ -8,8 +10,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * A vertex buffer of the Vulkan backend, in memory the CPU writes directly. Writing to it while recorded draws still use
- * it flushes those draws first, so that they see what they were given.
+ * A vertex buffer of the Vulkan backend. Its memory moves when it is written while recorded draws use it, so that
+ * they draw what they were given, see [VersionedBufferVulkan].
  */
 class VertexBufferVulkan(
     private val driver: DriverVulkan,
@@ -17,17 +19,11 @@ class VertexBufferVulkan(
     override val vertexCount: Int,
     override val session: Session?
 ) : VertexBuffer() {
-    private val size = (vertexFormat.size * vertexCount).toLong().coerceAtLeast(4)
-
-    val buffer = VulkanBuffer(
-        driver.device, size,
+    val memory = VersionedBufferVulkan(
+        driver, (vertexFormat.size * vertexCount).toLong().coerceAtLeast(4),
         VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT or VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        HostAccess.SEQUENTIAL_WRITE
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT or VK_BUFFER_USAGE_TRANSFER_DST_BIT
     )
-
-    /** the submission of the last draw that used this buffer */
-    var usedIn = -1L
 
     private var destroyed = false
     private var realShadow: VertexBufferShadowVulkan? = null
@@ -35,21 +31,7 @@ class VertexBufferVulkan(
     override val shadow: VertexBufferShadow
         get() = realShadow ?: VertexBufferShadowVulkan(this).also { realShadow = it }
 
-    /** flushes the recorded draws when they use this buffer, before the CPU changes it */
-    private fun waitUntilUnused() {
-        if (usedIn == driver.recorder.submission && driver.recorder.recording) {
-            driver.flush()
-        }
-    }
-
-    override fun write(data: ByteBuffer, offsetInBytes: Int) {
-        require(offsetInBytes + data.remaining() <= size) {
-            "writing ${data.remaining()} bytes at $offsetInBytes exceeds the $size bytes of the vertex buffer"
-        }
-        waitUntilUnused()
-        buffer.mapped!!.duplicate().position(offsetInBytes).put(data.duplicate())
-        buffer.flush()
-    }
+    override fun write(data: ByteBuffer, offsetInBytes: Int) = memory.write(data, offsetInBytes)
 
     override fun write(source: MPPBuffer, targetByteOffset: Int, sourceByteOffset: Int, byteLength: Int) {
         val bytes = source.byteBuffer.duplicate()
@@ -57,19 +39,14 @@ class VertexBufferVulkan(
         write(bytes, targetByteOffset)
     }
 
-    override fun read(data: ByteBuffer, offsetInBytes: Int) {
-        waitUntilUnused()
-        val source = buffer.mapped!!.duplicate()
-        source.position(offsetInBytes).limit(offsetInBytes + minOf(data.remaining(), size.toInt() - offsetInBytes))
-        data.duplicate().put(source)
-    }
+    override fun read(data: ByteBuffer, offsetInBytes: Int) = memory.read(data, offsetInBytes)
 
     override fun destroy() {
         if (destroyed) return
         destroyed = true
         session?.untrack(this)
         realShadow?.destroy()
-        driver.recorder.afterCompletion { buffer.close() }
+        memory.close()
     }
 
     override fun close() = destroy()
@@ -80,10 +57,13 @@ class VertexBufferVulkan(
         notImplemented("copyTo")
 }
 
-/** the CPU copy of a [VertexBufferVulkan] that [writer] writes to and [upload] copies to the buffer */
+/**
+ * The CPU copy of a [VertexBufferVulkan] that [writer] writes to and [upload] copies to the buffer. It is allocated
+ * outside of the Java heap and freed when it is destroyed.
+ */
 class VertexBufferShadowVulkan(override val vertexBuffer: VertexBufferVulkan) : VertexBufferShadow {
-    val buffer: ByteBuffer = ByteBuffer.allocateDirect(vertexBuffer.vertexFormat.size * vertexBuffer.vertexCount)
-        .order(ByteOrder.nativeOrder())
+    private var freed = false
+    val buffer: ByteBuffer = memCalloc(vertexBuffer.vertexFormat.size * vertexBuffer.vertexCount)
 
     override fun upload(offsetInBytes: Int, sizeInBytes: Int) {
         val bytes = buffer.duplicate()
@@ -101,14 +81,17 @@ class VertexBufferShadowVulkan(override val vertexBuffer: VertexBufferVulkan) : 
     override fun reader(): BufferReader = notImplemented("vertex buffer readers")
 
     override fun destroy() {
+        if (freed) return
+        freed = true
+        memFree(buffer)
     }
 
     override fun close() = destroy()
 }
 
 /**
- * An index buffer of the Vulkan backend, in memory the CPU writes directly. Like [VertexBufferVulkan] it flushes the
- * recorded draws that use it before it is written.
+ * An index buffer of the Vulkan backend. Like [VertexBufferVulkan] its memory moves when it is written while recorded
+ * draws use it.
  */
 class IndexBufferVulkan(
     private val driver: DriverVulkan,
@@ -116,17 +99,11 @@ class IndexBufferVulkan(
     override val type: IndexType,
     override val session: Session?
 ) : IndexBuffer {
-    private val size = (indexCount * type.sizeInBytes).toLong().coerceAtLeast(4)
-
-    val buffer = VulkanBuffer(
-        driver.device, size,
+    val memory = VersionedBufferVulkan(
+        driver, (indexCount * type.sizeInBytes).toLong().coerceAtLeast(4),
         VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or
-                VK_BUFFER_USAGE_TRANSFER_SRC_BIT or VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        HostAccess.SEQUENTIAL_WRITE
+                VK_BUFFER_USAGE_TRANSFER_SRC_BIT or VK_BUFFER_USAGE_TRANSFER_DST_BIT
     )
-
-    /** the submission of the last draw that used this buffer */
-    var usedIn = -1L
 
     private var destroyed = false
 
@@ -136,31 +113,13 @@ class IndexBufferVulkan(
             IndexType.INT32 -> VK_INDEX_TYPE_UINT32
         }
 
-    private fun waitUntilUnused() {
-        if (usedIn == driver.recorder.submission && driver.recorder.recording) {
-            driver.flush()
-        }
-    }
+    override fun write(data: ByteBuffer, offsetInBytes: Int) = memory.write(data, offsetInBytes)
 
-    override fun write(data: ByteBuffer, offsetInBytes: Int) {
-        require(offsetInBytes + data.remaining() <= size) {
-            "writing ${data.remaining()} bytes at $offsetInBytes exceeds the $size bytes of the index buffer"
-        }
-        waitUntilUnused()
-        buffer.mapped!!.duplicate().position(offsetInBytes).put(data.duplicate())
-        buffer.flush()
-    }
+    override fun read(data: ByteBuffer, offsetInBytes: Int) = memory.read(data, offsetInBytes)
 
-    override fun read(data: ByteBuffer, offsetInBytes: Int) {
-        waitUntilUnused()
-        val source = buffer.mapped!!.duplicate()
-        source.position(offsetInBytes).limit(offsetInBytes + minOf(data.remaining(), size.toInt() - offsetInBytes))
-        data.duplicate().put(source)
-    }
-
-    /** the [count] indices from [offsetInBytes], read from the memory the CPU wrote them to */
+    /** the [count] indices from [offsetInBytes], from the copy on the CPU */
     fun readIndices(offsetInBytes: Int, count: Int): IntArray {
-        val bytes = buffer.mapped!!.duplicate().order(ByteOrder.nativeOrder())
+        val bytes = memory.mirror.duplicate().order(ByteOrder.nativeOrder())
         bytes.position(offsetInBytes)
         return when (type) {
             IndexType.INT16 -> bytes.asShortBuffer().let { shorts -> IntArray(count) { shorts.get(it).toInt() and 0xffff } }
@@ -174,7 +133,7 @@ class IndexBufferVulkan(
         if (destroyed) return
         destroyed = true
         session?.untrack(this)
-        driver.recorder.afterCompletion { buffer.close() }
+        memory.close()
     }
 
     override fun close() = destroy()
