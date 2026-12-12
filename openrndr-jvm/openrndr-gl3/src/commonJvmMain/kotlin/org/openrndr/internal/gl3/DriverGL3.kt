@@ -2,6 +2,7 @@
 
 package org.openrndr.internal.gl3
 
+import org.openrndr.internal.DrawPipelineExecutor
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
@@ -315,7 +316,7 @@ private val blendFactorsByMode: Array<IntArray?> = Array(BlendMode.entries.size)
 
 /** The equations and factors of a blend mode, null for [BlendMode.REPLACE], which does not blend */
 private fun blendFactors(blendMode: BlendMode): IntArray? = blendFactorsByMode[blendMode.ordinal]
-abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImporterFactory,
+abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExecutor, IOSurfaceImporterFactory,
     D3D11TextureImporterFactory, DmaBufImporterFactory {
 
     override fun enableErrorChecking() {
@@ -1902,6 +1903,11 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, IOSurfaceImport
     override fun memoryBarrier(barriers: Set<MemoryBarrier>) = memoryBarrierGL3(barriers)
 
     override fun createGpuTimer(): GpuTimer = GpuTimerGL3.create()
+
+    private val drawPipelines by lazy { DrawPipelineGL3(this) }
+
+    /** executes [pipeline] with the locations and values of its draws prepared once, see [DrawPipelineGL3] */
+    override fun executeDrawPipeline(pipeline: DrawPipeline, drawer: Drawer?) = drawPipelines.execute(pipeline, drawer)
 
     /** the extensions of the context */
     val extensions: Set<String> by lazy {

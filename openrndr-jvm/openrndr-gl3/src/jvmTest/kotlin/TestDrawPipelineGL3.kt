@@ -210,4 +210,38 @@ class TestDrawPipelineGL3 : AbstractApplicationTestFixture() {
         assertEquals(listOf(0.0f, 0.0f, 0.0f, 0.0f), reds(target))
         assertEquals(6, blocksRun)
     }
+
+    @Test
+    fun `draws follow the view, projection and model of each execution, also when they are new objects of equal values`() {
+        val target = target()
+        val style = style()
+        var x = 0
+        var shift = 0.0
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each {
+                    projection = org.openrndr.math.transforms.ortho(0.0, 4.0, 0.0, 1.0, -1.0, 1.0)
+                    view = org.openrndr.math.transforms.transform { translate(shift, 0.0, 0.0) }
+                }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(x) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 0.0f, 0.0f, 0.0f), reds(target))
+        // the same values in new objects
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 0.0f, 0.0f, 0.0f), reds(target))
+        x = 2
+        pipeline.execute()
+        assertEquals(listOf(0.0f, 0.0f, 1.0f, 0.0f), reds(target))
+        shift = 1.0
+        pipeline.execute()
+        assertEquals(listOf(0.0f, 0.0f, 0.0f, 1.0f), reds(target))
+        x = 0
+        shift = 0.0
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 0.0f, 0.0f, 0.0f), reds(target))
+    }
 }
