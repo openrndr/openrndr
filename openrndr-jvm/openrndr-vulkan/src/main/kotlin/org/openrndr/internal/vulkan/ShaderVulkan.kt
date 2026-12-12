@@ -172,9 +172,11 @@ abstract class ProgramShaderVulkan(
             .putFloat(o + 56, value.c3r2.toFloat()).putFloat(o + 60, value.c3r3.toFloat())
     }
 
+    /** colors are written as linear colors, as the OpenGL driver writes them */
     private fun putColor(b: ByteBuffer, o: Int, value: ColorRGBa) {
-        b.putFloat(o, value.r.toFloat()).putFloat(o + 4, value.g.toFloat())
-            .putFloat(o + 8, value.b.toFloat()).putFloat(o + 12, value.alpha.toFloat())
+        val linear = value.toLinear()
+        b.putFloat(o, linear.r.toFloat()).putFloat(o + 4, linear.g.toFloat())
+            .putFloat(o + 8, linear.b.toFloat()).putFloat(o + 12, linear.alpha.toFloat())
     }
 
     private fun putVector4(b: ByteBuffer, o: Int, value: Vector4) {
@@ -268,8 +270,10 @@ abstract class ProgramShaderVulkan(
         each { setArray(name, value.size, 16) { offset, i -> buffer.putInt(offset, value[i]) } }
     }
 
-    override fun uniform(name: String, value: Array<ColorRGBa>) =
-        uniform(name, Array(value.size) { Vector4(value[it].r, value[it].g, value[it].b, value[it].alpha) })
+    override fun uniform(name: String, value: Array<ColorRGBa>) = uniform(name, Array(value.size) {
+        val linear = value[it].toLinear()
+        Vector4(linear.r, linear.g, linear.b, linear.alpha)
+    })
 
     override fun uniform(name: String, value: Array<Vector4>) = each {
         setArray(name, value.size, 16) { offset, i ->

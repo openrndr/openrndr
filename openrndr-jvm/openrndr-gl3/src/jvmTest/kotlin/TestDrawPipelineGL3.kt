@@ -244,4 +244,29 @@ class TestDrawPipelineGL3 : AbstractApplicationTestFixture() {
         pipeline.execute()
         assertEquals(listOf(1.0f, 0.0f, 0.0f, 0.0f), reds(target))
     }
+
+    @Test
+    fun `colors are written as linear colors, single and in arrays`() {
+        val target = target()
+        val srgb = ColorRGBa(0.5, 0.0, 0.0, 1.0, org.openrndr.color.Linearity.SRGB)
+        val style = shadeStyle {
+            fragmentTransform = "x_fill = vec4(p_single.r, p_list[1].r, 0.0, 1.0);"
+            parameter("single", srgb)
+            parameter("list", arrayOf(ColorRGBa.BLACK, srgb))
+        }
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(0) }
+            }
+        }
+        pipeline.execute()
+        val data = ByteBuffer.allocateDirect(4 * 16).order(ByteOrder.nativeOrder())
+        target.colorBuffer(0).read(data, ColorFormat.RGBa, ColorType.FLOAT32)
+        val linear = srgb.toLinear().r.toFloat()
+        assertEquals(linear, data.getFloat(0), 1e-4f)
+        assertEquals(linear, data.getFloat(4), 1e-4f)
+    }
 }
