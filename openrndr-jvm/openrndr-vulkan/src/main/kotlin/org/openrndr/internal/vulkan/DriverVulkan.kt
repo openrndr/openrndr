@@ -32,6 +32,28 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
     val compiler = ShaderCompilerVulkan()
     val recorder = CommandRecorderVulkan(device)
     val pipelines = PipelineCacheVulkan(device)
+    val samplers = SamplerCacheVulkan(device)
+
+    /** what unbound samplers sample, a texel of (0, 0, 0, 1) as in OpenGL */
+    private val unboundTexture by lazy {
+        object : SampledTexture {
+            override val image = VulkanImage(
+                device, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT
+            )
+            override val sampledView get() = image.view
+            override val samplerKey = SamplerKey()
+        }.also { texture ->
+            transfer { cmd ->
+                texture.image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                stackPush().use { stack ->
+                    val clear = VkClearColorValue.calloc(stack).float32(0, 0f).float32(1, 0f).float32(2, 0f).float32(3, 1f)
+                    val range = VkImageSubresourceRange.calloc(stack).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1)
+                    vkCmdClearColorImage(cmd, texture.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, clear, range)
+                }
+            }
+        }
+    }
+    private var unboundTextureMade = false
 
     private val targets = ArrayDeque<RenderTargetVulkan>()
 
@@ -430,16 +452,45 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         val style = drawStyle
         val buffers = (vertexBuffers + instanceAttributes).map { it as VertexBufferVulkan }
 
-        val unbound = program.layout.bindings.filter { it.name != DEFAULT_UNIFORM_BLOCK }
-        if (unbound.isNotEmpty()) notImplemented("binding ${unbound.joinToString { it.name }}")
+        val unsupported = program.layout.bindings.filter {
+            it.name != DEFAULT_UNIFORM_BLOCK && it.kind != DescriptorKind.COMBINED_IMAGE_SAMPLER
+        }
+        if (unsupported.isNotEmpty()) notImplemented("binding ${unsupported.joinToString { it.name }}")
+
+        // the textures of each sampler binding, from the units the sampler uniforms chose
+        val textures = program.layout.bindings.filter { it.kind == DescriptorKind.COMBINED_IMAGE_SAMPLER }.map { binding ->
+            binding to List(binding.count) { element ->
+                when (val texture = shader.textureBindings.binding[shader.samplerUnit(binding.name, element)]) {
+                    null -> unboundTexture.also { unboundTextureMade = true }
+                    is SampledTexture -> texture
+                    else -> notImplemented("sampling ${texture::class.simpleName}")
+                }
+            }
+        }
+        val attachedImages = target.colorBuffers.map { it.image } + listOfNotNull((target.depthBuffer as DepthBufferVulkan?)?.image)
+        textures.forEach { (binding, sampled) ->
+            sampled.forEach {
+                require(it.image !in attachedImages) {
+                    "'${binding.name}' samples a buffer that is attached to the render target that is drawn to"
+                }
+            }
+        }
 
         val pipeline = pipelines.pipeline(pipelineKey(program, vertexBuffers, instanceAttributes, primitive, target, style))
 
         // the uniforms first: running out of uniform memory flushes, which would reset the descriptor sets
         val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
         val set = recorder.descriptorSet(program.descriptorSetLayout)
+
+        // textures are put in the layout for sampling outside of rendering
+        if (textures.any { (_, sampled) -> sampled.any { it.image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } }) {
+            transfer { cmd ->
+                textures.forEach { (_, sampled) -> sampled.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) } }
+            }
+        }
+
         stackPush().use { stack ->
-            val writes = VkWriteDescriptorSet.calloc(uniformOffsets.size, stack)
+            val writes = VkWriteDescriptorSet.calloc(uniformOffsets.size + textures.size, stack)
             uniformOffsets.entries.forEachIndexed { i, (type, offset) ->
                 val bufferInfo = VkDescriptorBufferInfo.calloc(1, stack)
                 bufferInfo[0].buffer(recorder.uniformBuffer).offset(offset).range(shader.stageValues.getValue(type).block.size.toLong())
@@ -450,6 +501,22 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                     .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
                     .descriptorCount(1)
                     .pBufferInfo(bufferInfo)
+            }
+            textures.forEachIndexed { i, (binding, sampled) ->
+                val imageInfo = VkDescriptorImageInfo.calloc(sampled.size, stack)
+                sampled.forEachIndexed { element, texture ->
+                    imageInfo[element]
+                        .sampler(samplers.sampler(texture.samplerKey))
+                        .imageView(texture.sampledView)
+                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                }
+                writes[uniformOffsets.size + i]
+                    .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                    .dstSet(set)
+                    .dstBinding(binding.binding)
+                    .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+                    .descriptorCount(sampled.size)
+                    .pImageInfo(imageInfo)
             }
             vkUpdateDescriptorSets(device.device, writes, null)
         }
@@ -543,6 +610,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
 
     override fun close() {
         flush()
+        if (unboundTextureMade) unboundTexture.image.close()
+        samplers.close()
         pipelines.close()
         recorder.close()
         compiler.close()

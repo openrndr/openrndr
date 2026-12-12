@@ -14,8 +14,14 @@ enum class DescriptorKind {
     STORAGE_BUFFER
 }
 
-/** a binding in descriptor set 0 of a program, used by [stages] */
-data class DescriptorBinding(val binding: Int, val kind: DescriptorKind, val name: String, val stages: Set<ShaderType>)
+/** a binding in descriptor set 0 of a program of [count] descriptors, used by [stages] */
+data class DescriptorBinding(
+    val binding: Int,
+    val kind: DescriptorKind,
+    val name: String,
+    val stages: Set<ShaderType>,
+    val count: Int = 1
+)
 
 /** the SPIR-V of one stage of a program as [ShaderCompilerVulkan.compile] made it, and its reflection */
 class StageCode(val type: ShaderType, val spirv: ByteBuffer, val reflection: ShaderReflection = reflect(spirv))
@@ -58,13 +64,14 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
         val blocks = mutableMapOf<ShaderType, UniformBlockReflection>()
         val named = mutableMapOf<String, UniformBlockReflection>()
 
-        fun assign(key: String, name: String, kind: DescriptorKind, type: ShaderType): Int {
+        fun assign(key: String, name: String, kind: DescriptorKind, type: ShaderType, count: Int = 1): Int {
             val index = byKey.getOrPut(key) {
-                assigned += DescriptorBinding(assigned.size, kind, name, emptySet())
+                assigned += DescriptorBinding(assigned.size, kind, name, emptySet(), count)
                 assigned.size - 1
             }
             val existing = assigned[index]
             require(existing.kind == kind) { "'$name' is a ${existing.kind} in one stage and a $kind in another" }
+            require(existing.count == count) { "'$name' has ${existing.count} elements in one stage and $count in another" }
             assigned[index] = existing.copy(stages = existing.stages + type)
             return existing.binding
         }
@@ -99,7 +106,8 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
                     ResourceKind.STORAGE_IMAGE -> DescriptorKind.STORAGE_IMAGE
                     ResourceKind.STORAGE_BUFFER -> DescriptorKind.STORAGE_BUFFER
                 }
-                patch(ints, resource.bindingWord, assign("resource:${resource.name}", resource.name, kind, stage.type), resource.name)
+                val binding = assign("resource:${resource.name}", resource.name, kind, stage.type, resource.arraySize)
+                patch(ints, resource.bindingWord, binding, resource.name)
             }
             previousOutputs?.let { outputs ->
                 for (input in reflection.inputs) {

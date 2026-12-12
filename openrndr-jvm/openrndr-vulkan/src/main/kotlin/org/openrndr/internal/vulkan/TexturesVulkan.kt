@@ -25,13 +25,13 @@ class ColorBufferVulkan(
     override val levels: Int,
     override val multisample: BufferMultisample,
     override val session: Session?
-) : ColorBuffer() {
+) : ColorBuffer(), SampledTexture {
     init {
         require(levels == 1) { "mipmapped color buffers are not supported by the Vulkan backend yet" }
         require(multisample == BufferMultisample.Disabled) { "multisampled color buffers are not supported by the Vulkan backend yet" }
     }
 
-    val image = VulkanImage(
+    override val image = VulkanImage(
         driver.device, effectiveWidth, effectiveHeight, colorFormat(format, type),
         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT or VK_IMAGE_USAGE_SAMPLED_BIT or
                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT
@@ -39,6 +39,16 @@ class ColorBufferVulkan(
 
     private val bytesPerPixel = format.componentCount * type.componentSize
     private var destroyed = false
+
+    override val sampledView: Long get() = image.view
+
+    /** integer formats can only be sampled with nearest filtering */
+    override val samplerKey: SamplerKey
+        get() = if (type.colorSampling == ColorSampling.NORMALIZED) {
+            SamplerKey(filterMin, filterMag, wrapU, wrapV, anisotropy.toFloat(), levels)
+        } else {
+            SamplerKey(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST, wrapU, wrapV, 1.0f, levels)
+        }
 
     override fun writeBuffer(
         sourceBuffer: ByteBuffer,
@@ -177,16 +187,29 @@ class DepthBufferVulkan(
     override val format: DepthFormat,
     override val multisample: BufferMultisample,
     override val session: Session?
-) : DepthBuffer {
+) : DepthBuffer, SampledTexture {
     init {
         require(multisample == BufferMultisample.Disabled) { "multisampled depth buffers are not supported by the Vulkan backend yet" }
     }
 
-    val image = VulkanImage(
+    override val image = VulkanImage(
         driver.device, width, height, depthFormat(format),
-        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT or VK_IMAGE_USAGE_TRANSFER_SRC_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT or VK_IMAGE_USAGE_SAMPLED_BIT or
+                VK_IMAGE_USAGE_TRANSFER_SRC_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT,
         depthAspect(format)
     )
+
+    /** shaders sample the depth of depth buffers that have depth, a view can have only one of depth and stencil */
+    private var sampledViewHandle = VK_NULL_HANDLE
+    override val sampledView: Long
+        get() {
+            if (sampledViewHandle == VK_NULL_HANDLE) {
+                sampledViewHandle = image.createView(if (format.hasDepth) VK_IMAGE_ASPECT_DEPTH_BIT else VK_IMAGE_ASPECT_STENCIL_BIT)
+            }
+            return sampledViewHandle
+        }
+
+    override val samplerKey = SamplerKey(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
 
     private var destroyed = false
 
@@ -197,7 +220,10 @@ class DepthBufferVulkan(
         if (destroyed) return
         destroyed = true
         session?.untrack(this)
-        driver.recorder.afterCompletion { image.close() }
+        driver.recorder.afterCompletion {
+            if (sampledViewHandle != VK_NULL_HANDLE) vkDestroyImageView(driver.device.device, sampledViewHandle, null)
+            image.close()
+        }
     }
 
     override fun close() = destroy()
