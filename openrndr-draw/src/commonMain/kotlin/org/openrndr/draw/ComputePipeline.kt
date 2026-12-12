@@ -9,17 +9,71 @@ import org.openrndr.internal.Driver
  * @since 0.5.1
  */
 sealed class ComputeDispatch(val width: Int, val height: Int, val depth: Int) {
-    /** a dispatch of [style], its shader is made by the compute style manager of the context */
-    class Style(val style: ComputeStyle, width: Int, height: Int, depth: Int) : ComputeDispatch(width, height, depth)
+    /**
+     * A dispatch of [style], its shader is made by the compute style manager of the context. [parameters] sets values
+     * that are used instead of those of the style, it runs each time the dispatch is executed so the values can change
+     * from one time to the next. They must be parameters of the style of the same types.
+     */
+    class Style(
+        val style: ComputeStyle,
+        width: Int,
+        height: Int,
+        depth: Int,
+        val parameters: (ComputeDispatchParameters.() -> Unit)? = null
+    ) : ComputeDispatch(width, height, depth) {
+        /** the values [parameters] sets, reused from one execution to the next */
+        internal val values = ComputeDispatchParameters()
+    }
 
     /** a dispatch of [shader] */
     class Shader(val shader: ComputeShader, width: Int, height: Int, depth: Int) : ComputeDispatch(width, height, depth)
 
-    /** the compute shader of the dispatch, with the parameters and bindings of its style set */
+    /**
+     * The compute shader of the dispatch, with the parameters and bindings of its style set. Parameters of the
+     * dispatch are put on the style while the shader is set and taken off after.
+     */
     fun shader(): ComputeShader = when (this) {
-        is Style -> computeStyleManager.shader(style, style.name ?: "compute-style")
         is Shader -> shader
+        is Style -> {
+            val set = parameters
+            if (set == null) {
+                computeStyleManager.shader(style, style.name ?: "compute-style")
+            } else {
+                values.parameterValues.clear()
+                values.parameterTypes.clear()
+                values.set()
+                val overrides = values.parameterValues
+                val previous = HashMap<String, Any?>(overrides.size)
+                for ((name, value) in overrides) {
+                    val type = values.parameterTypes[name]
+                    require(style.parameterTypes[name] == type) {
+                        "the dispatch sets '$name' as $type, the style has it as ${style.parameterTypes[name] ?: "no parameter"}: " +
+                                "parameters of dispatches must be parameters of the style of the same type"
+                    }
+                    previous[name] = style.parameterValues.put(name, value)
+                }
+                try {
+                    computeStyleManager.shader(style, style.name ?: "compute-style")
+                } finally {
+                    for ((name, value) in previous) {
+                        if (value == null) style.parameterValues.remove(name) else style.parameterValues[name] = value
+                    }
+                }
+            }
+        }
     }
+}
+
+/**
+ * The parameters of one dispatch of a compute style in a [ComputePipeline], set with the `parameter` functions of
+ * styles. They are used instead of the values the style has, so a style can be dispatched with other values in one
+ * pipeline. Their types must be the types the style has.
+ * @since 0.5.1
+ */
+class ComputeDispatchParameters : StyleParameters {
+    override var parameterValues: MutableMap<String, Any> = mutableMapOf()
+    override var parameterTypes: ObservableHashmap<String, String> = ObservableHashmap(mutableMapOf()) {}
+    override var textureBaseIndex: Int = 2
 }
 
 /**
@@ -45,7 +99,7 @@ class ComputeStage(val dispatches: List<ComputeDispatch>)
  *         dispatch(clearCounts, groups)
  *     }
  *     stage {
- *         dispatch(constrain, groups)
+ *         dispatch(constrain, groups) { parameter("omega", 1.5) }
  *     }
  * }
  * step.execute(iterations)
@@ -104,6 +158,21 @@ class ComputeStageBuilder {
     /** dispatches [style] for [width] by [height] by [depth] work groups */
     fun dispatch(style: ComputeStyle, width: Int = 1, height: Int = 1, depth: Int = 1) {
         dispatches += ComputeDispatch.Style(style, width, height, depth)
+    }
+
+    /**
+     * Dispatches [style] for [width] by [height] by [depth] work groups with the values of the parameters [parameters]
+     * sets instead of those of the style, see [ComputeDispatchParameters]. [parameters] runs each time the pipeline is
+     * executed: `parameter("omega", omega)` uses the value of `omega` at that time.
+     */
+    fun dispatch(
+        style: ComputeStyle,
+        width: Int = 1,
+        height: Int = 1,
+        depth: Int = 1,
+        parameters: ComputeDispatchParameters.() -> Unit
+    ) {
+        dispatches += ComputeDispatch.Style(style, width, height, depth, parameters)
     }
 
     /** dispatches [shader] for [width] by [height] by [depth] work groups */
