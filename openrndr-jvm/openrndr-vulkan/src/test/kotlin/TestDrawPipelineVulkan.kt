@@ -328,4 +328,34 @@ class TestDrawPipelineVulkan {
         pipeline.execute()
         assertEquals(listOf(0.25f, 0.25f, 0.0f, 0.0f), reds(target))
     }
+
+    @Test
+    fun `draws are prepared again only when the values or the structure of their styles change`() {
+        val target = target()
+        val style = style()
+        val material = parameterGroup { parameter("color", Vector4(0.25, 0.0, 0.0, 1.0)) }
+        var scale = 1.0
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels; parameter("scale", scale) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(0) }
+            }
+        }
+        pipeline.execute()
+        val prepared = driver.counts.drawsPreparedAgain
+        // values of blocks and groups and equal values set on the style don't prepare the draw again
+        scale = 0.5
+        material.parameter("color", Vector4(0.5, 0.0, 0.0, 1.0))
+        style.parameter("scale", 1.0)
+        pipeline.execute()
+        assertEquals(prepared, driver.counts.drawsPreparedAgain)
+        assertEquals(listOf(0.25f, 0.0f, 0.0f, 0.0f), reds(target))
+        // a changed value of the style does
+        style.parameter("scale", 0.75)
+        pipeline.execute()
+        assertEquals(prepared + 1, driver.counts.drawsPreparedAgain)
+        assertEquals(listOf(0.25f, 0.0f, 0.0f, 0.0f), reds(target))
+    }
 }

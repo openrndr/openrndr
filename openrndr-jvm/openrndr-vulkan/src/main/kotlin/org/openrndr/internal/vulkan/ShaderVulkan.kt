@@ -34,6 +34,13 @@ abstract class ProgramShaderVulkan(
     /** the textures of the sampler bindings of the last draw or dispatch, see [DriverVulkan.textures] */
     internal var lastTextures: List<Pair<DescriptorBinding, List<SampledTexture>>>? = null
 
+    /** the [textureVersion] of [lastTextures] */
+    internal var lastTexturesVersion = -1L
+
+    /** the key of the descriptor set of the last draw or dispatch and what it holds, see [DriverVulkan.descriptorSet] */
+    internal var lastSetKey: Any? = null
+    internal var lastSetKeyResources: Array<Any?> = emptyArray()
+
     /** the uniform blocks bound to the named blocks of the program, by block name */
     val blocks = HashMap<String, UniformBlockVulkan>()
 
@@ -50,6 +57,7 @@ abstract class ProgramShaderVulkan(
         units.clear()
         for ((name, units) in other.units) this.units[name] = units.copyOf()
         unitsByBinding = null
+        textureVersion++
         storageBuffers.clear()
         storageBuffers.putAll(other.storageBuffers)
         storageImages.clear()
@@ -75,7 +83,17 @@ abstract class ProgramShaderVulkan(
     /** the counts of the dispatches and draws of the program while [GpuProfile.enabled] */
     val profileCounters by lazy(LazyThreadSafetyMode.NONE) { GpuProfile.counters(program.name) }
 
-    override var textureBindings = TextureBindings()
+    /**
+     * counts the changes of the textures bound to units and of the units of samplers: the textures of the last draw
+     * are used again without looking them up while it is the same, see [DriverVulkan.textures]
+     */
+    internal var textureVersion = 0L
+
+    override var textureBindings = TextureBindings(ObservableHashmap(mutableMapOf()) { textureVersion++ })
+        set(value) {
+            field = TextureBindings(ObservableHashmap(value.binding) { textureVersion++ })
+            textureVersion++
+        }
 
     /** the number of elements of each sampler by name */
     private val samplers: Map<String, Int> = program.layout.bindings
@@ -110,8 +128,13 @@ abstract class ProgramShaderVulkan(
         val samplerName = if (bracket == -1) name else name.substring(0, bracket)
         val count = samplers[samplerName] ?: return false
         val first = if (bracket == -1) 0 else name.substring(bracket + 1, name.indexOf(']')).toInt()
-        val target = this.units.getOrPut(samplerName) { IntArray(count).also { unitsByBinding = null } }
-        units.forEachIndexed { i, unit -> if (first + i < count) target[first + i] = unit }
+        val target = this.units.getOrPut(samplerName) { IntArray(count).also { unitsByBinding = null; textureVersion++ } }
+        units.forEachIndexed { i, unit ->
+            if (first + i < count && target[first + i] != unit) {
+                target[first + i] = unit
+                textureVersion++
+            }
+        }
         return true
     }
 
