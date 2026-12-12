@@ -54,6 +54,9 @@ class VulkanDevice(
     /** the device extensions that were enabled */
     val enabledExtensions: Set<String>
 
+    /** the highest anisotropy of samplers, 1 when the device has no anisotropic filtering */
+    val maxSamplerAnisotropy: Float
+
     /** the VMA allocator that buffers and images are allocated with */
     val allocator: Long
 
@@ -146,6 +149,11 @@ class VulkanDevice(
                 .queueFamilyIndex(queueFamilyIndex)
                 .pQueuePriorities(stack.floats(1.0f))
 
+            val supported = VkPhysicalDeviceFeatures.calloc(stack)
+            vkGetPhysicalDeviceFeatures(physicalDevice, supported)
+            maxSamplerAnisotropy = if (supported.samplerAnisotropy()) l.maxSamplerAnisotropy() else 1.0f
+            val features = VkPhysicalDeviceFeatures.calloc(stack).samplerAnisotropy(supported.samplerAnisotropy())
+
             val features13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
                 .dynamicRendering(true)
@@ -154,6 +162,7 @@ class VulkanDevice(
             val deviceInfo = VkDeviceCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO)
                 .pNext(features13.address())
+                .pEnabledFeatures(features)
                 .pQueueCreateInfos(queueInfo)
                 .ppEnabledExtensionNames(stack.utf8List(enabledExtensions))
 

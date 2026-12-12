@@ -9,6 +9,9 @@ import org.openrndr.math.*
 /**
  * A shader of the Vulkan backend. Uniforms are set by name in the default uniform blocks of its stages, the values are
  * copied to the uniform memory of the submission at each draw, so a draw keeps the values it was given.
+ *
+ * Textures are bound as in OpenGL: [textureBindings] puts textures in units, setting a sampler uniform to an int
+ * chooses the unit it samples, unit 0 when it is not set.
  */
 class ShaderVulkan(
     private val driver: DriverVulkan,
@@ -23,9 +26,32 @@ class ShaderVulkan(
 
     private var destroyed = false
 
-    override var textureBindings: TextureBindings
-        get() = notImplemented("texture bindings")
-        set(_) = notImplemented("texture bindings")
+    override var textureBindings = TextureBindings()
+
+    /** the number of elements of each sampler by name */
+    private val samplers: Map<String, Int> = program.layout.bindings
+        .filter { it.kind == DescriptorKind.COMBINED_IMAGE_SAMPLER }
+        .associate { it.name to it.count }
+
+    /** the texture units of the elements of the samplers by name, that sampler uniforms were set to */
+    val samplerUnits = mutableMapOf<String, IntArray>()
+
+    /** the unit of element [index] of the sampler [name], unit 0 when it was not set, as in OpenGL */
+    fun samplerUnit(name: String, index: Int): Int = samplerUnits[name]?.getOrNull(index) ?: 0
+
+    /**
+     * Sets the unit of a sampler when [name] is one, or one element of an array of samplers when [name] is of the
+     * form `name[index]`. Returns whether [name] is a sampler.
+     */
+    private fun setSamplerUnits(name: String, units: IntArray): Boolean {
+        val bracket = name.indexOf('[')
+        val samplerName = if (bracket == -1) name else name.substring(0, bracket)
+        val count = samplers[samplerName] ?: return false
+        val first = if (bracket == -1) 0 else name.substring(bracket + 1, name.indexOf(']')).toInt()
+        val target = samplerUnits.getOrPut(samplerName) { IntArray(count) }
+        units.forEachIndexed { i, unit -> if (first + i < count) target[first + i] = unit }
+        return true
+    }
 
     override fun begin() {
     }
@@ -65,7 +91,9 @@ class ShaderVulkan(
     override fun uniform(name: String, x: Float, y: Float) = uniform(name, Vector2(x.toDouble(), y.toDouble()))
     override fun uniform(name: String, value: Double) = each { set(name, value) }
     override fun uniform(name: String, value: Float) = each { set(name, value) }
-    override fun uniform(name: String, value: Int) = each { set(name, value) }
+    override fun uniform(name: String, value: Int) {
+        if (!setSamplerUnits(name, intArrayOf(value))) each { set(name, value) }
+    }
     override fun uniform(name: String, value: Boolean) = each { set(name, if (value) 1 else 0) }
 
     // arrays in std140 have elements of at least 16 bytes
@@ -85,8 +113,9 @@ class ShaderVulkan(
         setArray(name, value.size, 16) { offset, i -> buffer.putFloat(offset, value[i]) }
     }
 
-    override fun uniform(name: String, value: IntArray) = each {
-        setArray(name, value.size, 16) { offset, i -> buffer.putInt(offset, value[i]) }
+    override fun uniform(name: String, value: IntArray) {
+        if (setSamplerUnits(name, value)) return
+        each { setArray(name, value.size, 16) { offset, i -> buffer.putInt(offset, value[i]) } }
     }
 
     override fun uniform(name: String, value: Array<ColorRGBa>) =

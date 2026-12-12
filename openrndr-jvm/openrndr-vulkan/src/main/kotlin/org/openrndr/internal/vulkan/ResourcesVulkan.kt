@@ -105,6 +105,13 @@ class VulkanImage(
             image = pImage.get(0)
             allocation = pAllocation.get(0)
 
+        }
+        view = createView(aspect)
+    }
+
+    /** makes a view of the [aspect] of all of the image, the caller destroys it */
+    fun createView(aspect: Int): Long {
+        stackPush().use { stack ->
             val viewInfo = VkImageViewCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
                 .image(image)
@@ -113,7 +120,7 @@ class VulkanImage(
                 .subresourceRange { it.aspectMask(aspect).levelCount(1).layerCount(1) }
             val pView = stack.mallocLong(1)
             check(vkCreateImageView(device.device, viewInfo, null, pView), "vkCreateImageView")
-            view = pView.get(0)
+            return pView.get(0)
         }
     }
 

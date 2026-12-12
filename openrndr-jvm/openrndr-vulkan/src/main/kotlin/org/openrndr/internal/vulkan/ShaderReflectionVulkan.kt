@@ -37,7 +37,9 @@ data class ResourceReflection(
     val kind: ResourceKind,
     val set: Int,
     val binding: Int,
-    val bindingWord: Int = -1
+    val bindingWord: Int = -1,
+    /** the number of elements of an array of textures or buffers, 1 when it is not an array */
+    val arraySize: Int = 1
 )
 
 /** an input or output of a stage at [location]. [locationWord] is the index of the SPIR-V word that holds the location */
@@ -117,7 +119,12 @@ fun reflect(spirv: ByteBuffer): ShaderReflection {
                 SPVC_RESOURCE_TYPE_STORAGE_BUFFER to ResourceKind.STORAGE_BUFFER
             ).flatMap { (type, kind) ->
                 list(type).map { r ->
-                    ResourceReflection(r.nameString(), kind, set(r.id()), binding(r.id()), word(r.id(), SpvDecorationBinding))
+                    val typeHandle = spvc_compiler_get_type_handle(compiler, r.type_id())
+                    val arraySize = (0 until spvc_type_get_num_array_dimensions(typeHandle))
+                        .fold(1) { size, d -> size * spvc_type_get_array_dimension(typeHandle, d).coerceAtLeast(1) }
+                    ResourceReflection(
+                        r.nameString(), kind, set(r.id()), binding(r.id()), word(r.id(), SpvDecorationBinding), arraySize
+                    )
                 }
             }
 

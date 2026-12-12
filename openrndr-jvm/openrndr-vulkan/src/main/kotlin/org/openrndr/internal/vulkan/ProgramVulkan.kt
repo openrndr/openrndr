@@ -42,7 +42,7 @@ class ProgramVulkan(private val device: VulkanDevice, val layout: ProgramLayoutV
                 bindings[i]
                     .binding(binding.binding)
                     .descriptorType(binding.kind.descriptorType)
-                    .descriptorCount(1)
+                    .descriptorCount(binding.count)
                     .stageFlags(binding.stages.fold(0) { flags, type -> flags or type.stageBit })
             }
             val setLayoutInfo = VkDescriptorSetLayoutCreateInfo.calloc(stack)
