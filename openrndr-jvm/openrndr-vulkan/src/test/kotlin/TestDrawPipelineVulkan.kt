@@ -188,4 +188,43 @@ class TestDrawPipelineVulkan {
         pipeline.execute()
         assertEquals(listOf(1.0f, 0.25f, 0.0f, 0.0f), reds(target), "the style's and the group's colors again")
     }
+
+    @Test
+    fun `passes draw only the draws their block selects, in that order, without running the blocks of the others`() {
+        val target = target()
+        val style = style()
+        var blocksRun = 0
+        var selection: IntArray? = intArrayOf(3, 1, 0)
+        var selected = 2
+        val indices = mutableListOf<Int>()
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels; selection?.let { drawOnly(it, selected) } }
+                for (x in 0 until 4) {
+                    indices += draw(quad, DrawPrimitive.TRIANGLES, style = style) {
+                        blocksRun++
+                        model = at(x)
+                        parameter("color", Vector4((x + 1) * 0.25, 0.0, 0.0, 1.0))
+                    }
+                }
+            }
+        }
+        assertEquals(listOf(0, 1, 2, 3), indices)
+        pipeline.execute()
+        assertEquals(listOf(0.0f, 0.5f, 0.0f, 1.0f), reds(target))
+        assertEquals(2, blocksRun)
+
+        selection = null
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.5f, 0.75f, 1.0f), reds(target))
+        assertEquals(6, blocksRun)
+
+        selection = intArrayOf(2)
+        selected = 0
+        pipeline.execute()
+        assertEquals(listOf(0.0f, 0.0f, 0.0f, 0.0f), reds(target))
+        assertEquals(6, blocksRun)
+    }
 }

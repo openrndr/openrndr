@@ -62,11 +62,32 @@ class DrawPassValues : BlockParameters() {
     /** is the pass rendered? A pass that isn't is skipped, its target is not cleared */
     var enabled = true
 
+    /** the indices of the draws that are drawn this time, see [drawOnly]; all draws are drawn when null */
+    var drawIndices: IntArray? = null
+        private set
+
+    /** the number of indices of [drawIndices] that are used */
+    var drawIndexCount = 0
+        private set
+
+    /**
+     * Draws only the draws of the first [count] of [indices] this time, in that order, instead of all draws of the pass.
+     * Indices are those [DrawPassBuilder.draw] returned. The draws that are left out cost nothing, their blocks don't
+     * run, which suits draws culled per view. [indices] is read as the pass is drawn, it is not copied.
+     */
+    fun drawOnly(indices: IntArray, count: Int = indices.size) {
+        require(count in 0..indices.size) { "$count indices of ${indices.size}" }
+        drawIndices = indices
+        drawIndexCount = count
+    }
+
     internal fun reset() {
         clearParameters()
         view = null
         projection = null
         enabled = true
+        drawIndices = null
+        drawIndexCount = 0
     }
 }
 
@@ -88,7 +109,10 @@ class DrawValues : BlockParameters() {
     /** the cull test of the draw, that of the state of the pass when null */
     var cullTestPass: CullTestPass? = null
 
-    /** the instance attributes of the draw, of the formats of those it was recorded with, its own when null */
+    /**
+     * the instance attributes of the draw, of the formats of those it was recorded with, its own when null. Buffers
+     * that stay the same objects from one execution to the next cost less than buffers taken from a pool each time.
+     */
     var instanceAttributes: List<VertexBuffer>? = null
 
     internal fun reset() {
@@ -162,6 +186,16 @@ class DrawPass(
         return values
     }
 
+    /** runs [action] for the draws [values] selects for this execution, see [DrawPassValues.drawOnly] */
+    inline fun forEachDraw(values: DrawPassValues, action: (PipelineDraw) -> Unit) {
+        val indices = values.drawIndices
+        if (indices == null) {
+            for (i in draws.indices) action(draws[i])
+        } else {
+            for (i in 0 until values.drawIndexCount) action(draws[indices[i]])
+        }
+    }
+
     /** clears the attachments of [target] as the pass asks for */
     fun clear() {
         if (clearColor != null) {
@@ -194,7 +228,8 @@ class DrawPass(
  * ```
  *
  * The values of a draw's style are those of the style when it is executed, overridden by those of its group, then by
- * those of the block of its pass, then by those of its own block. The work after the pipeline sees what it drew, the
+ * those of the block of its pass, then by those of its own block. A pass draws all of its draws whose blocks leave them
+ * enabled, or only those the block of the pass selects with [DrawPassValues.drawOnly]. The work after the pipeline sees what it drew, the
  * attachments of the targets are ready to be sampled. Buffers are written before the pipeline is executed, not in its
  * blocks.
  * @since 0.5.1
@@ -227,9 +262,9 @@ class DrawPipeline(val passes: List<DrawPass>) {
             target.bind()
             try {
                 pass.clear()
-                for (draw in pass.draws) {
+                pass.forEachDraw(passValues) { draw ->
                     val values = draw.runBlock()
-                    if (!values.enabled) continue
+                    if (!values.enabled) return@forEachDraw
                     val context = DrawContext(values.model, view, projection, target.width, target.height, target.contentScale, 1.0)
                     val style = values.cullTestPass?.let { draw.state.copy(cullTestPass = it) } ?: draw.state
                     withParameters(draw.style, draw.group, passValues, values) {
@@ -340,7 +375,8 @@ class DrawPassBuilder(private val target: RenderTarget) {
     /**
      * Adds a draw of [vertexBuffer] as [primitive] with [style], indexed by [indexBuffer] when it is given and
      * instanced [instanceCount] times with [instanceAttributes] when that is more than 0. [count] vertices or indices
-     * from [first] are drawn, all of them by default. [block] runs each time the pipeline is executed.
+     * from [first] are drawn, all of them by default. [block] runs each time the pipeline is executed. Returns the
+     * index of the draw in the pass, see [DrawPassValues.drawOnly].
      */
     fun draw(
         vertexBuffer: VertexBuffer,
@@ -353,9 +389,9 @@ class DrawPassBuilder(private val target: RenderTarget) {
         count: Int = indexBuffer?.indexCount ?: vertexBuffer.vertexCount,
         group: ParameterGroup? = null,
         block: (DrawValues.() -> Unit)? = null
-    ) = draw(listOf(vertexBuffer), primitive, style, indexBuffer, instanceAttributes, instanceCount, first, count, group, block)
+    ): Int = draw(listOf(vertexBuffer), primitive, style, indexBuffer, instanceAttributes, instanceCount, first, count, group, block)
 
-    /** adds a draw of several [vertexBuffers], see [draw] */
+    /** adds a draw of several [vertexBuffers], see [draw], returns its index in the pass */
     fun draw(
         vertexBuffers: List<VertexBuffer>,
         primitive: DrawPrimitive,
@@ -367,11 +403,12 @@ class DrawPassBuilder(private val target: RenderTarget) {
         count: Int = indexBuffer?.indexCount ?: vertexBuffers.first().vertexCount,
         group: ParameterGroup? = null,
         block: (DrawValues.() -> Unit)? = null
-    ) {
+    ): Int {
         draws += PipelineDraw(
             vertexBuffers, primitive, style, state.copy(shadeStyle = style), indexBuffer, instanceAttributes,
             instanceCount, first, count, group, block
         )
+        return draws.size - 1
     }
 
     internal fun build() = DrawPass(target, clearColor, clearDepth, clearStencil, each, draws.toList())
