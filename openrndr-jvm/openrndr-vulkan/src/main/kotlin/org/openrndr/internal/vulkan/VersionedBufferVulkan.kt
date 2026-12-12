@@ -7,16 +7,23 @@ import java.nio.ByteBuffer
 /** at most this many unused memories of a buffer are kept for reuse */
 private const val MAX_FREE_MEMORIES = 2
 
+/** where a buffer is bound for a draw: a buffer and the offset of the contents in it */
+class BufferBinding(val buffer: Long, val offset: Long)
+
 /**
  * The memory of a vertex or index buffer that the CPU writes and draws read.
  *
- * Writing to memory that recorded draws still read would change what they draw, so a write to a buffer that is in
- * use moves it to fresh memory, the old memory is reused once the GPU is done with it. All writes also go to [mirror],
- * a copy of the contents on the CPU, from which the fresh memory is filled in the ranges draws read, when they read
- * them. A buffer that is written as a whole or in the range that is drawn, as the Drawer does, is never copied.
+ * Writing to memory that submitted or recorded draws still read would change what they draw, so a write to a buffer
+ * that is in use goes to fresh memory. All writes also go to [mirror], a copy of the contents on the CPU, from which
+ * fresh memory is filled in the ranges draws read, when they read them. A buffer that is written as a whole or in the
+ * range that is drawn, as the Drawer does, is never copied.
  *
- * Moving takes memory, [CommandRecorderVulkan.retire] limits how much the recorded work may hold on to, a write
- * beyond that flushes and reuses the memory.
+ * Fresh memory of buffers up to a quarter of the stream memory is taken from the stream memory of the submission that
+ * is recorded, [CommandRecorderVulkan.stream], which costs no allocation. It holds the contents for that submission
+ * only, the next draw in a later submission takes the buffer's own memory again, or another region when the GPU still
+ * reads its own memory. The own memory is out of date while the contents are elsewhere, it is filled again when the
+ * GPU no longer reads it. Larger buffers move to new memory of their own,
+ * [CommandRecorderVulkan.retire] limits how much unfinished submissions may hold on to, a write beyond that flushes.
  *
  * The mirror is made at the first write, buffers that are never written, like the large buffers of the Drawer that
  * only large shapes need, take no memory on the CPU. It is allocated outside of the Java heap and freed when the
@@ -29,44 +36,95 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     val mirror: ByteBuffer
         get() = mirrorBuffer ?: memCalloc(size.toInt()).also { mirrorBuffer = it }
 
-    private var memory = allocate()
+    private val recorder get() = driver.recorder
 
-    /** the ranges of [memory] that hold the contents of [mirror] */
-    private val valid = ByteRanges()
+    /** the buffer's own memory */
+    private var own = allocate()
 
-    /** the submission of the last draw that read [memory] */
-    private var usedIn = -1L
+    /** the ranges of [own] that hold the contents of [mirror], unless [ownStale] */
+    private val ownValid = ByteRanges()
+
+    /** the submission of the last draw that read [own] */
+    private var ownUsedIn = -1L
+
+    /** was the buffer written elsewhere while [own] was in use? Then [ownValid] is out of date */
+    private var ownStale = false
+
+    /** the region of stream memory that holds the contents for the submission that is recorded */
+    private var stream: CommandRecorderVulkan.StreamRegion? = null
+    private val streamValid = ByteRanges()
+
+    /** did a recorded draw read [stream]? Then a write needs another region */
+    private var streamUsed = false
 
     private val free = ArrayDeque<VulkanBuffer>()
     private var closed = false
 
-    /** how often the buffer was moved to fresh memory, for tests */
+    /** how often the buffer was written elsewhere than its own memory, for tests */
     var moves = 0
         private set
 
     private fun allocate() = VulkanBuffer(driver.device, size, usage, HostAccess.SEQUENTIAL_WRITE)
 
-    private val inUse: Boolean get() = usedIn == driver.recorder.submission && driver.recorder.recording
+    private val ownInUse: Boolean get() = ownUsedIn > recorder.completed
+
+    /** the stream region, while it belongs to the submission that is recorded */
+    private val activeStream: CommandRecorderVulkan.StreamRegion?
+        get() = stream?.takeIf { recorder.recording && it.submission == recorder.submission }
 
     /** writes [data] at [offset] */
     fun write(data: ByteBuffer, offset: Int) {
         val length = data.remaining()
         require(offset >= 0 && offset + length <= size) { "writing $length bytes at $offset exceeds the $size bytes of the buffer" }
         mirror.duplicate().position(offset).put(data.duplicate())
-        if (inUse) {
-            if (driver.recorder.retire(size)) {
-                val retired = memory
-                memory = free.removeFirstOrNull() ?: allocate()
-                valid.clear()
-                moves++
-                driver.recorder.afterCompletion {
-                    if (closed || free.size >= MAX_FREE_MEMORIES) retired.close() else free.addLast(retired)
-                }
-            } else {
-                driver.flush()
-            }
+        val start = offset.toLong()
+        val end = start + length
+
+        val active = activeStream
+        if (active != null && !streamUsed) {
+            copy(active, streamValid, start, end)
+            return
         }
-        copy(offset.toLong(), offset.toLong() + length)
+        if (!ownInUse) {
+            stream = null
+            if (ownStale) {
+                ownValid.clear()
+                ownStale = false
+            }
+            copy(own, ownValid, start, end)
+            return
+        }
+        moves++
+        val region = recorder.stream(size)
+        if (region != null) {
+            stream = region
+            streamValid.clear()
+            streamUsed = false
+            ownStale = true
+            copy(region, streamValid, start, end)
+            return
+        }
+        stream = null
+        moveOwn()
+        copy(own, ownValid, start, end)
+    }
+
+    /**
+     * Gives the buffer new memory of its own, the old is reused once the GPU is done with it. Beyond the budget it
+     * flushes and keeps the memory, unless [mayFlush] is false, while a draw is recorded, then it goes over the budget.
+     */
+    private fun moveOwn(mayFlush: Boolean = true) {
+        if (recorder.retire(size, force = !mayFlush)) {
+            val retired = own
+            own = free.removeFirstOrNull() ?: allocate()
+            recorder.afterCompletion {
+                if (closed || free.size >= MAX_FREE_MEMORIES) retired.close() else free.addLast(retired)
+            }
+        } else {
+            driver.flush()
+        }
+        ownValid.clear()
+        ownStale = false
     }
 
     /** reads the contents from [offset] to [target], from the copy on the CPU */
@@ -77,23 +135,63 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     }
 
     /**
-     * Makes the memory hold the contents from [start] to [end] for a draw that is recorded now.
-     * @return the buffer to bind
+     * Makes memory hold the contents from [start] to [end] for a draw that is recorded now.
+     * @return where to bind the buffer
      */
-    fun prepare(start: Long = 0, end: Long = size): Long {
+    fun prepare(start: Long = 0, end: Long = size): BufferBinding {
+        val s = start.coerceIn(0, size)
+        val e = end.coerceIn(0, size)
         // the contents of a buffer that was never written are undefined, as in OpenGL
         if (mirrorBuffer == null) {
-            usedIn = driver.recorder.submission
-            return memory.buffer
+            ownUsedIn = recorder.submission
+            return BufferBinding(own.buffer, 0)
         }
-        for ((gapStart, gapEnd) in valid.missing(start.coerceIn(0, size), end.coerceIn(0, size))) {
-            copy(gapStart, gapEnd)
+        activeStream?.let { region ->
+            fill(region, streamValid, s, e)
+            streamUsed = true
+            return BufferBinding(region.buffer.buffer, region.offset)
         }
-        usedIn = driver.recorder.submission
-        return memory.buffer
+        stream = null
+        if (ownStale) {
+            if (ownInUse) {
+                // the own memory is out of date and the GPU still reads it, the contents go elsewhere again
+                val region = recorder.stream(size)
+                if (region != null) {
+                    stream = region
+                    streamValid.clear()
+                    fill(region, streamValid, s, e)
+                    streamUsed = true
+                    return BufferBinding(region.buffer.buffer, region.offset)
+                }
+                moveOwn(mayFlush = false)
+            } else {
+                ownValid.clear()
+                ownStale = false
+            }
+        }
+        fill(own, ownValid, s, e)
+        ownUsedIn = recorder.submission
+        return BufferBinding(own.buffer, 0)
     }
 
-    private fun copy(start: Long, end: Long) {
+    private fun fill(region: CommandRecorderVulkan.StreamRegion, valid: ByteRanges, start: Long, end: Long) {
+        for ((gapStart, gapEnd) in valid.missing(start, end)) copy(region, valid, gapStart, gapEnd)
+    }
+
+    private fun fill(memory: VulkanBuffer, valid: ByteRanges, start: Long, end: Long) {
+        for ((gapStart, gapEnd) in valid.missing(start, end)) copy(memory, valid, gapStart, gapEnd)
+    }
+
+    private fun copy(region: CommandRecorderVulkan.StreamRegion, valid: ByteRanges, start: Long, end: Long) {
+        if (end <= start) return
+        val source = mirror.duplicate()
+        source.position(start.toInt()).limit(end.toInt())
+        // the stream memory is flushed when the submission is submitted
+        region.buffer.mapped!!.duplicate().position((region.offset + start).toInt()).put(source)
+        valid.add(start, end)
+    }
+
+    private fun copy(memory: VulkanBuffer, valid: ByteRanges, start: Long, end: Long) {
         if (end <= start) return
         val source = mirror.duplicate()
         source.position(start.toInt()).limit(end.toInt())
@@ -107,8 +205,8 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
         closed = true
         mirrorBuffer?.let { memFree(it) }
         mirrorBuffer = null
-        val last = memory
-        driver.recorder.afterCompletion {
+        val last = own
+        recorder.afterCompletion {
             last.close()
             free.forEach { it.close() }
             free.clear()

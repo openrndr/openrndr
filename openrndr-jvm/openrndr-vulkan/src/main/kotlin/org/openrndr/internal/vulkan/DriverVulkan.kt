@@ -631,27 +631,29 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
 
             // the ranges the draw reads are made valid in the memory of each buffer, all of it for indexed draws
             val handles = stack.mallocLong(buffers.size)
+            val offsets = stack.mallocLong(buffers.size)
             buffers.forEachIndexed { i, buffer ->
                 val stride = buffer.vertexFormat.size.toLong()
                 val perInstance = i >= vertexBuffers.size
-                handles.put(
-                    when {
-                        perInstance -> buffer.memory.prepare(firstInstance * stride, (firstInstance + instanceCount) * stride)
-                        indexBuffer != null || generated != null -> buffer.memory.prepare()
-                        else -> buffer.memory.prepare(first * stride, (first + count) * stride)
-                    }
-                )
+                val binding = when {
+                    perInstance -> buffer.memory.prepare(firstInstance * stride, (firstInstance + instanceCount) * stride)
+                    indexBuffer != null || generated != null -> buffer.memory.prepare()
+                    else -> buffer.memory.prepare(first * stride, (first + count) * stride)
+                }
+                handles.put(binding.buffer)
+                offsets.put(binding.offset)
             }
             handles.flip()
-            vkCmdBindVertexBuffers(cmd, 0, handles, stack.callocLong(buffers.size))
+            offsets.flip()
+            vkCmdBindVertexBuffers(cmd, 0, handles, offsets)
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), null)
             if (generated != null) {
                 vkCmdBindIndexBuffer(cmd, generated.first, generated.second, VK_INDEX_TYPE_UINT32)
                 vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
             } else if (indexBuffer != null) {
                 val indexBytes = indexOffsetInBytes.toLong() + count.toLong() * indexBuffer.type.sizeInBytes
-                val handle = indexBuffer.memory.prepare(indexOffsetInBytes.toLong(), indexBytes)
-                vkCmdBindIndexBuffer(cmd, handle, indexOffsetInBytes.toLong(), indexBuffer.indexType)
+                val binding = indexBuffer.memory.prepare(indexOffsetInBytes.toLong(), indexBytes)
+                vkCmdBindIndexBuffer(cmd, binding.buffer, binding.offset + indexOffsetInBytes, indexBuffer.indexType)
                 vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
             } else {
                 vkCmdDraw(cmd, count, instanceCount, first, firstInstance)
