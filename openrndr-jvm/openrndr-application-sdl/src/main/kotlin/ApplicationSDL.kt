@@ -2,14 +2,6 @@ package org.openrndr.application.sdl
 
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.runBlocking
-import org.lwjgl.opengl.GL
-import org.lwjgl.opengl.GL11.GL_RENDERER
-import org.lwjgl.opengl.GL11.GL_VENDOR
-import org.lwjgl.opengl.GL11.GL_VERSION
-import org.lwjgl.opengl.GL30.GL_MAJOR_VERSION
-import org.lwjgl.opengl.GL30.GL_MINOR_VERSION
-import org.lwjgl.opengles.GLES
-import org.lwjgl.opengles.GLES30
 import org.lwjgl.sdl.SDLClipboard.SDL_GetClipboardText
 import org.lwjgl.sdl.SDLClipboard.SDL_SetClipboardText
 import org.lwjgl.sdl.SDLError.SDL_GetError
@@ -30,12 +22,8 @@ import org.openrndr.color.ColorProfile
 import org.openrndr.animatable.Animatable
 import org.openrndr.animatable.Clock
 import org.openrndr.application.sdl.ApplicationSDLConfiguration.fixWindowSize
-import org.openrndr.draw.DrawThread
-import org.openrndr.draw.Session
 import org.openrndr.internal.Driver
 import org.openrndr.internal.KeyboardDriver
-import org.openrndr.internal.ResourceThread
-import org.openrndr.internal.gl3.*
 import org.openrndr.math.Vector2
 import org.openrndr.platform.Platform
 import org.openrndr.platform.PlatformType
@@ -134,12 +122,10 @@ class ApplicationSDL(override var program: Program, override var configuration: 
         program.application = this
     }
 
-    private var primaryWindow: Long = 0L
-    private var primaryGlContext: Long = 0L
+    /** the graphics API windows are drawn with */
+    private val graphics = GraphicsSDL.instance
 
     lateinit var window: ApplicationWindowSDL
-
-    private val vaos = IntArray(1)
 
     override fun requestFocus() {
         TODO("Not yet implemented")
@@ -167,7 +153,7 @@ class ApplicationSDL(override var program: Program, override var configuration: 
         window.minimize()
     }
 
-    val defaultRenderTarget by lazy { ProgramRenderTargetGL3(program) }
+    val defaultRenderTarget get() = window.defaultRenderTarget
 
     fun windowById(id: Int): ApplicationWindowSDL? {
         if (SDL_GetWindowID(window.window) == id) {
@@ -176,100 +162,8 @@ class ApplicationSDL(override var program: Program, override var configuration: 
         return windowsById[id]
     }
 
-    private fun createPrimaryWindow() {
-        SDL_GL_ResetAttributes()
-        SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1)
-        SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1)
-
-        SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24)
-        SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8)
-        SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 1)
-
-        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8)
-        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8)
-        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8)
-        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8)
-        // the windows and threads share with the primary context, it has their multisample attributes
-        setMultisampleAttributes(WindowMultisample.Disabled)
-
-        for (version in DriverGL3Configuration.candidateVersions()) {
-            when (version.type) {
-                DriverTypeGL.GL -> {
-                    SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG)
-                    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, version.majorVersion)
-                    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, version.minorVersion)
-                    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
-                }
-
-                DriverTypeGL.GLES -> {
-                    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, version.majorVersion)
-                    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, version.minorVersion)
-                    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES)
-                }
-            }
-            val windowFlags = SDL_WINDOW_HIDDEN or SDL_WINDOW_OPENGL
-            primaryWindow = SDL_CreateWindow("OPENRNDR - hidden window", 640, 480, windowFlags)
-            require(primaryWindow != 0L) { "failed to create primary window: ${SDL_GetError()}" }
-
-            primaryGlContext = SDL_GL_CreateContext(primaryWindow)
-            if (primaryGlContext != 0L) {
-                logger.debug { "Created GL context ${version.type} ${version.majorVersion}.${version.minorVersion}" }
-                break
-            } else {
-                SDL_DestroyWindow(primaryWindow)
-            }
-        }
-
-        require(primaryGlContext != 0L) {
-            "Failed to create primary GL context. '${SDL_GetError()}', tried versions ${
-                DriverGL3Configuration.candidateVersions()
-                    .joinToString(", ") { "${it.type} ${it.majorVersion}.${it.minorVersion}" }
-            }"
-        }
-        SDL_GL_MakeCurrent(primaryWindow, primaryGlContext)
-
-        when (DriverGL3Configuration.driverType) {
-            DriverTypeGL.GL -> GL.createCapabilities()
-            DriverTypeGL.GLES -> GLES.createCapabilities()
-        }
-
-
-        if (DriverGL3Configuration.driverType == DriverTypeGL.GLES) {
-            val extensions = IntArray(1)
-            glGetIntegerv(GL_NUM_EXTENSIONS, extensions)
-            logger.debug {
-                "OpenGL ES extensions: ${(0 until extensions[0]).joinToString(" ") { GLES30.glGetStringi(GL_EXTENSIONS, it) ?: "" }}"
-            }
-
-        }
-
-        val driverVersion =
-            DriverVersionGL.find(
-                DriverGL3Configuration.driverType,
-                glGetInteger(GL_MAJOR_VERSION),
-                glGetInteger(GL_MINOR_VERSION)
-            )
-                ?: error("unsupported driver version")
-
-        logger.info { "OpenGL vendor: ${glGetString(GL_VENDOR)}" }
-        logger.info { "OpenGL renderer: ${glGetString(GL_RENDERER)}" }
-        logger.info { "OpenGL version: ${glGetString(GL_VERSION)}" }
-
-        Driver.driver = object : DriverGL3(driverVersion) {
-            override fun createDrawThread(session: Session?): DrawThread = DrawThreadSDL.create()
-
-            override fun createResourceThread(session: Session?, f: () -> Unit): ResourceThread =
-                ResourceThreadSDL.create(f)
-
-            override val contextID: Long
-                get() = SDL_GL_GetCurrentContext()
-        }
-        (Driver.driver as DriverGL3).onMainThreadWork = ::wake
-        logger.debug { "Created primary window with id ${SDL_GetWindowID(primaryWindow)}" }
-    }
-
     override suspend fun setup() {
-        createPrimaryWindow()
+        graphics.createDriver(::wake)
 
         val preload = getPreload()
 
@@ -293,7 +187,6 @@ class ApplicationSDL(override var program: Program, override var configuration: 
             vsync = configuration.vsync,
             hdr = configuration.hdr
         )
-        SDL_GL_MakeCurrent(primaryWindow, primaryGlContext)
         Program.active = program
         program.driver = Driver.instance
 
@@ -303,8 +196,8 @@ class ApplicationSDL(override var program: Program, override var configuration: 
             override val timeNanos: Long
                 get() = (program.seconds * 1E6).toLong()
         })
-        window = createApplicationWindowSDL(this, wc, program, null)
-        SDL_GL_MakeCurrent(window.window, window.glContext)
+        window = graphics.withPrimaryContext { createApplicationWindowSDL(this, wc, program, null) }
+        window.surface.makeCurrent()
         windowsById[SDL_GetWindowID(window.window)] = window
         defaultRenderTarget.bind()
         window.setupSizes()
@@ -938,8 +831,7 @@ class ApplicationSDL(override var program: Program, override var configuration: 
             while (SDL_PollEvent(event)) {
                 handleSDLEvent(event)
             }
-            // the functions resource threads leave for the main thread, such as destroying their contexts
-            (Driver.instance as DriverGL3).processMainThreadExecutables()
+            graphics.processMainThreadWork()
             var drawn = update(window)
 
             // the child windows are looped over by index, iterating would allocate an iterator every frame
@@ -1020,15 +912,11 @@ class ApplicationSDL(override var program: Program, override var configuration: 
     }
 
     /**
-     * Destroys the primary context and window and shuts SDL down. EGL is only terminated by [SDL_Quit], some EGL
-     * drivers crash at exit when it was not.
+     * Releases the graphics and shuts SDL down. EGL is only terminated by [SDL_Quit], some EGL drivers crash at exit
+     * when it was not.
      */
     private fun shutdown() {
-        SDL_GL_MakeCurrent(0L, 0L)
-        SDL_GL_DestroyContext(primaryGlContext)
-        SDL_DestroyWindow(primaryWindow)
-        primaryGlContext = 0L
-        primaryWindow = 0L
+        graphics.shutdown()
         destroySystemCursors()
         SDL_Quit()
     }
@@ -1075,32 +963,25 @@ class ApplicationSDL(override var program: Program, override var configuration: 
             SDL_SyncWindow(windows.last().window)
         }
 
-        val oldContext = SDL_GL_GetCurrentContext()
-        SDL_GL_MakeCurrent(primaryWindow, primaryGlContext)
-        val childWindow = createApplicationWindowSDL(this, configuration, program, window.program.drawer)
-        childWindow.defaultRenderTarget.bind()
+        // the window is set up with its own surface current, the surface that was current is made current again
+        val childWindow = graphics.withPrimaryContext {
+            val childWindow = createApplicationWindowSDL(this, configuration, program, window.program.drawer)
+            childWindow.surface.makeCurrent()
+            childWindow.defaultRenderTarget.bind()
 
-        childWindow.setupSizes()
-        @Suppress("DEPRECATION")
-        program.drawer.reset()
-        program.drawer.ortho()
+            childWindow.setupSizes()
+            @Suppress("DEPRECATION")
+            program.drawer.reset()
+            program.drawer.ortho()
 
-        runBlocking {
-            program.setup()
+            runBlocking {
+                program.setup()
+            }
+            childWindow
         }
         windows.add(childWindow)
         windowsById[SDL_GetWindowID(childWindow.window)] = childWindow
         program.dispatcher.onWorkQueued = ::wake
-
-        if (oldContext != primaryGlContext) {
-            SDL_GL_MakeCurrent(primaryWindow, oldContext)
-        } else if (oldContext == window.glContext) {
-            SDL_GL_MakeCurrent(window.window, window.glContext)
-        } else {
-            val oldWindow = windows.find { it.glContext == oldContext }
-            require(oldWindow != null) { "could not find old context $oldContext" }
-            SDL_GL_MakeCurrent(oldWindow.window, oldContext)
-        }
         return childWindow
     }
 }
