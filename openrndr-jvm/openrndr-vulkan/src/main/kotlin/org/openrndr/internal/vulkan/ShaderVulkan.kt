@@ -234,9 +234,31 @@ abstract class ProgramShaderVulkan(
     override fun buffer(name: String, counterBuffer: AtomicCounterBuffer): Unit =
         throw UnsupportedOperationException("atomic counter buffers are not supported by the Vulkan backend")
 
-    override fun image(name: String, image: Int, imageBinding: ImageBinding): Unit = notImplemented("image bindings")
-    override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>): Unit =
-        notImplemented("image bindings")
+    /** the images bound to the storage image bindings of the program, by binding */
+    val storageImages = HashMap<Int, List<ColorBufferVulkan>>()
+
+    /**
+     * Binds [imageBinding] to the image uniform [name]. The image unit of OpenGL is not needed, images are bound by
+     * name. Images the program doesn't use are ignored.
+     */
+    override fun image(name: String, image: Int, imageBinding: ImageBinding) = image(name, image, arrayOf(imageBinding))
+
+    override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>) {
+        val binding = program.layout.bindingOf(name) ?: return
+        require(binding.kind == DescriptorKind.STORAGE_IMAGE) { "'$name' is not an image" }
+        storageImages[binding.binding] = imageBinding.map { storageImage(name, it) }
+    }
+
+    private fun storageImage(name: String, imageBinding: ImageBinding): ColorBufferVulkan {
+        val colorBuffer = (imageBinding as? ColorBufferImageBinding)?.colorBuffer
+            ?: notImplemented("binding ${imageBinding::class.simpleName} to images")
+        colorBuffer as ColorBufferVulkan
+        require(imageBinding.level == 0) { "color buffers of the Vulkan backend have one level" }
+        require(colorBuffer.storage) {
+            "the ${colorBuffer.format} ${colorBuffer.type} color buffer bound to '$name' can't be an image, its format can't be written by shaders"
+        }
+        return colorBuffer
+    }
 
 }
 

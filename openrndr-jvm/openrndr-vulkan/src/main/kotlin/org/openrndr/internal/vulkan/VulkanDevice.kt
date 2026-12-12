@@ -244,6 +244,17 @@ class VulkanDevice(
         }
     }
 
+    private val formatFeatures = HashMap<Int, Int>()
+
+    /** can images of [format] with optimal tiling be storage images, read and written by shaders? */
+    fun supportsStorageImage(format: Int): Boolean = formatFeatures.getOrPut(format) {
+        stackPush().use { stack ->
+            val properties = VkFormatProperties.malloc(stack)
+            vkGetPhysicalDeviceFormatProperties(physicalDevice, format, properties)
+            properties.optimalTilingFeatures()
+        }
+    } and VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT != 0
+
     /**
      * Records commands with [record] in a new command buffer, submits it to [queue] and waits until the GPU has
      * executed them.
