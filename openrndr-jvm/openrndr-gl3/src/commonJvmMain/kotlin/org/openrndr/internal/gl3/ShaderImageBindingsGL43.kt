@@ -104,6 +104,31 @@ interface ShaderImageBindingsGL43 : ShaderImageBindings, ShaderUniformsGL3 {
                 checkGLErrors()
             }
 
+            // a single side or slice, bound as a 2D image of that layer
+            is CubemapLayerImageBinding -> {
+                val cubemap = imageBinding.cubemap as CubemapGL3
+                require(cubemap.format.componentCount != 3 && !cubemap.type.isSRGB) {
+                    "cubemap has unsupported format (${cubemap.format} ${cubemap.type}), only non-sRGB formats with 1, 2 or 4 components are supported"
+                }
+                glBindImageTexture(
+                    image, cubemap.texture, imageBinding.level, false, imageBinding.side.ordinal,
+                    imageBinding.access.gl(), cubemap.glFormat()
+                )
+                checkGLErrors()
+            }
+
+            is VolumeTextureLayerImageBinding -> {
+                val volumeTexture = imageBinding.volumeTexture as VolumeTextureGL3
+                require(volumeTexture.format.componentCount != 3 && !volumeTexture.type.isSRGB) {
+                    "volume texture has unsupported format (${volumeTexture.format} ${volumeTexture.type}), only non-sRGB formats with 1, 2 or 4 components are supported"
+                }
+                glBindImageTexture(
+                    image, volumeTexture.texture, imageBinding.level, false, imageBinding.layer,
+                    imageBinding.access.gl(), volumeTexture.glFormat()
+                )
+                checkGLErrors()
+            }
+
             is ArrayCubemapImageBinding -> {
                 val arrayCubemap = imageBinding.arrayCubemap as ArrayCubemapGL4
                 require(arrayCubemap.format.componentCount != 3) {
