@@ -6,6 +6,7 @@ import org.lwjgl.vulkan.VK10.*
 import org.lwjgl.vulkan.VK13.*
 import org.openrndr.draw.BlendMode
 import org.openrndr.draw.CullTestPass
+import org.openrndr.draw.DepthRange
 import org.openrndr.draw.DepthTestPass
 import org.openrndr.draw.StencilOperation
 import org.openrndr.draw.StencilStyle
@@ -56,7 +57,9 @@ data class PipelineKey(
     val cullTestPass: CullTestPass = CullTestPass.ALWAYS,
     /** the stencil of front and back faces, null when the stencil test is off */
     val frontStencil: StencilKey? = null,
-    val backStencil: StencilKey? = null
+    val backStencil: StencilKey? = null,
+    /** the range of clip space depth, OpenGL's -1 to 1 by default */
+    val depthRange: DepthRange = DepthRange.MINUS_ONE_TO_ONE
 )
 
 /** the graphics pipelines made so far by [PipelineKey] */
@@ -86,6 +89,15 @@ class PipelineCacheVulkan(private val device: VulkanDevice) : AutoCloseable {
 fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
     stackPush().use { stack ->
         val program = key.program
+        val negativeOneToOne = key.depthRange == DepthRange.MINUS_ONE_TO_ONE
+        // without depth clip control the vertex shader converts the depth when its constant says so
+        val depthSpecialization = if (program.convertsDepth) {
+            val entries = VkSpecializationMapEntry.calloc(1, stack)
+            entries[0].constantID(DEPTH_CONVERSION_CONSTANT_ID).offset(0).size(4)
+            VkSpecializationInfo.calloc(stack)
+                .pMapEntries(entries)
+                .pData(stack.malloc(4).putInt(0, if (negativeOneToOne) VK_TRUE else VK_FALSE))
+        } else null
         val stages = VkPipelineShaderStageCreateInfo.calloc(program.modules.size, stack)
         program.modules.entries.forEachIndexed { i, (type, module) ->
             stages[i]
@@ -93,6 +105,7 @@ fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
                 .stage(type.stageBit)
                 .module(module)
                 .pName(stack.UTF8("main"))
+            if (type == org.openrndr.draw.ShaderType.VERTEX) stages[i].pSpecializationInfo(depthSpecialization)
         }
 
         val bindings = VkVertexInputBindingDescription.calloc(key.bindings.size, stack)
@@ -117,6 +130,14 @@ fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
             .sType(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO)
             .viewportCount(1)
             .scissorCount(1)
+        if (device.hasDepthClipControl) {
+            viewportState.pNext(
+                VkPipelineViewportDepthClipControlCreateInfoEXT.calloc(stack)
+                    .sType(EXTDepthClipControl.VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT)
+                    .negativeOneToOne(negativeOneToOne)
+                    .address()
+            )
+        }
 
         val rasterization = VkPipelineRasterizationStateCreateInfo.calloc(stack)
             .sType(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO)

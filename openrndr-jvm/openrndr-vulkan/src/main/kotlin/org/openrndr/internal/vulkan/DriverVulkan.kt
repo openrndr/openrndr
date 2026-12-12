@@ -26,7 +26,8 @@ internal fun notImplemented(what: String): Nothing = TODO("Vulkan backend: $what
  * a vertex buffer that recorded draws use.
  *
  * Clip space is mapped to pixels as in OpenGL, y up and the bottom row first in memory, so that images, texture
- * coordinates and `gl_FragCoord` agree with the OpenGL driver. Presenting to a window flips the image.
+ * coordinates and `gl_FragCoord` agree with the OpenGL driver. Presenting to a window flips the image. Clip space depth
+ * goes from -1 to 1 as in OpenGL, or from 0 to 1 for draw styles with [DepthRange.ZERO_TO_ONE].
  *
  * Implemented so far: shaders with uniforms and textures, color and depth buffers, render targets, vertex and index
  * buffers, plain, indexed and instanced draws of all primitives with blending, depth testing, culling, color masks and
@@ -696,7 +697,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             depthWrite = style.depthWrite,
             cullTestPass = style.cullTestPass,
             frontStencil = stencilKeys(style).first,
-            backStencil = stencilKeys(style).second
+            backStencil = stencilKeys(style).second,
+            depthRange = style.depthRange
         )
     }
 

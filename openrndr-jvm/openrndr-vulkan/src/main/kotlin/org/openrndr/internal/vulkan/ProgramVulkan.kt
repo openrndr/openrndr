@@ -21,7 +21,13 @@ import java.nio.ByteOrder
  * A program on the device: the shader modules of the stages of [layout], the descriptor set layout of its bindings and
  * the pipeline layout made of it.
  */
-class ProgramVulkan(private val device: VulkanDevice, val layout: ProgramLayoutVulkan, val name: String) : AutoCloseable {
+class ProgramVulkan(
+    private val device: VulkanDevice,
+    val layout: ProgramLayoutVulkan,
+    val name: String,
+    /** does the vertex shader convert depth from -1..1 to 0..1 when [DEPTH_CONVERSION_CONSTANT_ID] is true? */
+    val convertsDepth: Boolean = false
+) : AutoCloseable {
     val modules: Map<ShaderType, Long>
     val descriptorSetLayout: Long
     val pipelineLayout: Long
@@ -68,7 +74,10 @@ class ProgramVulkan(private val device: VulkanDevice, val layout: ProgramLayoutV
     }
 
     companion object {
-        /** compiles [vertexShader] and [fragmentShader] with [compiler] and makes a program of them */
+        /**
+         * Compiles [vertexShader] and [fragmentShader] with [compiler] and makes a program of them. Without depth clip
+         * control the vertex shader is wrapped to convert depth, see [convertDepth].
+         */
         fun fromCode(
             device: VulkanDevice,
             compiler: ShaderCompilerVulkan,
@@ -76,16 +85,44 @@ class ProgramVulkan(private val device: VulkanDevice, val layout: ProgramLayoutV
             fragmentShader: String,
             name: String
         ): ProgramVulkan {
+            val convertsDepth = !device.hasDepthClipControl
+            val vertexSource = if (convertsDepth) convertDepth(vertexShader) else vertexShader
             val layout = ProgramLayoutVulkan(
                 listOf(
-                    StageCode(ShaderType.VERTEX, compiler.compile(vertexShader, ShaderType.VERTEX, "$name:vertex")),
+                    StageCode(ShaderType.VERTEX, compiler.compile(vertexSource, ShaderType.VERTEX, "$name:vertex")),
                     StageCode(ShaderType.FRAGMENT, compiler.compile(fragmentShader, ShaderType.FRAGMENT, "$name:fragment"))
                 )
             )
-            return ProgramVulkan(device, layout, name)
+            return ProgramVulkan(device, layout, name, convertsDepth)
         }
     }
 }
+
+/** the id of the specialization constant that tells a wrapped vertex shader to convert depth */
+const val DEPTH_CONVERSION_CONSTANT_ID = 0
+
+/**
+ * Wraps the `main` of [vertexShader] in one that maps clip space depth from -1..1 to 0..1 when the specialization
+ * constant [DEPTH_CONVERSION_CONSTANT_ID] is true, for devices without VK_EXT_depth_clip_control. The original `main`
+ * is renamed with a define after the first line, which is the `#version` line.
+ */
+fun convertDepth(vertexShader: String): String {
+    val firstLine = vertexShader.indexOf('\n').let { if (it == -1) vertexShader.length else it }
+    val versionLine = vertexShader.substring(0, firstLine)
+    require(versionLine.trimStart().startsWith("#version")) { "the vertex shader does not start with a #version line" }
+    return versionLine + "\n#define main or_vertexMain\n" + vertexShader.substring(firstLine) + """
+
+#undef main
+layout(constant_id = $DEPTH_CONVERSION_CONSTANT_ID) const bool or_minusOneToOne = true;
+void main() {
+    or_vertexMain();
+    if (or_minusOneToOne) {
+        gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;
+    }
+}
+"""
+}
+
 
 internal val DescriptorKind.descriptorType: Int
     get() = when (this) {
