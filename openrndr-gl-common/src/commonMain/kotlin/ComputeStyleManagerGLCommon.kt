@@ -90,7 +90,13 @@ class ComputeStyleManagerGLCommon : ComputeStyleManager(), StyleManagerDispatchU
     override val uniformNames = UniformNames()
 
     /** the structures of compute styles by the identity of the style */
-    private val structures = LRUCache<ComputeStyle, CachedComputeStructure>(256)
+    private val structures = LRUCache<ComputeStyle, CachedComputeStructure>(4096)
+
+    /**
+     * The first instance of each structure that was made. Styles with equal structures get the same instance, so that
+     * finding their shader compares it by identity instead of comparing the code of the shader.
+     */
+    private val canonicalStructures = HashMap<ComputeStructure, ComputeStructure>()
 
     /** the structure of [style], made again when its structure version or its bindings changed */
     private fun structureOf(style: ComputeStyle): ComputeStructure {
@@ -98,7 +104,8 @@ class ComputeStyleManagerGLCommon : ComputeStyleManager(), StyleManagerDispatchU
         if (cached != null && cached.structureVersion == style.structureVersion && cached.bindings.matches(style)) {
             return cached.structure
         }
-        val structure = style.structure()
+        val made = style.structure()
+        val structure = canonicalStructures.getOrPut(made) { made }
         structures.set(style, CachedComputeStructure(style.structureVersion, ComputeBindings(style), structure))
         return structure
     }

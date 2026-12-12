@@ -5,6 +5,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertFailsWith
 
 /**
  * Compute pipelines on the Vulkan driver, which records the dispatches of a stage without barriers between them, the
@@ -94,5 +95,49 @@ class TestComputePipelineVulkan {
             stage { dispatch(shader, 4) }
         }.execute()
         assertContentEquals(IntArray(4) { 2 }, read(buffer, 4))
+    }
+
+    @Test
+    fun `dispatches of one style use their own parameter values`() {
+        if (!compute) return
+        val buffer = ints(8)
+        buffer.write(IntArray(8) { 1 })
+        val affine = computeStyle {
+            computeTransform = "uint i = gl_GlobalInvocationID.x; b_values.values[i] = b_values.values[i] * p_scale + p_add;"
+            buffer("values", buffer)
+            parameter("scale", 1)
+            parameter("add", 0)
+        }
+        var add = 3
+        // (1 * 2 + add) * 10 + 0: the second dispatch takes add from the style, the parameters of each dispatch are
+        // read when the pipeline runs
+        val pipeline = computePipeline {
+            stage { dispatch(affine, 8) { parameter("scale", 2); parameter("add", add) } }
+            stage { dispatch(affine, 8) { parameter("scale", 10) } }
+        }
+        pipeline.execute()
+        assertContentEquals(IntArray(8) { 50 }, read(buffer, 8))
+        add = 5
+        buffer.write(IntArray(8) { 1 })
+        pipeline.execute()
+        assertContentEquals(IntArray(8) { 70 }, read(buffer, 8))
+        // the style keeps its own values
+        affine.execute(8)
+        assertContentEquals(IntArray(8) { 70 }, read(buffer, 8))
+    }
+
+    @Test
+    fun `dispatch parameters must be parameters of the style`() {
+        if (!compute) return
+        val style = computeStyle {
+            computeTransform = "p_scale;"
+            parameter("scale", 1)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            computePipeline { stage { dispatch(style) { parameter("scale", 1.0) } } }.execute()
+        }
+        assertFailsWith<IllegalArgumentException> {
+            computePipeline { stage { dispatch(style) { parameter("missing", 1) } } }.execute()
+        }
     }
 }
