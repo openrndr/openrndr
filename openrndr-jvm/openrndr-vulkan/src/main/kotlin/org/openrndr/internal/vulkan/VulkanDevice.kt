@@ -169,17 +169,22 @@ class VulkanDevice(
             orderedImageAtomics = !moltenVK || useArgumentBuffers
             val layerSettings = if (moltenVK && EXTLayerSettings.VK_EXT_LAYER_SETTINGS_EXTENSION_NAME in availableInstanceExtensions) {
                 extensions += EXTLayerSettings.VK_EXT_LAYER_SETTINGS_EXTENSION_NAME
-                // the name of the setting with and without the prefix of its environment variable, MoltenVK versions
+                // the names of settings with and without the prefix of their environment variables, MoltenVK versions
                 // differ in which they take
-                val names = listOf("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "USE_METAL_ARGUMENT_BUFFERS")
-                val settings = VkLayerSettingEXT.calloc(names.size, stack)
-                names.forEachIndexed { i, name ->
+                // other settings, for experiments, as -Dorg.openrndr.vulkan.moltenvk=NAME=1,OTHER_NAME=0 with the names
+                // of MoltenVK's configuration without the MVK_CONFIG_ prefix
+                val extra = (System.getProperty("org.openrndr.vulkan.moltenvk") ?: "").split(",").filter { "=" in it }
+                    .map { it.substringBefore("=").trim() to it.substringAfter("=").trim().toInt() }
+                val values = listOf("USE_METAL_ARGUMENT_BUFFERS" to if (useArgumentBuffers) 1 else 0) + extra
+                val named = values.flatMap { (name, value) -> listOf("MVK_CONFIG_$name" to value, name to value) }
+                val settings = VkLayerSettingEXT.calloc(named.size, stack)
+                named.forEachIndexed { i, (name, value) ->
                     settings[i]
                         .pLayerName(stack.UTF8("MoltenVK"))
                         .pSettingName(stack.UTF8(name))
                         .type(EXTLayerSettings.VK_LAYER_SETTING_TYPE_INT32_EXT)
                         .valueCount(1)
-                        .pValues(stack.malloc(4).putInt(0, if (useArgumentBuffers) 1 else 0))
+                        .pValues(stack.malloc(4).putInt(0, value))
                 }
                 VkLayerSettingsCreateInfoEXT.calloc(stack)
                     .sType(EXTLayerSettings.VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT)

@@ -27,8 +27,35 @@ abstract class ProgramShaderVulkan(
     /** the storage buffers bound to the bindings of the program, by binding */
     val storageBuffers = HashMap<Int, ShaderStorageBufferVulkan>()
 
+
+    /** the offsets of the uniform blocks in the uniform memory of the submission, written for each draw or dispatch */
+    internal val uniformOffsets = IntArray(program.uniformBindings.size)
+
+    /** the textures of the sampler bindings of the last draw or dispatch, see [DriverVulkan.textures] */
+    internal var lastTextures: List<Pair<DescriptorBinding, List<SampledTexture>>>? = null
+
     /** the uniform blocks bound to the named blocks of the program, by block name */
     val blocks = HashMap<String, UniformBlockVulkan>()
+
+    /**
+     * Copies the uniform values, texture and sampler units, buffers, images and blocks of [other], a shader of the same
+     * program, see [DrawPipelineVulkan]
+     */
+    internal fun copyStateFrom(other: ProgramShaderVulkan) {
+        require(other.program === program) { "the state of shaders of the same program is copied" }
+        for ((type, values) in stageValues) {
+            values.buffer.duplicate().clear().put(other.stageValues.getValue(type).buffer.duplicate().clear())
+        }
+        textureBindings = TextureBindings(other.textureBindings.binding.toMutableMap())
+        samplerUnits.clear()
+        for ((name, units) in other.samplerUnits) samplerUnits[name] = units.copyOf()
+        storageBuffers.clear()
+        storageBuffers.putAll(other.storageBuffers)
+        storageImages.clear()
+        storageImages.putAll(other.storageImages)
+        blocks.clear()
+        blocks.putAll(other.blocks)
+    }
 
     /** the values of the uniform block of [binding], of the default block of its stage or of the block bound to it */
     fun uniformData(binding: DescriptorBinding): ByteBuffer =
@@ -169,6 +196,22 @@ abstract class ProgramShaderVulkan(
 
     override fun uniform(name: String, value: Array<Double>) = each {
         setArray(name, value.size, 16) { offset, i -> buffer.putFloat(offset, value[i].toFloat()) }
+    }
+
+    /** the 25 floats of [value] as a `float[25]`, in the order of [Matrix55.floatArray], without making the array */
+    override fun uniform(name: String, value: Matrix55) = each {
+        setArray(name, 25, 16) { offset, i ->
+            val column = i / 5
+            val row = i % 5
+            val v = when (column) {
+                0 -> when (row) { 0 -> value.c0r0; 1 -> value.c0r1; 2 -> value.c0r2; 3 -> value.c0r3; else -> value.c0r4 }
+                1 -> when (row) { 0 -> value.c1r0; 1 -> value.c1r1; 2 -> value.c1r2; 3 -> value.c1r3; else -> value.c1r4 }
+                2 -> when (row) { 0 -> value.c2r0; 1 -> value.c2r1; 2 -> value.c2r2; 3 -> value.c2r3; else -> value.c2r4 }
+                3 -> when (row) { 0 -> value.c3r0; 1 -> value.c3r1; 2 -> value.c3r2; 3 -> value.c3r3; else -> value.c3r4 }
+                else -> when (row) { 0 -> value.c4r0; 1 -> value.c4r1; 2 -> value.c4r2; 3 -> value.c4r3; else -> value.c4r4 }
+            }
+            buffer.putFloat(offset, v.toFloat())
+        }
     }
 
     override fun uniform(name: String, value: FloatArray) = each {

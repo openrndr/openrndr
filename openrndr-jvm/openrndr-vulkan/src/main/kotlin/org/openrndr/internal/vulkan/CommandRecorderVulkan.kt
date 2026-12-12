@@ -182,8 +182,17 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         val offset = slot.uniformOffset
         slot.uniforms.mapped!!.duplicate().position(offset.toInt()).put(values.duplicate())
         slot.uniformOffset = (offset + size + uniformAlignment - 1) / uniformAlignment * uniformAlignment
+        uniformBytes += size
         return offset
     }
+
+    /** the bytes copied to uniform memory so far, see [uniforms] */
+    var uniformBytes = 0L
+        private set
+
+    /** the submissions made because the memory of a submission was full, see [reserve] */
+    var submitsForMemory = 0L
+        private set
 
     /** the buffer [uniforms] copies to */
     val uniformBuffer: Long get() = slot.uniforms.buffer
@@ -201,6 +210,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         val slot = slot
         val indicesFit = indexBytes > INDEX_RING_SIZE || slot.indexOffset + indexBytes <= INDEX_RING_SIZE
         if (slot.uniformOffset + uniformBytes > UNIFORM_RING_SIZE || !indicesFit) {
+            submitsForMemory++
             submit()
             begin()
         }
