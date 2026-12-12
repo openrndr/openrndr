@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+
 package org.openrndr.internal.nullgl
 
 import org.openrndr.color.ColorRGBa

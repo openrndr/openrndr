@@ -1,3 +1,4 @@
+@file:Suppress("DEPRECATION")
 @file:JvmName("DriverJVM")
 
 package org.openrndr.internal

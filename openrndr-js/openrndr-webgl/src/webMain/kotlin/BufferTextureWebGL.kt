@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.webgl
 
 import org.openrndr.draw.*

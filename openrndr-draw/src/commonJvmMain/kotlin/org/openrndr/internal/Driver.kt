@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.internal
 
 import io.github.oshai.kotlinlogging.KotlinLogging

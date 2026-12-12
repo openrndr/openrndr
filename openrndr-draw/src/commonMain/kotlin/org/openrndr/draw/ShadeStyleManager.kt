@@ -25,6 +25,19 @@ abstract class ShadeStyleManager(val name: String) {
         fun fromGenerators(
             name: String,
             vsGenerator: (ShadeStructure) -> String,
+            fsGenerator: (ShadeStructure) -> String
+        ): ShadeStyleManager {
+            return Driver.instance.createShadeStyleManager(
+                name,
+                vsGenerator = vsGenerator,
+                fsGenerator = fsGenerator
+            )
+        }
+
+        @Deprecated("Metal has no geometry and tessellation shaders, generate geometry with compute shaders")
+        fun fromGenerators(
+            name: String,
+            vsGenerator: (ShadeStructure) -> String,
             tscGenerator: ((ShadeStructure) -> String)? = null,
             tseGenerator: ((ShadeStructure) -> String)? = null,
             gsGenerator: ((ShadeStructure) -> String)? = null,

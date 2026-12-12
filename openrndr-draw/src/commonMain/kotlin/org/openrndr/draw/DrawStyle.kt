@@ -63,6 +63,8 @@ enum class DrawPrimitive {
     LINES,
     LINE_STRIP,
     LINE_LOOP,
+
+    @Deprecated("Metal has no geometry and tessellation shaders, generate geometry with compute shaders")
     PATCHES
 }
 

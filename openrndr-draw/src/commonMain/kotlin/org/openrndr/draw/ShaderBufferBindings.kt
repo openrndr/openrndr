@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.draw
 
 /**
@@ -51,5 +53,6 @@ interface ShaderBufferBindings {
      * @param counterBuffer The atomic counter buffer to bind to the shader. It contains counters that
      *                      support atomic operations for use in shader programs.
      */
+    @Deprecated("Atomic counter buffers have no equivalent in Vulkan and Metal, use a ShaderStorageBuffer and atomicAdd")
     fun buffer(name: String, counterBuffer: AtomicCounterBuffer)
 }

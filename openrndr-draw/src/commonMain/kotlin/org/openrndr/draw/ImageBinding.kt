@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.draw
 
 import org.openrndr.draw.font.BufferAccess
@@ -33,10 +35,12 @@ class ArrayTextureLayerImageBinding(val arrayTexture: ArrayTexture, level: Int, 
 class ArrayCubemapImageBinding(val arrayCubemap: ArrayCubemap, level: Int, imageAccess: ImageAccess) :
     ImageBinding(level, imageAccess)
 
+@Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
 class BufferTextureImageBinding(val bufferTexture: BufferTexture, imageAccess: ImageAccess) :
     ImageBinding(0, imageAccess)
 
 
+@Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
 fun BufferTexture.imageBinding(imageAccess: ImageAccess) = BufferTextureImageBinding(this, imageAccess)
 fun ColorBuffer.imageBinding(level: Int = 0, imageAccess: ImageAccess) =
     ColorBufferImageBinding(this, level, imageAccess)
