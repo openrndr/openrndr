@@ -36,6 +36,7 @@ catalog {
         library("shape", "org.openrndr:openrndr-shape:$version")
         library("textshapingdriver-harfbuzz", "org.openrndr:openrndr-textshapingdriver-harfbuzz:$version")
         library("utils", "org.openrndr:openrndr-utils:$version")
+        library("vulkan", "org.openrndr:openrndr-vulkan:$version")
 
         bundle("basic", listOf("application-core", "draw", "utils"))
         bundle("video", listOf("ffmpeg", "openal"))
