@@ -6,6 +6,7 @@ import org.lwjgl.system.MemoryStack.stackPush
 import org.lwjgl.vulkan.*
 import org.lwjgl.vulkan.VK10.*
 import org.lwjgl.vulkan.VK13.*
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.internal.*
@@ -18,6 +19,8 @@ import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+private val logger = KotlinLogging.logger { }
 
 internal fun notImplemented(what: String): Nothing = TODO("Vulkan backend: $what is not implemented yet")
 
@@ -32,37 +35,40 @@ private val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
  * coordinates and `gl_FragCoord` agree with the OpenGL driver. Presenting to a window flips the image. Clip space depth
  * goes from -1 to 1 as in OpenGL, or from 0 to 1 for draw styles with [DepthRange.ZERO_TO_ONE].
  *
- * Implemented so far: shaders with uniforms and textures, color and depth buffers, render targets, vertex and index
- * buffers, plain, indexed and instanced draws of all primitives with blending, depth testing, culling, color masks and
- * clipping.
- * Everything else throws.
+ * Geometry and tessellation shaders, atomic counter buffers and buffer textures are not supported, they are
+ * deprecated. Vector font maps throw, as they do with the OpenGL driver. Draw threads and resource threads run their
+ * work on the main thread, between frames: the driver records all work on one thread.
  */
 class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputePipelineExecutor, AutoCloseable {
     val compiler = ShaderCompilerVulkan()
     val recorder = CommandRecorderVulkan(device)
     val pipelines = PipelineCacheVulkan(device)
     val samplers = SamplerCacheVulkan(device)
+    internal val timestamps = TimestampsVulkan(device, recorder)
 
-    /** what unbound samplers sample, a texel of (0, 0, 0, 1) as in OpenGL */
-    private val unboundTexture by lazy {
+    /**
+     * What unbound samplers sample, a texel of (0, 0, 0, 1) as in OpenGL, by the dimensionality of the sampler: one
+     * texture of each is made when a sampler of it is unbound
+     */
+    private val unboundTextures = HashMap<ImageDim, SampledTexture>()
+
+    private fun unboundTexture(dim: ImageDim): SampledTexture = unboundTextures.getOrPut(dim) {
+        val (kind, layers) = when (dim) {
+            ImageDim.D2 -> ImageKind.TEXTURE_2D to 1
+            ImageDim.D2_ARRAY -> ImageKind.TEXTURE_2D_ARRAY to 1
+            ImageDim.CUBE -> ImageKind.CUBE to 6
+            ImageDim.CUBE_ARRAY -> ImageKind.CUBE_ARRAY to 6
+            ImageDim.D3 -> ImageKind.TEXTURE_3D to 1
+        }
         object : SampledTexture {
             override val image = VulkanImage(
-                device, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                device, 1, 1, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                kind = kind, layers = layers
             )
             override val sampledView get() = image.view
             override val samplerKey = SamplerKey()
-        }.also { texture ->
-            transfer { cmd ->
-                texture.image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-                stackPush().use { stack ->
-                    val clear = VkClearColorValue.calloc(stack).float32(0, 0f).float32(1, 0f).float32(2, 0f).float32(3, 1f)
-                    val range = VkImageSubresourceRange.calloc(stack).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1)
-                    vkCmdClearColorImage(cmd, texture.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, clear, range)
-                }
-            }
-        }
+        }.also { texture -> clearImage(this, texture.image, 0, 0, layers, ColorRGBa.BLACK) }
     }
-    private var unboundTextureMade = false
 
     private val targets = ArrayDeque<RenderTargetVulkan>()
 
@@ -107,8 +113,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
      * The preamble of the shaders of shade styles and filters. The GLSL openrndr generates for desktop OpenGL compiles
      * with the relaxed Vulkan rules, so OR_GL is defined, OR_VULKAN tells Vulkan apart.
      */
+    /** vertex shaders can choose the layer of layered attachments with gl_Layer when the device can */
     override fun shaderConfiguration(type: ShaderType): String = """
         #version 450
+        ${if (type == ShaderType.VERTEX && device.hasVertexLayer) "#extension GL_ARB_shader_viewport_layer_array : enable" else ""}
         #define OR_IN_OUT
         #define OR_GL
         #define OR_VULKAN
@@ -164,7 +172,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     override fun createComputeStyleManager(session: Session?): ComputeStyleManager = ComputeStyleManagerGLCommon()
 
     override fun createCommand(vertexCount: UInt, instanceCount: UInt, baseVertex: Int, baseInstance: UInt): Command =
-        notImplemented("createCommand")
+        CommandVulkan(vertexCount, instanceCount, baseVertex, baseInstance)
 
     override fun createIndexedCommand(
         vertexCount: UInt,
@@ -172,13 +180,13 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         firstIndex: UInt,
         baseVertex: Int,
         baseInstance: UInt
-    ): IndexedCommand = notImplemented("createIndexedCommand")
+    ): IndexedCommand = IndexedCommandVulkan(vertexCount, instanceCount, firstIndex, baseVertex, baseInstance)
 
     override fun createCommandBuffer(size: UInt, session: Session?): CommandBuffer<Command> =
-        notImplemented("createCommandBuffer")
+        CommandBufferVulkan(this, size, session, Command::class).also { session?.track(it) }
 
     override fun createIndexedCommandBuffer(size: UInt, session: Session?): CommandBuffer<IndexedCommand> =
-        notImplemented("createIndexedCommandBuffer")
+        CommandBufferVulkan(this, size, session, IndexedCommand::class).also { session?.track(it) }
 
     override fun drawCommandBuffer(
         shader: Shader,
@@ -188,7 +196,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         primitiveType: DrawPrimitive,
         commandCount: Int,
         commandBufferIndex: Int
-    ): Unit = notImplemented("drawCommandBuffer")
+    ) = drawIndirect(shader, commandBuffer, vertexBuffers, instanceAttributes, primitiveType, commandCount, commandBufferIndex, null)
 
     override fun drawIndexedCommandBuffer(
         shader: Shader,
@@ -199,7 +207,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         primitiveType: DrawPrimitive,
         commandCount: Int,
         commandBufferIndex: Int
-    ): Unit = notImplemented("drawIndexedCommandBuffer")
+    ) = drawIndirect(shader, commandBuffer, vertexBuffers, instanceAttributes, primitiveType, commandCount, commandBufferIndex, indexBuffer)
 
     override fun createRenderTarget(
         width: Int,
@@ -216,7 +224,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         type: ColorType,
         levels: Int,
         session: Session?
-    ): ArrayCubemap = notImplemented("createArrayCubemap")
+    ): ArrayCubemap = ArrayCubemapVulkan(this, width, layers, format, type, levels, session).also { session?.track(it) }
 
     override fun createArrayTexture(
         width: Int,
@@ -226,7 +234,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         type: ColorType,
         levels: Int,
         session: Session?
-    ): ArrayTexture = notImplemented("createArrayTexture")
+    ): ArrayTexture = ArrayTextureVulkan(this, width, height, layers, format, type, levels, session).also { session?.track(it) }
 
     override fun createAtomicCounterBuffer(counterCount: Int, session: Session?): AtomicCounterBuffer =
         throw UnsupportedOperationException("atomic counter buffers are not supported by the Vulkan backend")
@@ -264,7 +272,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         type: ColorType,
         levels: Int,
         session: Session?
-    ): Cubemap = notImplemented("createCubemap")
+    ): Cubemap = CubemapVulkan(this, width, format, type, levels, session).also { session?.track(it) }
 
     override fun createVolumeTexture(
         width: Int,
@@ -274,12 +282,35 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         type: ColorType,
         levels: Int,
         session: Session?
-    ): VolumeTexture = notImplemented("createVolumeTexture")
+    ): VolumeTexture = VolumeTextureVulkan(this, width, height, depth, format, type, levels, session).also { session?.track(it) }
 
     override fun createResourceThread(session: Session?, f: () -> Unit): ResourceThread =
-        notImplemented("createResourceThread")
+        ResourceThreadVulkan(this, f)
 
-    override fun createDrawThread(session: Session?): DrawThread = notImplemented("createDrawThread")
+    override fun createDrawThread(session: Session?): DrawThread = DrawThreadVulkan(this)
+
+    /** the work other threads left for the main thread, see [runOnMainThread] */
+    private val mainThreadWork = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
+
+    /** wakes the loop of the application when work is left for the main thread, null without an application */
+    var onMainThreadWork: (() -> Unit)? = null
+
+    /**
+     * Leaves [f] for the main thread, which runs it between frames in [processMainThreadWork]. Without an application
+     * the owner of the driver calls [processMainThreadWork].
+     */
+    fun runOnMainThread(f: () -> Unit) {
+        mainThreadWork.add(f)
+        onMainThreadWork?.invoke()
+    }
+
+    /** runs the work other threads left for the main thread, on the main thread, and what that work leaves */
+    fun processMainThreadWork() {
+        while (true) {
+            val f = mainThreadWork.poll() ?: return
+            f()
+        }
+    }
 
     override fun clear(color: ColorRGBa) {
         val target = activeRenderTarget as RenderTargetVulkan
@@ -359,6 +390,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
 
     override val fontImageMapManager: FontMapManager by lazy { FontImageMapManager() }
 
+    /** vector font maps aren't implemented by the OpenGL driver either */
     override val fontVectorMapManager: FontMapManager
         get() = notImplemented("fontVectorMapManager")
 
@@ -399,16 +431,16 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         if (renderingTarget === target) return recorder.commandBuffer
         endRendering()
         val cmd = recorder.commandBuffer
-        val colorBuffers = target.colorBuffers
+        val attachments = target.attachmentViews
         val depth = target.depthBuffer as DepthBufferVulkan?
-        colorBuffers.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) }
+        attachments.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) }
         depth?.image?.prepare(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
         stackPush().use { stack ->
-            val colors = VkRenderingAttachmentInfo.calloc(colorBuffers.size, stack)
-            colorBuffers.forEachIndexed { i, colorBuffer ->
+            val colors = VkRenderingAttachmentInfo.calloc(attachments.size, stack)
+            attachments.forEachIndexed { i, attachment ->
                 colors[i]
                     .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
-                    .imageView(colorBuffer.image.view)
+                    .imageView(attachment.view)
                     .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
                     .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD)
                     .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
@@ -423,7 +455,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             val info = VkRenderingInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_RENDERING_INFO)
                 .renderArea { it.extent().width(target.effectiveWidth).height(target.effectiveHeight) }
-                .layerCount(1)
+                .layerCount(target.layerCount)
                 .pColorAttachments(colors)
             if (depth != null && depth.format.hasDepth) info.pDepthAttachment(depthAttachment())
             if (depth != null && depth.format.hasStencil) info.pStencilAttachment(depthAttachment())
@@ -434,13 +466,43 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     }
 
     /**
+     * Resolves the samples of [source] to [target] with an empty rendering that resolves its depth and stencil
+     * attachments, taking the first sample, Vulkan has no command that resolves depth
+     */
+    internal fun resolveDepth(source: DepthBufferVulkan, target: DepthBufferVulkan) {
+        endRendering()
+        val cmd = recorder.commandBuffer
+        source.image.prepare(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+        target.image.prepare(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+        stackPush().use { stack ->
+            fun attachment() = VkRenderingAttachmentInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
+                .imageView(source.image.view)
+                .imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .resolveMode(VK12.VK_RESOLVE_MODE_SAMPLE_ZERO_BIT)
+                .resolveImageView(target.image.view)
+                .resolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD)
+                .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+            val info = VkRenderingInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_RENDERING_INFO)
+                .renderArea { it.extent().width(source.width).height(source.height) }
+                .layerCount(1)
+            if (source.format.hasDepth) info.pDepthAttachment(attachment())
+            if (source.format.hasStencil) info.pStencilAttachment(attachment())
+            vkCmdBeginRendering(cmd, info)
+            vkCmdEndRendering(cmd)
+        }
+    }
+
+    /**
      * Clears the color attachment [index] of [target] to [color], all of them when [index] is null, and its depth and
      * stencil to [depth] and [stencil] when those are given. Write masks are ignored, as in the OpenGL driver.
      */
     internal fun clearAttachments(target: RenderTargetVulkan, index: Int?, color: ColorRGBa?, depth: Double?, stencil: Int?) {
         val cmd = beginRendering(target)
         val depthBuffer = target.depthBuffer as DepthBufferVulkan?
-        val colorIndices = if (color == null) emptyList() else index?.let { listOf(it) } ?: target.colorBuffers.indices.toList()
+        val colorIndices = if (color == null) emptyList() else index?.let { listOf(it) } ?: target.attachmentViews.indices.toList()
         val depthAspects = if (depthBuffer == null) 0 else
             (if (depth != null && depthBuffer.format.hasDepth) VK_IMAGE_ASPECT_DEPTH_BIT else 0) or
                     (if (stencil != null && depthBuffer.format.hasStencil) VK_IMAGE_ASPECT_STENCIL_BIT else 0)
@@ -459,7 +521,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                 attachments[count - 1].clearValue().depthStencil().depth((depth ?: 1.0).toFloat()).stencil(stencil ?: 0)
             }
             val rects = VkClearRect.calloc(1, stack)
-            rects[0].layerCount(1).rect().extent().width(target.effectiveWidth).height(target.effectiveHeight)
+            rects[0].layerCount(target.layerCount).rect().extent().width(target.effectiveWidth).height(target.effectiveHeight)
             vkCmdClearAttachments(cmd, attachments, rects)
         }
     }
@@ -515,8 +577,39 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     }
 
     /**
+     * Draws [commandCount] commands from [commandBufferIndex] of [commandBuffer], indexed when [indexBuffer] is given.
+     * The commands are read by the GPU, which draws the triangle fans and line loops MoltenVK and Vulkan don't have
+     * only when the CPU makes their indices: those can't be drawn from command buffers.
+     */
+    private fun drawIndirect(
+        shader: Shader,
+        commandBuffer: CommandBuffer<*>,
+        vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        commandCount: Int,
+        commandBufferIndex: Int,
+        indexBuffer: IndexBuffer?
+    ) {
+        require(commandBuffer is CommandBufferVulkan<*>) { "only command buffers of the Vulkan backend can be drawn" }
+        require(primitive != DrawPrimitive.TRIANGLE_FAN && primitive != DrawPrimitive.LINE_LOOP) {
+            "triangle fans and line loops can't be drawn from command buffers by the Vulkan backend"
+        }
+        require(commandBufferIndex >= 0 && commandBufferIndex + commandCount <= commandBuffer.size.toInt()) {
+            "commands $commandBufferIndex until ${commandBufferIndex + commandCount} of a buffer of ${commandBuffer.size} commands"
+        }
+        if (commandCount == 0) return
+        val stride = commandBuffer.commandInts * 4
+        val indirect = IndirectDraw(commandBuffer.storage.buffer.buffer, commandBufferIndex.toLong() * stride, commandCount, stride)
+        record(shader, vertexBuffers, instanceAttributes, primitive, 0, 0, 0, 1, indexBuffer as IndexBufferVulkan?, 0, null, indirect)
+    }
+
+    /** draws of [count] commands from [offset] of [buffer], each [stride] bytes */
+    private class IndirectDraw(val buffer: Long, val offset: Long, val count: Int, val stride: Int)
+
+    /**
      * Records a draw of [count] vertices from [first], or of [count] indices of [indexBuffer] from
-     * [indexOffsetInBytes], or of the [generatedIndices].
+     * [indexOffsetInBytes], or of the [generatedIndices], or of the commands of [indirect].
      */
     private fun record(
         shader: Shader,
@@ -529,7 +622,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         instanceCount: Int,
         indexBuffer: IndexBufferVulkan?,
         indexOffsetInBytes: Int,
-        generatedIndices: IntArray?
+        generatedIndices: IntArray?,
+        indirect: IndirectDraw? = null
     ) {
         shader as ShaderVulkan
         val program = shader.program
@@ -537,9 +631,6 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         val style = drawStyle
         val buffers = (vertexBuffers + instanceAttributes).map { it as VertexBufferVulkan }
 
-        if (program.unsupportedBindings.isNotEmpty()) {
-            notImplemented("binding ${program.unsupportedBindings.joinToString { it.name }}")
-        }
 
         val textures = textures(shader)
         val storageBuffers = storageBuffers(shader)
@@ -548,7 +639,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             val depthImage = (target.depthBuffer as DepthBufferVulkan?)?.image
             textures.forEach { (binding, sampled) ->
                 sampled.forEach { texture ->
-                    require(texture.image !== depthImage && target.colorBuffers.none { it.image === texture.image }) {
+                    require(texture.image !== depthImage && target.attachmentViews.none { it.image === texture.image }) {
                         "'${binding.name}' samples a buffer that is attached to the render target that is drawn to"
                     }
                 }
@@ -558,11 +649,9 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         val pipeline = pipeline(program, vertexBuffers, instanceAttributes, primitive, target, style)
 
         // what the draw allocates fits after this, a flush would reset the allocations and the descriptor sets
-        recorder.reserve(
-            shader.stageValues.values.sumOf { recorder.uniformSize(it.block.size) },
-            (generatedIndices?.size ?: 0) * 4L
-        )
-        val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
+        val uniforms = program.uniformBindings.map { shader.uniformData(it) }
+        recorder.reserve(uniforms.sumOf { recorder.uniformSize(it.capacity()) }, (generatedIndices?.size ?: 0) * 4L)
+        val uniformOffsets = uniforms.map { recorder.uniforms(it) }
         val generated = generatedIndices?.let { recorder.indices(it) }
 
         val set = descriptorSet(shader, textures, storageBuffers, storageImages)
@@ -570,11 +659,13 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         val cmd = beginRendering(target)
         stackPush().use { stack ->
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
-            val dynamicOffsets = stack.mallocInt(program.dynamicUniformStages.size)
-            program.dynamicUniformStages.forEach { dynamicOffsets.put(uniformOffsets.getValue(it).toInt()) }
+            val dynamicOffsets = stack.mallocInt(uniformOffsets.size)
+            uniformOffsets.forEach { dynamicOffsets.put(it.toInt()) }
             dynamicOffsets.flip()
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), dynamicOffsets)
-            recordDraw(cmd, stack, target, style, buffers, vertexBuffers.size, first, count, firstInstance, instanceCount, indexBuffer, indexOffsetInBytes, generated)
+            val profiled = beginProfiled(cmd, shader, dispatch = false)
+            recordDraw(cmd, stack, target, style, buffers, vertexBuffers.size, first, count, firstInstance, instanceCount, indexBuffer, indexOffsetInBytes, generated, indirect)
+            endProfiled(cmd, profiled)
         }
         // what comes after the image atomics of the program sees them only after waiting for the GPU
         if (program.waitsForImageAtomics) flush()
@@ -587,7 +678,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         return program.samplerBindings.map { binding ->
             binding to List(binding.count) { element ->
                 when (val texture = shader.textureBindings.binding[shader.samplerUnit(binding.name, element)]) {
-                    null -> unboundTexture.also { unboundTextureMade = true }
+                    null -> unboundTexture(binding.imageDim ?: ImageDim.D2)
                     is SampledTexture -> texture
                     else -> notImplemented("sampling ${texture::class.simpleName}")
                 }
@@ -606,7 +697,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     }
 
     /** the color buffers bound to the storage image bindings of [shader] */
-    private fun storageImages(shader: ProgramShaderVulkan): List<Pair<DescriptorBinding, List<ColorBufferVulkan>>> {
+    private fun storageImages(shader: ProgramShaderVulkan): List<Pair<DescriptorBinding, List<ImageTarget>>> {
         val program = shader.program
         if (program.storageImageBindings.isEmpty()) return emptyList()
         return program.storageImageBindings.map { binding ->
@@ -627,7 +718,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         shader: ProgramShaderVulkan,
         textures: List<Pair<DescriptorBinding, List<SampledTexture>>>,
         storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>,
-        storageImages: List<Pair<DescriptorBinding, List<ColorBufferVulkan>>> = emptyList()
+        storageImages: List<Pair<DescriptorBinding, List<ImageTarget>>> = emptyList()
     ): Long {
         val texturesToPrepare = textures.any { (_, sampled) -> sampled.any { it.image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } }
         if (texturesToPrepare || storageImages.isNotEmpty()) {
@@ -642,7 +733,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             program,
             textures.flatMap { (_, sampled) -> sampled.map { it.sampledView to samplers.sampler(it.samplerKey) } },
             storageBuffers.map { it.second.buffer.buffer },
-            storageImages.flatMap { (_, images) -> images.map { it.image.view } }
+            storageImages.flatMap { (_, images) -> images.map { it.view } }
         )
         return recorder.cachedDescriptorSet(setKey, program.descriptorSetLayout) { set ->
             writeDescriptorSet(set, shader, textures, storageBuffers, storageImages)
@@ -660,14 +751,22 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     /** records a dispatch of [shader] of [x] by [y] by [z] work groups, between barriers with all other work */
     internal fun dispatch(shader: ComputeShaderVulkan, x: Int, y: Int, z: Int, barriers: Boolean = true) {
         val program = shader.program
-        if (program.unsupportedBindings.isNotEmpty()) {
-            notImplemented("binding ${program.unsupportedBindings.joinToString { it.name }}")
+        // on Apple GPUs a timed dispatch is a submission of its own, between timestamps at the end of the submission
+        // before it and the start of the one after it, see [TimestampsVulkan.split]
+        val timed = GpuProfile.enabled && GpuProfile.gpuTime && device.submissionTimestamps
+        var timedPair = -1
+        if (timed) {
+            endRendering()
+            // the label is in the submission of the dispatch, labels don't cross submissions
+            timedPair = beginProfiled(recorder.commandBuffer, shader, dispatch = true, label = false)
+            timestamps.split()
         }
         val textures = textures(shader)
         val storageBuffers = storageBuffers(shader)
         val storageImages = storageImages(shader)
-        recorder.reserve(shader.stageValues.values.sumOf { recorder.uniformSize(it.block.size) }, 0)
-        val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
+        val uniforms = program.uniformBindings.map { shader.uniformData(it) }
+        recorder.reserve(uniforms.sumOf { recorder.uniformSize(it.capacity()) }, 0)
+        val uniformOffsets = uniforms.map { recorder.uniforms(it) }
         val set = descriptorSet(shader, textures, storageBuffers, storageImages)
         transfer { cmd ->
             if (barriers) {
@@ -678,12 +777,15 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             }
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program.computePipeline)
             stackPush().use { stack ->
-                val dynamicOffsets = stack.mallocInt(program.dynamicUniformStages.size)
-                program.dynamicUniformStages.forEach { dynamicOffsets.put(uniformOffsets.getValue(it).toInt()) }
+                val dynamicOffsets = stack.mallocInt(uniformOffsets.size)
+                uniformOffsets.forEach { dynamicOffsets.put(it.toInt()) }
                 dynamicOffsets.flip()
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipelineLayout, 0, stack.longs(set), dynamicOffsets)
             }
+            val profiled = if (timed) -1 else beginProfiled(cmd, shader, dispatch = true)
+            if (timed) beginLabel(device, cmd, program.name)
             vkCmdDispatch(cmd, x, y, z)
+            if (timed) endLabel(device, cmd) else endProfiled(cmd, profiled)
             if (barriers) {
                 memoryBarrier(
                     cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
@@ -692,6 +794,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             }
         }
         // what comes after the image atomics of the program sees them only after waiting for the GPU
+        if (timed) {
+            timestamps.split()
+            endProfiled(recorder.commandBuffer, timedPair, label = false)
+        }
         if (program.waitsForImageAtomics) flush()
     }
 
@@ -739,19 +845,19 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         shader: ProgramShaderVulkan,
         textures: List<Pair<DescriptorBinding, List<SampledTexture>>>,
         storageBuffers: List<Pair<DescriptorBinding, ShaderStorageBufferVulkan>>,
-        storageImages: List<Pair<DescriptorBinding, List<ColorBufferVulkan>>>
+        storageImages: List<Pair<DescriptorBinding, List<ImageTarget>>>
     ) {
         val program = shader.program
         stackPush().use { stack ->
-            val uniformStages = program.dynamicUniformStages
+            val uniformStages = program.uniformBindings
             val writes = VkWriteDescriptorSet.calloc(uniformStages.size + textures.size + storageBuffers.size + storageImages.size, stack)
-            uniformStages.forEachIndexed { i, type ->
+            uniformStages.forEachIndexed { i, binding ->
                 val bufferInfo = VkDescriptorBufferInfo.calloc(1, stack)
-                bufferInfo[0].buffer(recorder.uniformBuffer).offset(0).range(shader.stageValues.getValue(type).block.size.toLong())
+                bufferInfo[0].buffer(recorder.uniformBuffer).offset(0).range(shader.uniformData(binding).capacity().toLong())
                 writes[i]
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                     .dstSet(set)
-                    .dstBinding(program.layout.defaultUniformBlockBinding(type)!!)
+                    .dstBinding(binding.binding)
                     .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
                     .descriptorCount(1)
                     .pBufferInfo(bufferInfo)
@@ -786,7 +892,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             storageImages.forEachIndexed { i, (binding, images) ->
                 val imageInfo = VkDescriptorImageInfo.calloc(images.size, stack)
                 images.forEachIndexed { element, image ->
-                    imageInfo[element].imageView(image.image.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL)
+                    imageInfo[element].imageView(image.view).imageLayout(VK_IMAGE_LAYOUT_GENERAL)
                 }
                 writes[uniformStages.size + textures.size + storageBuffers.size + i]
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
@@ -814,7 +920,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         instanceCount: Int,
         indexBuffer: IndexBufferVulkan?,
         indexOffsetInBytes: Int,
-        generated: Pair<Long, Long>?
+        generated: Pair<Long, Long>?,
+        indirect: IndirectDraw? = null
     ) {
         val width = target.effectiveWidth
         val height = target.effectiveHeight
@@ -846,6 +953,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             val stride = buffer.vertexFormat.size.toLong()
             val perInstance = i >= vertexBufferCount
             val binding = when {
+                // the commands the GPU reads may draw any part of the buffers
+                indirect != null -> buffer.memory.prepare()
                 perInstance -> buffer.memory.prepare(firstInstance * stride, (firstInstance + instanceCount) * stride)
                 indexBuffer != null || generated != null -> buffer.memory.prepare()
                 else -> buffer.memory.prepare(first * stride, (first + count) * stride)
@@ -856,7 +965,20 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         handles.flip()
         offsets.flip()
         vkCmdBindVertexBuffers(cmd, 0, handles, offsets)
-        if (generated != null) {
+        if (indirect != null) {
+            // without multiple draws per call the commands are drawn one by one
+            val calls = if (device.hasMultiDrawIndirect) 1 else indirect.count
+            val perCall = if (device.hasMultiDrawIndirect) indirect.count else 1
+            if (indexBuffer != null) {
+                val binding = indexBuffer.memory.prepare()
+                vkCmdBindIndexBuffer(cmd, binding.buffer, binding.offset, indexBuffer.indexType)
+            }
+            for (call in 0 until calls) {
+                val offset = indirect.offset + call.toLong() * indirect.stride
+                if (indexBuffer != null) vkCmdDrawIndexedIndirect(cmd, indirect.buffer, offset, perCall, indirect.stride)
+                else vkCmdDrawIndirect(cmd, indirect.buffer, offset, perCall, indirect.stride)
+            }
+        } else if (generated != null) {
             vkCmdBindIndexBuffer(cmd, generated.first, generated.second, VK_INDEX_TYPE_UINT32)
             vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
         } else if (indexBuffer != null) {
@@ -949,7 +1071,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     ): PipelineKey {
         val formats = VertexFormatsKey(vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat })
         val (bindings, attributes) = program.vertexLayouts.getOrPut(formats) { vertexLayout(program, formats) }
-        val colorBuffers = target.colorBuffers
+        val attachments = target.attachmentViews
         val depth = target.depthBuffer as DepthBufferVulkan?
         val (front, back) = stencilKeys(style)
         return PipelineKey(
@@ -957,17 +1079,19 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             bindings = bindings,
             attributes = attributes,
             topology = topology(primitive),
-            colorFormats = colorBuffers.map { it.image.format },
+            colorFormats = attachments.map { it.image.format },
             depthFormat = depth?.image?.format ?: VK_FORMAT_UNDEFINED,
             hasStencil = depth?.format?.hasStencil == true,
-            blendModes = colorBuffers.indices.map { blendMode(style, target, it) },
+            blendModes = attachments.indices.map { blendMode(style, target, it) },
             colorWriteMask = colorWriteMask(style.channelWriteMask),
             depthTestPass = style.depthTestPass,
             depthWrite = style.depthWrite,
             cullTestPass = style.cullTestPass,
             frontStencil = front,
             backStencil = back,
-            depthRange = style.depthRange
+            depthRange = style.depthRange,
+            samples = target.samples,
+            alphaToCoverage = style.alphaToCoverage
         )
     }
 
@@ -1008,10 +1132,11 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
 
     override fun close() {
         flush()
-        if (unboundTextureMade) unboundTexture.image.close()
+        unboundTextures.values.forEach { it.image.close() }
         samplers.close()
         pipelines.close()
         recorder.close()
+        timestamps.close()
         compiler.close()
         device.close()
     }
@@ -1030,7 +1155,39 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         }
     }
 
-    override fun createGpuTimer(): GpuTimer = UnsupportedGpuTimer()
+    override fun createGpuTimer(): GpuTimer = GpuTimerVulkan(this, timestamps)
 
-    override fun internalShaderResource(resourceId: String): String = notImplemented("internalShaderResource")
+    /**
+     * Counts a dispatch or draw of [shader] in its counters, opens a debug label named after it and starts timing it,
+     * while profiling; returns the timestamps to end with [endProfiled], -1 when it isn't timed
+     */
+    private fun beginProfiled(cmd: VkCommandBuffer, shader: ProgramShaderVulkan, dispatch: Boolean, label: Boolean = true): Int {
+        if (!GpuProfile.enabled) return -1
+        val counters = shader.profileCounters
+        if (dispatch) counters.dispatches++ else counters.draws++
+        if (label) beginLabel(device, cmd, shader.program.name)
+        if (!GpuProfile.gpuTime) return -1
+        if (!dispatch && device.submissionTimestamps) {
+            // a draw can't be a submission of its own without ending the rendering it is part of
+            if (!drawTimesWarned) {
+                drawTimesWarned = true
+                logger.warn { "GPU times of draws are not measured on this device, its timestamps are taken where submissions start and end. Dispatches are timed." }
+            }
+            return -1
+        }
+        return timestamps.beginProfiled(cmd, counters)
+    }
+
+    private var drawTimesWarned = false
+
+    /** ends what [beginProfiled] started */
+    private fun endProfiled(cmd: VkCommandBuffer, pair: Int, label: Boolean = true) {
+        if (!GpuProfile.enabled) return
+        timestamps.end(cmd, pair)
+        if (label) endLabel(device, cmd)
+    }
+
+    /** the shader resource [resourceId] next to the driver, in shaders/, as the OpenGL driver finds its own */
+    override fun internalShaderResource(resourceId: String): String =
+        javaClass.getResource("shaders/$resourceId")?.readText() ?: throw RuntimeException("could not find internal shader resource $resourceId")
 }

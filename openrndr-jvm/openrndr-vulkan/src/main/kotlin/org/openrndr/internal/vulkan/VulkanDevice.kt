@@ -1,5 +1,6 @@
 package org.openrndr.internal.vulkan
 
+import org.openrndr.draw.BufferMultisample
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.lwjgl.PointerBuffer
 import org.lwjgl.system.MemoryStack
@@ -77,6 +78,39 @@ class VulkanDevice(
     /** the highest anisotropy of samplers, 1 when the device has no anisotropic filtering */
     val maxSamplerAnisotropy: Float
 
+    /** can images be arrays of cubes? */
+    val hasCubeArrays: Boolean
+
+    /** can images be compressed with the BC formats of DXT and BPTC? */
+    val hasCompressionBC: Boolean
+
+    /** can one call draw many commands of a command buffer? */
+    val hasMultiDrawIndirect: Boolean
+
+    /** the valid bits of the timestamps of the queue, 0 when it has no timestamps */
+    val timestampBits: Int
+
+    /** can the CPU reset queries, timestamps can be taken without resetting queries in command buffers */
+    val hasHostQueryReset: Boolean
+
+    /** are debug labels of command buffers available, for GPU traces */
+    val hasDebugUtils: Boolean
+
+    /** can swapchains present in other color spaces than sRGB, such as the extended linear sRGB of HDR windows */
+    val hasSwapchainColorSpaces: Boolean
+
+    /**
+     * Are timestamps only taken where the work of a submission starts and ends? So on Apple GPUs through MoltenVK:
+     * two timestamps around work in the same submission don't measure it
+     */
+    val submissionTimestamps: Boolean
+
+    /** can vertex shaders choose the layer of layered attachments they draw to with gl_Layer? */
+    val hasVertexLayer: Boolean
+
+    /** can a slice of a 3D image be seen as a 2D image, to draw to it? */
+    val has2DViewsOf3DImages: Boolean
+
     /**
      * can pipelines map clip space depth from -1 to 1, as OpenGL does, with VK_EXT_depth_clip_control? Without it
      * vertex shaders convert the depth themselves
@@ -96,6 +130,7 @@ class VulkanDevice(
         val maxImageDimension2D: Int,
         val maxColorAttachments: Int,
         val framebufferColorSampleCounts: Int,
+        val framebufferDepthSampleCounts: Int,
         val sampledImageColorSampleCounts: Int,
         val timestampPeriod: Float,
         val minUniformBufferOffsetAlignment: Long,
@@ -118,13 +153,18 @@ class VulkanDevice(
                 extensions += VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME
                 flags = flags or VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
             }
+            // windows can present HDR colors in extended linear sRGB
+            hasSwapchainColorSpaces = "VK_KHR_surface" in extensions && "VK_EXT_swapchain_colorspace" in availableInstanceExtensions
+            if (hasSwapchainColorSpaces) extensions += "VK_EXT_swapchain_colorspace"
             val debugUtils = VK_EXT_DEBUG_UTILS_EXTENSION_NAME in availableInstanceExtensions
+            hasDebugUtils = debugUtils
             if (debugUtils) {
                 extensions += VK_EXT_DEBUG_UTILS_EXTENSION_NAME
             }
 
             // MoltenVK takes its configuration through layer settings, instead of the environment
             val moltenVK = "VK_MVK_moltenvk" in availableInstanceExtensions
+            submissionTimestamps = moltenVK
             val useArgumentBuffers = metalArgumentBuffers
             orderedImageAtomics = !moltenVK || useArgumentBuffers
             val layerSettings = if (moltenVK && EXTLayerSettings.VK_EXT_LAYER_SETTINGS_EXTENSION_NAME in availableInstanceExtensions) {
@@ -171,6 +211,12 @@ class VulkanDevice(
             val picked = pickPhysicalDevice(stack)
             physicalDevice = picked.first
             queueFamilyIndex = picked.second
+            timestampBits = stack.mallocInt(1).let { count ->
+                vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, count, null)
+                val families = VkQueueFamilyProperties.malloc(count.get(0), stack)
+                vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, count, families)
+                families[queueFamilyIndex].timestampValidBits()
+            }
 
             val properties = VkPhysicalDeviceProperties.calloc(stack)
             vkGetPhysicalDeviceProperties(physicalDevice, properties)
@@ -181,6 +227,7 @@ class VulkanDevice(
                 maxImageDimension2D = l.maxImageDimension2D(),
                 maxColorAttachments = l.maxColorAttachments(),
                 framebufferColorSampleCounts = l.framebufferColorSampleCounts(),
+                framebufferDepthSampleCounts = l.framebufferDepthSampleCounts(),
                 sampledImageColorSampleCounts = l.sampledImageColorSampleCounts(),
                 timestampPeriod = l.timestampPeriod(),
                 minUniformBufferOffsetAlignment = l.minUniformBufferOffsetAlignment(),
@@ -220,21 +267,51 @@ class VulkanDevice(
             val supported = VkPhysicalDeviceFeatures.calloc(stack)
             vkGetPhysicalDeviceFeatures(physicalDevice, supported)
             maxSamplerAnisotropy = if (supported.samplerAnisotropy()) l.maxSamplerAnisotropy() else 1.0f
-            val features = VkPhysicalDeviceFeatures.calloc(stack).samplerAnisotropy(supported.samplerAnisotropy())
+            hasCubeArrays = supported.imageCubeArray()
+            hasCompressionBC = supported.textureCompressionBC()
+            hasMultiDrawIndirect = supported.multiDrawIndirect()
+            val features = VkPhysicalDeviceFeatures.calloc(stack)
+                .samplerAnisotropy(supported.samplerAnisotropy())
+                .imageCubeArray(supported.imageCubeArray())
+                .textureCompressionBC(supported.textureCompressionBC())
+                .multiDrawIndirect(supported.multiDrawIndirect())
+                // the base instance of commands of command buffers
+                .drawIndirectFirstInstance(supported.drawIndirectFirstInstance())
 
             // gl_VertexID and gl_InstanceID of the relaxed Vulkan rules subtract the base vertex and instance
+            val portability = VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME in enabledExtensions
+            val supportedPortability = VkPhysicalDevicePortabilitySubsetFeaturesKHR.calloc(stack)
+                .sType(KHRPortabilitySubset.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR)
+            val supported12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
+                .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+                .pNext(if (portability) supportedPortability.address() else 0L)
             val supported11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
+                .pNext(supported12.address())
             vkGetPhysicalDeviceFeatures2(
                 physicalDevice,
                 VkPhysicalDeviceFeatures2.calloc(stack).sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2).pNext(supported11.address())
             )
+            hasVertexLayer = supported12.shaderOutputLayer()
+            hasHostQueryReset = supported12.hostQueryReset()
+            // without the portability subset every Vulkan device has them
+            has2DViewsOf3DImages = !portability || supportedPortability.imageView2DOn3DImage()
+            // the portability subset lists what MoltenVK lacks, the features it has are enabled as they are reported
+            val enabledPortability = VkPhysicalDevicePortabilitySubsetFeaturesKHR.calloc(stack)
+                .set(supportedPortability).pNext(0L)
+            val depthClipControlNext = if (portability) enabledPortability.address() else 0L
             val depthClipControl = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack)
                 .sType(EXTDepthClipControl.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT)
+                .pNext(depthClipControlNext)
                 .depthClipControl(true)
+            val features12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
+                .sType(VK12.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES)
+                .pNext(if (hasDepthClipControl) depthClipControl.address() else depthClipControlNext)
+                .shaderOutputLayer(hasVertexLayer)
+                .hostQueryReset(hasHostQueryReset)
             val features11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
-                .pNext(if (hasDepthClipControl) depthClipControl.address() else 0L)
+                .pNext(features12.address())
                 .shaderDrawParameters(supported11.shaderDrawParameters())
 
             val features13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
@@ -286,14 +363,40 @@ class VulkanDevice(
 
     private val formatFeatures = HashMap<Int, Int>()
 
-    /** can images of [format] with optimal tiling be storage images, read and written by shaders? */
-    fun supportsStorageImage(format: Int): Boolean = formatFeatures.getOrPut(format) {
+    /** the `VK_FORMAT_FEATURE_*` bits of images of [format] with optimal tiling */
+    fun formatFeatures(format: Int): Int = formatFeatures.getOrPut(format) {
         stackPush().use { stack ->
             val properties = VkFormatProperties.malloc(stack)
             vkGetPhysicalDeviceFormatProperties(physicalDevice, format, properties)
             properties.optimalTilingFeatures()
         }
-    } and VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT != 0
+    }
+
+    /**
+     * The `VK_SAMPLE_COUNT_*_BIT` of images of [multisample]: the largest count the device renders color and depth
+     * with that is not more than asked for, as OpenGL drivers choose
+     */
+    fun sampleCount(multisample: BufferMultisample): Int {
+        val asked = when (multisample) {
+            BufferMultisample.Disabled -> return VK_SAMPLE_COUNT_1_BIT
+            is BufferMultisample.SampleCount -> multisample.sampleCount
+        }
+        val supported = limits.framebufferColorSampleCounts and limits.framebufferDepthSampleCounts
+        var count = VK_SAMPLE_COUNT_64_BIT
+        while (count > VK_SAMPLE_COUNT_1_BIT && (count > asked || supported and count == 0)) count = count shr 1
+        return count
+    }
+
+    /** can images of [format] with optimal tiling be storage images, read and written by shaders? */
+    fun supportsStorageImage(format: Int): Boolean = formatFeatures(format) and VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT != 0
+
+    /** can images of [format] be the source and the target of blits, and be blitted with linear filtering? */
+    fun supportsBlit(format: Int, linear: Boolean): Boolean {
+        val features = formatFeatures(format)
+        val needed = VK_FORMAT_FEATURE_BLIT_SRC_BIT or VK_FORMAT_FEATURE_BLIT_DST_BIT or
+                (if (linear) VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT else 0)
+        return features and needed == needed
+    }
 
     /**
      * Records commands with [record] in a new command buffer, submits it to [queue] and waits until the GPU has

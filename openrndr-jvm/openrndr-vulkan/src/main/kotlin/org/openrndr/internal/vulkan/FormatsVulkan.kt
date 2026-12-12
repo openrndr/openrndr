@@ -3,8 +3,29 @@ package org.openrndr.internal.vulkan
 import org.lwjgl.vulkan.VK10.*
 import org.openrndr.draw.*
 
-/** the Vulkan format of a color buffer of [format] and [type] */
-internal fun colorFormat(format: ColorFormat, type: ColorType): Int = when (format) {
+/**
+ * The Vulkan format of a color buffer of [format] and [type]. Three component formats are stored with four, see
+ * [storedFormat]
+ */
+internal fun colorFormat(format: ColorFormat, type: ColorType): Int =
+    if (type.compressed) compressedFormat(format, type) else uncompressedFormat(storedFormat(format, type), type)
+
+/** the Vulkan format of block compressed images, the BC formats of the DXT and BPTC types */
+private fun compressedFormat(format: ColorFormat, type: ColorType): Int = when (type) {
+    ColorType.DXT1 -> if (format == ColorFormat.RGB) VK_FORMAT_BC1_RGB_UNORM_BLOCK else VK_FORMAT_BC1_RGBA_UNORM_BLOCK
+    ColorType.DXT1_SRGB -> if (format == ColorFormat.RGB) VK_FORMAT_BC1_RGB_SRGB_BLOCK else VK_FORMAT_BC1_RGBA_SRGB_BLOCK
+    ColorType.DXT3 -> VK_FORMAT_BC2_UNORM_BLOCK
+    ColorType.DXT3_SRGB -> VK_FORMAT_BC2_SRGB_BLOCK
+    ColorType.DXT5 -> VK_FORMAT_BC3_UNORM_BLOCK
+    ColorType.DXT5_SRGB -> VK_FORMAT_BC3_SRGB_BLOCK
+    ColorType.BPTC_UNORM -> VK_FORMAT_BC7_UNORM_BLOCK
+    ColorType.BPTC_UNORM_SRGB -> VK_FORMAT_BC7_SRGB_BLOCK
+    ColorType.BPTC_FLOAT -> VK_FORMAT_BC6H_SFLOAT_BLOCK
+    ColorType.BPTC_UFLOAT -> VK_FORMAT_BC6H_UFLOAT_BLOCK
+    else -> unsupported(format, type)
+}
+
+private fun uncompressedFormat(format: ColorFormat, type: ColorType): Int = when (format) {
     ColorFormat.R -> when (type) {
         ColorType.UINT8 -> VK_FORMAT_R8_UNORM
         ColorType.UINT8_SRGB -> VK_FORMAT_R8_SRGB
@@ -56,7 +77,7 @@ internal fun colorFormat(format: ColorFormat, type: ColorType): Int = when (form
         else -> unsupported(format, type)
     }
 
-    // three component formats are rarely supported for images, they are a later concern
+    // stored with four components
     ColorFormat.RGB, ColorFormat.BGR -> unsupported(format, type)
 }
 

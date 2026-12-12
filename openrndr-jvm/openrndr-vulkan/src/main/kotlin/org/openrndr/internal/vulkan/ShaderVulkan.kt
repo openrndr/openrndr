@@ -2,9 +2,11 @@
 
 package org.openrndr.internal.vulkan
 
+import org.lwjgl.vulkan.VK10.VK_SAMPLE_COUNT_1_BIT
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.math.*
+import java.nio.ByteBuffer
 
 /**
  * What the shaders and compute shaders of the Vulkan backend have in common: uniforms, textures and buffers, set by
@@ -24,6 +26,17 @@ abstract class ProgramShaderVulkan(
 
     /** the storage buffers bound to the bindings of the program, by binding */
     val storageBuffers = HashMap<Int, ShaderStorageBufferVulkan>()
+
+    /** the uniform blocks bound to the named blocks of the program, by block name */
+    val blocks = HashMap<String, UniformBlockVulkan>()
+
+    /** the values of the uniform block of [binding], of the default block of its stage or of the block bound to it */
+    fun uniformData(binding: DescriptorBinding): ByteBuffer =
+        if (binding.name == DEFAULT_UNIFORM_BLOCK) stageValues.getValue(binding.stages.single()).buffer
+        else blocks[binding.name]?.buffer ?: error("no uniform block is bound to '${binding.name}' of '${program.name}'")
+
+    /** the counts of the dispatches and draws of the program while [GpuProfile.enabled] */
+    val profileCounters by lazy(LazyThreadSafetyMode.NONE) { GpuProfile.counters(program.name) }
 
     override var textureBindings = TextureBindings()
 
@@ -235,7 +248,7 @@ abstract class ProgramShaderVulkan(
         throw UnsupportedOperationException("atomic counter buffers are not supported by the Vulkan backend")
 
     /** the images bound to the storage image bindings of the program, by binding */
-    val storageImages = HashMap<Int, List<ColorBufferVulkan>>()
+    val storageImages = HashMap<Int, List<ImageTarget>>()
 
     /**
      * Binds [imageBinding] to the image uniform [name]. The image unit of OpenGL is not needed, images are bound by
@@ -246,18 +259,49 @@ abstract class ProgramShaderVulkan(
     override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>) {
         val binding = program.layout.bindingOf(name) ?: return
         require(binding.kind == DescriptorKind.STORAGE_IMAGE) { "'$name' is not an image" }
-        storageImages[binding.binding] = imageBinding.map { storageImage(name, it) }
+        storageImages[binding.binding] = imageBinding.map { storageImage(name, it, binding.imageDim ?: ImageDim.D2) }
     }
 
-    private fun storageImage(name: String, imageBinding: ImageBinding): ColorBufferVulkan {
-        val colorBuffer = (imageBinding as? ColorBufferImageBinding)?.colorBuffer
-            ?: notImplemented("binding ${imageBinding::class.simpleName} to images")
-        colorBuffer as ColorBufferVulkan
-        require(imageBinding.level == 0) { "color buffers of the Vulkan backend have one level" }
-        require(colorBuffer.storage) {
-            "the ${colorBuffer.format} ${colorBuffer.type} color buffer bound to '$name' can't be an image, its format can't be written by shaders"
+    /**
+     * The view of the image of [imageBinding] that is bound to the image uniform [name]: a level of a color buffer, or a
+     * level of all layers of other textures, seen as [dim], the dimensionality the shader declares
+     */
+    private fun storageImage(name: String, imageBinding: ImageBinding, dim: ImageDim): ImageTarget {
+        // single sides of cubemaps and slices of volumes as 2D images
+        val single: Pair<Any, Int>? = when (imageBinding) {
+            is CubemapLayerImageBinding -> imageBinding.cubemap to imageBinding.side.ordinal
+            is VolumeTextureLayerImageBinding -> imageBinding.volumeTexture to imageBinding.layer
+            else -> null
         }
-        return colorBuffer
+        if (single != null) {
+            val image = (single.first as SampledTexture).image
+            val level = imageBinding.level
+            require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels is bound to '$name'" }
+            require(dim == ImageDim.D2) { "'$name' is a $dim image, a side or slice is bound to it" }
+            return ImageTarget(image, image.subresourceView(level, single.second), image.levelWidth(level), image.levelHeight(level))
+        }
+        val texture: Any = when (imageBinding) {
+            is ColorBufferImageBinding -> imageBinding.colorBuffer
+            is ArrayTextureImageBinding -> imageBinding.arrayTexture
+            is CubemapImageBinding -> imageBinding.cubemap
+            is ArrayCubemapImageBinding -> imageBinding.arrayCubemap
+            is VolumeTextureImageBinding -> imageBinding.volumeTexture
+            else -> notImplemented("binding ${imageBinding::class.simpleName} to images")
+        }
+        val image = (texture as SampledTexture).image
+        val level = imageBinding.level
+        require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels is bound to '$name'" }
+        require(image.samples == VK_SAMPLE_COUNT_1_BIT && driver.device.supportsStorageImage(image.format)) {
+            "the texture bound to '$name' can't be an image, its format can't be written by shaders"
+        }
+        val view = when {
+            dim == ImageDim.D2 && image.kind == ImageKind.TEXTURE_2D -> image.subresourceView(level, 0)
+            dim.viewType == image.kind.viewType -> image.levelView(level)
+            // cubes and slices of volumes as arrays of 2D images
+            dim == ImageDim.D2_ARRAY -> image.levelView(level, layered = true)
+            else -> error("'$name' is a $dim image, a ${image.kind} texture is bound to it")
+        }
+        return ImageTarget(image, view, image.levelWidth(level), image.levelHeight(level))
     }
 
 }
@@ -280,9 +324,14 @@ class ShaderVulkan(
 
     override fun hasUniform(name: String): Boolean = has(name)
 
-    override fun createBlock(blockName: String): UniformBlock? = notImplemented("uniform blocks")
-    override fun blockLayout(blockName: String): UniformBlockLayout? = notImplemented("uniform blocks")
-    override fun block(blockName: String, block: UniformBlock): Unit = notImplemented("uniform blocks")
+    override fun createBlock(blockName: String): UniformBlock? = blockLayout(blockName)?.let { UniformBlockVulkan(it) }
+    override fun blockLayout(blockName: String): UniformBlockLayout? = program.layout.uniformBlocks[blockName]?.uniformBlockLayout()
+
+    /** binds [block] to the named block [blockName], blocks the program doesn't have are ignored */
+    override fun block(blockName: String, block: UniformBlock) {
+        require(block is UniformBlockVulkan) { "only uniform blocks of the Vulkan backend can be bound" }
+        if (blockName in program.layout.uniformBlocks) blocks[blockName] = block
+    }
 
     override fun destroy() {
         if (destroyed) return

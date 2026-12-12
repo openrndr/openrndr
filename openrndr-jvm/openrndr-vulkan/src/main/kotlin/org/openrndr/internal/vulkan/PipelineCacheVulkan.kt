@@ -59,7 +59,10 @@ data class PipelineKey(
     val frontStencil: StencilKey? = null,
     val backStencil: StencilKey? = null,
     /** the range of clip space depth, OpenGL's -1 to 1 by default */
-    val depthRange: DepthRange = DepthRange.MINUS_ONE_TO_ONE
+    val depthRange: DepthRange = DepthRange.MINUS_ONE_TO_ONE,
+    /** the `VK_SAMPLE_COUNT_*_BIT` of the attachments */
+    val samples: Int = VK_SAMPLE_COUNT_1_BIT,
+    val alphaToCoverage: Boolean = false
 )
 
 /** the graphics pipelines made so far by [PipelineKey] */
@@ -148,7 +151,8 @@ fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
 
         val multisample = VkPipelineMultisampleStateCreateInfo.calloc(stack)
             .sType(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO)
-            .rasterizationSamples(VK_SAMPLE_COUNT_1_BIT)
+            .rasterizationSamples(key.samples)
+            .alphaToCoverageEnable(key.alphaToCoverage && key.samples != VK_SAMPLE_COUNT_1_BIT)
 
         val blendAttachments = VkPipelineColorBlendAttachmentState.calloc(key.colorFormats.size, stack)
         key.colorFormats.indices.forEach { i ->
