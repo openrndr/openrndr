@@ -125,4 +125,37 @@ class TestComputePipelineGL3 : AbstractApplicationTestFixture() {
             computePipeline { stage { dispatch(style) { parameter("missing", 1) } } }.execute()
         }
     }
+
+    @Test
+    fun `dispatch parameter blocks may set other parameters each time`() {
+        if (!compute) return
+        val buffer = ints(4)
+        val affine = computeStyle {
+            computeTransform = "uint i = gl_GlobalInvocationID.x; b_values.values[i] = b_values.values[i] * p_scale + p_add;"
+            buffer("values", buffer)
+            parameter("scale", 1)
+            parameter("add", 0)
+        }
+        var useScale = false
+        val pipeline = computePipeline {
+            stage {
+                dispatch(affine, 4) {
+                    if (useScale) parameter("scale", 3) else parameter("add", 1)
+                    // set twice, the last value is used
+                    parameter("add", 2)
+                }
+            }
+        }
+        buffer.write(IntArray(4) { 1 })
+        pipeline.execute()
+        assertContentEquals(IntArray(4) { 3 }, read(buffer, 4))
+        useScale = true
+        pipeline.execute()
+        assertContentEquals(IntArray(4) { 11 }, read(buffer, 4))
+        // the style keeps its own values, scale 1 and add 0
+        affine.execute(4)
+        assertContentEquals(IntArray(4) { 11 }, read(buffer, 4))
+        affine.parameter("scale", 1.0)
+        assertFailsWith<IllegalArgumentException> { pipeline.execute() }
+    }
 }
