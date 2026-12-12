@@ -23,6 +23,69 @@ sealed class ComputeDispatch(val width: Int, val height: Int, val depth: Int) {
     ) : ComputeDispatch(width, height, depth) {
         /** the values [parameters] sets, reused from one execution to the next */
         internal val values = ComputeDispatchParameters()
+
+        /** the names and types of the parameters last found to be parameters of [style], and its structure version */
+        private var checkedNames = emptyArray<String?>()
+        private var checkedTypes = emptyArray<Any?>()
+        private var checkedVersion = -1L
+
+        /** the values of the style the parameters of the dispatch replaced */
+        private var previous = arrayOfNulls<Any>(0)
+
+        /**
+         * Checks that the parameters [values] has are parameters of [style] of the same types. Blocks set the same
+         * parameters each time, so this compares the names and types with those checked the time before, mostly the
+         * same strings, and looks them up in the style only when they differ.
+         */
+        private fun checkParameters() {
+            val names = values.recordedValues.names
+            val types = values.recordedTypes.items
+            val count = values.recordedValues.size
+            var same = checkedVersion == style.structureVersion && count == checkedNames.size &&
+                    values.recordedTypes.size == count
+            var i = 0
+            while (same && i < count) {
+                same = names[i] == checkedNames[i] && types[i] == checkedTypes[i]
+                i++
+            }
+            if (same) return
+            for (j in 0 until count) {
+                val name = names[j]!!
+                val type = values.recordedTypes[name]
+                require(style.parameterTypes[name] == type) {
+                    "the dispatch sets '$name' as $type, the style has it as ${style.parameterTypes[name] ?: "no parameter"}: " +
+                            "parameters of dispatches must be parameters of the style of the same type"
+                }
+            }
+            checkedNames = names.copyOf(count)
+            checkedTypes = types.copyOf(values.recordedTypes.size)
+            checkedVersion = style.structureVersion
+        }
+
+        /** the shader of [style] with the values [parameters] sets put on the style, taken off after */
+        internal fun shaderWithParameters(set: ComputeDispatchParameters.() -> Unit): ComputeShader {
+            values.recordedValues.clear()
+            values.recordedTypes.clear()
+            values.set()
+            checkParameters()
+            val recorded = values.recordedValues
+            val count = recorded.size
+            if (previous.size < count) previous = arrayOfNulls(count)
+            val styleValues = style.parameterValues
+            // a name set more than once is put once for each time, the values are put back in reverse
+            for (i in 0 until count) {
+                previous[i] = styleValues.put(recorded.names[i]!!, recorded.items[i]!!)
+            }
+            try {
+                return computeStyleManager.shader(style, style.name ?: "compute-style")
+            } finally {
+                for (i in count - 1 downTo 0) {
+                    val value = previous[i]
+                    if (value == null) styleValues.remove(recorded.names[i]!!) else styleValues[recorded.names[i]!!] = value
+                    previous[i] = null
+                }
+            }
+        }
     }
 
     /** a dispatch of [shader] */
@@ -36,30 +99,7 @@ sealed class ComputeDispatch(val width: Int, val height: Int, val depth: Int) {
         is Shader -> shader
         is Style -> {
             val set = parameters
-            if (set == null) {
-                computeStyleManager.shader(style, style.name ?: "compute-style")
-            } else {
-                values.parameterValues.clear()
-                values.parameterTypes.clear()
-                values.set()
-                val overrides = values.parameterValues
-                val previous = HashMap<String, Any?>(overrides.size)
-                for ((name, value) in overrides) {
-                    val type = values.parameterTypes[name]
-                    require(style.parameterTypes[name] == type) {
-                        "the dispatch sets '$name' as $type, the style has it as ${style.parameterTypes[name] ?: "no parameter"}: " +
-                                "parameters of dispatches must be parameters of the style of the same type"
-                    }
-                    previous[name] = style.parameterValues.put(name, value)
-                }
-                try {
-                    computeStyleManager.shader(style, style.name ?: "compute-style")
-                } finally {
-                    for ((name, value) in previous) {
-                        if (value == null) style.parameterValues.remove(name) else style.parameterValues[name] = value
-                    }
-                }
-            }
+            if (set == null) computeStyleManager.shader(style, style.name ?: "compute-style") else shaderWithParameters(set)
         }
     }
 }
@@ -71,9 +111,60 @@ sealed class ComputeDispatch(val width: Int, val height: Int, val depth: Int) {
  * @since 0.5.1
  */
 class ComputeDispatchParameters : StyleParameters {
-    override var parameterValues: MutableMap<String, Any> = mutableMapOf()
-    override var parameterTypes: ObservableHashmap<String, String> = ObservableHashmap(mutableMapOf()) {}
+    internal val recordedValues = RecordedParameters<Any>()
+    internal val recordedTypes = RecordedParameters<String>()
+    override var parameterValues: MutableMap<String, Any> = recordedValues
+    override var parameterTypes: ObservableHashmap<String, String> = ObservableHashmap(recordedTypes) {}
     override var textureBaseIndex: Int = 2
+}
+
+/**
+ * The parameters a block sets, in the order it sets them: puts are appended to arrays without hashing, a name put
+ * more than once is there more than once and [get] finds the last value
+ */
+internal class RecordedParameters<V : Any> : AbstractMutableMap<String, V>() {
+    var names = arrayOfNulls<String>(8)
+        private set
+    var items = arrayOfNulls<Any>(8)
+        private set
+    private var count = 0
+
+    override val size: Int get() = count
+
+    override fun put(key: String, value: V): V? {
+        if (count == names.size) {
+            names = names.copyOf(count * 2)
+            items = items.copyOf(count * 2)
+        }
+        names[count] = key
+        items[count] = value
+        count++
+        return null
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun get(key: String): V? {
+        for (i in count - 1 downTo 0) {
+            if (names[i] == key) return items[i] as V
+        }
+        return null
+    }
+
+    override fun containsKey(key: String): Boolean = get(key) != null
+
+    override fun clear() {
+        names.fill(null, 0, count)
+        items.fill(null, 0, count)
+        count = 0
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override val entries: MutableSet<MutableMap.MutableEntry<String, V>>
+        get() {
+            val map = LinkedHashMap<String, V>()
+            for (i in 0 until count) map[names[i]!!] = items[i] as V
+            return map.entries
+        }
 }
 
 /**
