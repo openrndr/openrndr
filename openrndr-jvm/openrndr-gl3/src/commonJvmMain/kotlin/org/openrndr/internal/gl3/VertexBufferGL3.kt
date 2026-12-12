@@ -235,40 +235,7 @@ class VertexBufferGL3(
             "shader storage buffer views of vertex buffers need OpenGL 4.3 or OpenGL ES 3.1, the context is " +
                     "${version.type} ${version.versionString}"
         }
-        vertexFormat.std430LayoutViolation()?.let { violation ->
-            throw IllegalArgumentException(
-                "the vertex format is not in std430 layout: $violation. Formats created with " +
-                        "vertexFormat(BufferAlignment.STD430) { } are padded automatically."
-            )
-        }
-        val ssf = shaderStorageFormat {
-            struct("Vertex_${vertexFormat.hashCode().toUInt()}", "vertex", vertexCount) {
-                for (item in vertexFormat.items) {
-                    if (item.attribute == "_") {
-                        continue
-                    }
-                    val bpt = when (item.type) {
-                        VertexElementType.INT32 -> BufferPrimitiveType.INT32
-                        VertexElementType.UINT32 -> BufferPrimitiveType.UINT32
-                        VertexElementType.VECTOR2_INT32 -> BufferPrimitiveType.VECTOR2_INT32
-                        VertexElementType.VECTOR3_INT32 -> BufferPrimitiveType.VECTOR3_INT32
-                        VertexElementType.VECTOR4_INT32 -> BufferPrimitiveType.VECTOR4_INT32
-                        VertexElementType.VECTOR2_UINT32 -> BufferPrimitiveType.VECTOR2_UINT32
-                        VertexElementType.VECTOR3_UINT32 -> BufferPrimitiveType.VECTOR3_UINT32
-                        VertexElementType.VECTOR4_UINT32 -> BufferPrimitiveType.VECTOR4_UINT32
-                        VertexElementType.FLOAT32 -> BufferPrimitiveType.FLOAT32
-                        VertexElementType.VECTOR2_FLOAT32 -> BufferPrimitiveType.VECTOR2_FLOAT32
-                        VertexElementType.VECTOR3_FLOAT32 -> BufferPrimitiveType.VECTOR3_FLOAT32
-                        VertexElementType.VECTOR4_FLOAT32 -> BufferPrimitiveType.VECTOR4_FLOAT32
-                        VertexElementType.MATRIX22_FLOAT32 -> BufferPrimitiveType.MATRIX22_FLOAT32
-                        VertexElementType.MATRIX33_FLOAT32 -> BufferPrimitiveType.MATRIX33_FLOAT32
-                        VertexElementType.MATRIX44_FLOAT32 -> BufferPrimitiveType.MATRIX44_FLOAT32
-                        else -> error("Unsupported vertex element type: ${item.type}, it is not compatible with the STD430 layout rules.")
-                    }
-                    primitive(item.attribute, bpt, item.arraySize)
-                }
-            }
-        }
+        val ssf = vertexFormat.shaderStorageFormat(vertexCount)
         return ShaderStorageBufferGL43(buffer, false, ssf, session)
     }
 
