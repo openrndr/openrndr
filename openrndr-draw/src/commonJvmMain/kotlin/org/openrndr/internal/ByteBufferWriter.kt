@@ -1,4 +1,4 @@
-package org.openrndr.internal.gl3
+package org.openrndr.internal
 
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
@@ -15,7 +15,11 @@ private fun ByteBuffer.alignTo(alignment: Int) {
 }
 
 
-class BufferWriterGL3(
+/**
+ * A [BufferWriter] that writes to a [ByteBuffer] in native order, it is shared by the drivers. With an
+ * [elementIterator] it checks the written values against the elements of a shader storage format and aligns structs.
+ */
+class ByteBufferWriter(
     val buffer: ByteBuffer,
     val elementSize: Int = 1,
     val alignment: BufferAlignment,

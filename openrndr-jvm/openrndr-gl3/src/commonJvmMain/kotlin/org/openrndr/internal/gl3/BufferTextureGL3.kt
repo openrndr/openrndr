@@ -2,6 +2,8 @@
 
 package org.openrndr.internal.gl3
 
+import org.openrndr.internal.ByteBufferWriter
+
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.openrndr.draw.*
 import java.nio.Buffer
@@ -35,7 +37,7 @@ class BufferTextureShadowGL3(override val bufferTexture: BufferTextureGL3) : Buf
     }
 
     override fun writer(): BufferWriter {
-        return BufferWriterGL3(buffer, bufferTexture.format.componentCount * bufferTexture.type.componentSize, BufferAlignment.NONE, null)
+        return ByteBufferWriter(buffer, bufferTexture.format.componentCount * bufferTexture.type.componentSize, BufferAlignment.NONE, null)
     }
 
     override fun close() {

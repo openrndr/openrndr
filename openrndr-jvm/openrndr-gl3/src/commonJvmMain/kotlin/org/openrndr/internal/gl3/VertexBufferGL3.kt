@@ -1,5 +1,7 @@
 package org.openrndr.internal.gl3
 
+import org.openrndr.internal.ByteBufferWriter
+
 import io.github.oshai.kotlinlogging.KotlinLogging
 
 import org.openrndr.draw.*
@@ -42,7 +44,7 @@ class VertexBufferShadowGL3(override val vertexBuffer: VertexBufferGL3) : Vertex
 
     /** the writer of the shadow, its position is the position of [buffer], which all writers share */
     private val sharedWriter by lazy(LazyThreadSafetyMode.NONE) {
-        BufferWriterGL3(buffer, vertexBuffer.vertexFormat.size, vertexBuffer.vertexFormat.alignment, null)
+        ByteBufferWriter(buffer, vertexBuffer.vertexFormat.size, vertexBuffer.vertexFormat.alignment, null)
     }
 
     override fun writer(): BufferWriter = sharedWriter
