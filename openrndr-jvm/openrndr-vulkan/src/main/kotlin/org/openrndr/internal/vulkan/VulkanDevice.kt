@@ -37,6 +37,8 @@ class VulkanDevice(
     applicationName: String = "openrndr",
     validation: Boolean = System.getProperty("org.openrndr.vulkan.validation") == "true",
     instanceExtensions: List<String> = emptyList(),
+    /** device extensions to enable besides the ones the driver uses, VK_KHR_swapchain to present to windows */
+    deviceExtensions: List<String> = emptyList(),
     /** use VK_EXT_depth_clip_control when the device has it, false to test what happens without it */
     useDepthClipControl: Boolean = true
 ) : AutoCloseable {
@@ -163,6 +165,10 @@ class VulkanDevice(
                 }
                 if (hasDepthClipControl) {
                     add(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME)
+                }
+                for (extension in deviceExtensions) {
+                    require(extension in availableDeviceExtensions) { "the Vulkan device has no $extension" }
+                    add(extension)
                 }
             }
 

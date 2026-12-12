@@ -5,7 +5,7 @@ plugins {
 
 variants {
     // LWJGL ships MoltenVK as the Vulkan natives for macOS, elsewhere the system's Vulkan loader is used
-    val nativeLibs = listOf(libs.lwjgl.core, libs.lwjgl.shaderc, libs.lwjgl.spvc, libs.lwjgl.vma)
+    val nativeLibs = listOf(libs.lwjgl.core, libs.lwjgl.shaderc, libs.lwjgl.spvc, libs.lwjgl.vma, libs.lwjgl.sdl)
     val macosNativeLibs = nativeLibs + libs.lwjgl.vulkan
 
     platform(OperatingSystemFamily.MACOS, MachineArchitecture.ARM64) {
@@ -56,6 +56,9 @@ dependencies {
     implementation(project(":openrndr-application"))
     implementation(project(":openrndr-draw"))
     implementation(project(":openrndr-gl-common"))
+    // the SDL application presents to windows with GraphicsSDLVulkan
+    implementation(project(":openrndr-jvm:openrndr-application-sdl"))
+    implementation(libs.lwjgl.sdl)
     testImplementation(project(":openrndr-shape"))
     testImplementation(project(":openrndr-math"))
     testImplementation(project(":openrndr-filter"))
@@ -67,4 +70,32 @@ dependencies {
     implementation(libs.lwjgl.shaderc)
     implementation(libs.lwjgl.spvc)
     implementation(libs.lwjgl.vma)
+}
+
+dependencies {
+    demoImplementation(project(":openrndr-application"))
+    demoImplementation(project(":openrndr-draw"))
+    demoImplementation(project(":openrndr-math"))
+    demoImplementation(project(":openrndr-jvm:openrndr-application-sdl"))
+    demoRuntimeOnly(libs.slf4j.simple)
+}
+
+sourceSets {
+    val main = getByName("main")
+    getByName("demo") {
+        runtimeClasspath += main.runtimeClasspath
+        compileClasspath += main.compileClasspath
+    }
+}
+
+tasks.register<JavaExec>("runDemoVulkanWindow01") {
+    group = "demo"
+    description = "Runs DemoVulkanWindow01, an SDL window drawn with the Vulkan backend"
+    mainClass.set("DemoVulkanWindow01Kt")
+    classpath = sourceSets.getByName("demo").runtimeClasspath
+    systemProperty("org.openrndr.sdl.graphics", "vulkan")
+    systemProperty("org.openrndr.application", "SDL")
+    if (System.getProperty("os.name").lowercase().contains("mac")) {
+        jvmArgs("-XstartOnFirstThread")
+    }
 }
