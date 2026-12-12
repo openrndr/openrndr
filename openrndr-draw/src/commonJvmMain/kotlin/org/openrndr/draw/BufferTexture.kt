@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.draw
 
 import org.openrndr.internal.Driver
@@ -12,6 +14,7 @@ enum class BufferTextureFileFormat(val extension: String) {
     ORB("orb")
 }
 
+@Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
 actual abstract class BufferTexture: Texture, AutoCloseable {
     companion object {
         fun create(elementCount: Int, format: ColorFormat = ColorFormat.RGBa, type: ColorType = ColorType.FLOAT32, session: Session? = Session.active): BufferTexture {
@@ -76,6 +79,7 @@ actual abstract class BufferTexture: Texture, AutoCloseable {
  * @param formatHint a format hint for the loader
  * @param session the session to which the buffer texture will be registered
  */
+@Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
 fun loadBufferTexture(fileOrUrl: String, formatHint: BufferTextureFileFormat? = BufferTextureFileFormat.ORB, session: Session? = Session.active) : BufferTexture {
     return try {
         if (!fileOrUrl.startsWith("data:")) {
@@ -95,6 +99,7 @@ fun loadBufferTexture(fileOrUrl: String, formatHint: BufferTextureFileFormat? = 
  * @param formatHint a format hint for the loader
  * @param session the session to which the buffer texture will be registered
  */
+@Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
 fun loadBufferTexture(file: File,
                       @Suppress("UNUSED_PARAMETER") formatHint: BufferTextureFileFormat? = BufferTextureFileFormat.ORB,
                       session: Session? = Session.active) : BufferTexture {
@@ -128,6 +133,7 @@ fun loadBufferTexture(file: File,
  *  @param formatHint a format hint for the loader
  *  @param session the session the buffer texture will be created in
  */
+@Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
 fun loadBufferTexture(url: URL, @Suppress("UNUSED_PARAMETER") formatHint: BufferTextureFileFormat? = BufferTextureFileFormat.ORB, session: Session? = Session.active) : BufferTexture {
     val stream = url.openStream()
     val headerData = ByteArray(12)
@@ -162,6 +168,7 @@ fun loadBufferTexture(url: URL, @Suppress("UNUSED_PARAMETER") formatHint: Buffer
  * @param type the type of the elements
  * @param session the session that will track the [BufferTexture] resource
  */
+@Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
 fun bufferTexture(elementCount: Int, format: ColorFormat = ColorFormat.RGBa, type: ColorType = ColorType.FLOAT32, session: Session? = Session.active): BufferTexture {
     return BufferTexture.create(elementCount, format, type, session)
 }

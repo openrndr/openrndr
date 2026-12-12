@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.draw
 
 import org.openrndr.draw.font.BufferAccess
@@ -44,6 +46,7 @@ interface StyleBufferBindings {
         buffers[name] = buffer.format.hashCode().toString()
     }
 
+    @Deprecated("Atomic counter buffers have no equivalent in Vulkan and Metal, use a ShaderStorageBuffer and atomicAdd")
     fun buffer(name: String, buffer: AtomicCounterBuffer) {
         bufferValues[name] = buffer
         buffers[name] = "AtomicCounterBuffer"

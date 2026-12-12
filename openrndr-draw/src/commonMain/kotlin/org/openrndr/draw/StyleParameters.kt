@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.draw
 
 import org.openrndr.color.ColorRGBa
@@ -359,6 +361,7 @@ interface StyleParameters {
         }
     }
 
+    @Deprecated("Buffer textures have no equivalent in Metal, use a ShaderStorageBuffer or a ColorBuffer")
     fun parameter(name: String, value: BufferTexture) {
         parameterValues[name] = value
         parameterTypes[name] = when (value.type.colorSampling) {

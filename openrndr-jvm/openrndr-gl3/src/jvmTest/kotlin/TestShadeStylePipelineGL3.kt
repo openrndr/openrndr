@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.math.Vector4

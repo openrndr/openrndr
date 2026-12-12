@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+
 package org.openrndr.webgl
 
 import io.github.oshai.kotlinlogging.KotlinLogging

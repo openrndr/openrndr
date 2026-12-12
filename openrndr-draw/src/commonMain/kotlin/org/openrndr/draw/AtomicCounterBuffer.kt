@@ -2,6 +2,7 @@ package org.openrndr.draw
 
 import org.openrndr.internal.Driver
 
+@Deprecated("Atomic counter buffers have no equivalent in Vulkan and Metal, use a ShaderStorageBuffer and atomicAdd")
 interface AtomicCounterBuffer: AutoCloseable {
     companion object {
         fun create(counterCount: Int) = Driver.instance.createAtomicCounterBuffer(counterCount)

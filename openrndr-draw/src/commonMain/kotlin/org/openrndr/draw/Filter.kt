@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 package org.openrndr.draw
 
 import org.openrndr.color.ColorRGBa

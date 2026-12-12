@@ -5,8 +5,14 @@ import org.openrndr.internal.Driver
 
 enum class ShaderType {
     VERTEX,
+
+    @Deprecated("Metal has no geometry and tessellation shaders, generate geometry with compute shaders")
     TESSELLATION_CONTROL,
+
+    @Deprecated("Metal has no geometry and tessellation shaders, generate geometry with compute shaders")
     TESSELLATION_EVALUATION,
+
+    @Deprecated("Metal has no geometry and tessellation shaders, generate geometry with compute shaders")
     GEOMETRY,
     FRAGMENT,
     COMPUTE
@@ -18,6 +24,18 @@ interface Shader : ShaderImageBindings, ShaderUniforms, ShaderTextureBindings, S
 
     @Suppress("unused")
     companion object {
+        fun createFromCode(
+            vsCode: String,
+            fsCode: String,
+            name: String,
+            session: Session? = Session.active
+        ): Shader {
+            val shader = Driver.instance.createShader(vsCode, null, null, null, fsCode, name, session)
+            session?.track(shader)
+            return shader
+        }
+
+        @Deprecated("Metal has no geometry and tessellation shaders, generate geometry with compute shaders")
         fun createFromCode(
             vsCode: String,
             tcsCode: String? = null,

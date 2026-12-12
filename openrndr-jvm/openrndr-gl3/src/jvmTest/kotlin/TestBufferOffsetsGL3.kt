@@ -1,3 +1,5 @@
+@file:Suppress("DEPRECATION")
+
 import org.openrndr.draw.*
 import org.openrndr.internal.Driver
 import org.openrndr.internal.gl3.DriverTypeGL
