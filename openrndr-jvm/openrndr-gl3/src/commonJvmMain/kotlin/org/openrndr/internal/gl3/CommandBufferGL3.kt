@@ -40,14 +40,15 @@ class CommandBufferGL3<T : CommandBase>(
         val shadow = ssbo.shadow as ShaderStorageBufferShadowGL3
         val buffer = shadow.buffer
         (buffer as Buffer).rewind()
+        require(source.size.toUInt() <= size) { "${source.size} commands are written to a buffer of $size commands" }
         for (i in source.indices) {
             val command = source[i]
-            if (command is CommandGL3) {
+            if (command is Command) {
                 buffer.putInt(command.vertexCount.toInt())
                 buffer.putInt(command.instanceCount.toInt())
                 buffer.putInt(command.baseVertex)
                 buffer.putInt(command.baseInstance.toInt())
-            } else if (command is IndexedCommandGL3) {
+            } else if (command is IndexedCommand) {
                 buffer.putInt(command.vertexCount.toInt())
                 buffer.putInt(command.instanceCount.toInt())
                 buffer.putInt(command.firstIndex.toInt())
@@ -61,8 +62,21 @@ class CommandBufferGL3<T : CommandBase>(
         }
     }
 
+    /** reads all [size] commands back from the GPU */
+    @Suppress("UNCHECKED_CAST")
     override fun read(): List<T> {
-        TODO("Not yet implemented")
+        val shadow = ssbo.shadow as ShaderStorageBufferShadowGL3
+        shadow.download()
+        val buffer = shadow.buffer
+        (buffer as Buffer).rewind()
+        val indexed = type == IndexedCommand::class || type == IndexedCommandGL3::class
+        return List(size.toInt()) {
+            if (indexed) {
+                IndexedCommandGL3(buffer.getInt().toUInt(), buffer.getInt().toUInt(), buffer.getInt().toUInt(), buffer.getInt(), buffer.getInt().toUInt())
+            } else {
+                CommandGL3(buffer.getInt().toUInt(), buffer.getInt().toUInt(), buffer.getInt(), buffer.getInt().toUInt())
+            }
+        } as List<T>
     }
 
     override fun close() {
@@ -76,7 +90,8 @@ inline fun <reified T : CommandBase> CommandBufferGL3(size: UInt, session: Sessi
         struct("Command", "command", size.toInt()) {
             this.primitive("vertexCount", BufferPrimitiveType.UINT32)
             this.primitive("instanceCount", BufferPrimitiveType.UINT32)
-            if (T::class == IndexedCommandGL3::class) {
+            // the buffers of indexed commands are made for IndexedCommand, whose commands have a first index
+            if (T::class == IndexedCommand::class || T::class == IndexedCommandGL3::class) {
                 this.primitive("firstIndex", BufferPrimitiveType.UINT32)
             }
             this.primitive("baseVertex", BufferPrimitiveType.INT32)

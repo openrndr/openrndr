@@ -106,7 +106,7 @@ interface CommandBuffer<T: CommandBase>: AutoCloseable {
  * @param session The session to associate with the command buffer. If no session is provided, it defaults to the active session.
  * @return A new instance of `CommandBuffer<Command>` configured with the provided parameters.
  */
-fun commandBuffer(size: UInt, session: Session? = Session.active): CommandBuffer<Command> = Driver.instance.createCommandBuffer(2u, session)
+fun commandBuffer(size: UInt, session: Session? = Session.active): CommandBuffer<Command> = Driver.instance.createCommandBuffer(size, session)
 
 /**
  * Creates an indexed command buffer with the specified size and session.
@@ -115,4 +115,4 @@ fun commandBuffer(size: UInt, session: Session? = Session.active): CommandBuffer
  * @param session An optional session context in which the command buffer will be created. Defaults to the active session.
  * @return A `CommandBuffer` containing `IndexedCommand` objects.
  */
-fun indexedCommandBuffer(size: UInt, session: Session? = Session.active): CommandBuffer<IndexedCommand> = Driver.instance.createIndexedCommandBuffer(2u, session)
+fun indexedCommandBuffer(size: UInt, session: Session? = Session.active): CommandBuffer<IndexedCommand> = Driver.instance.createIndexedCommandBuffer(size, session)
