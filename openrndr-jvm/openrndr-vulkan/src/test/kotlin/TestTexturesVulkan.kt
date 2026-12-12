@@ -204,8 +204,8 @@ class TestTexturesVulkan {
         val shader = shader()
         shader.textureBindings[0] = source.depthBuffer!!
         draw(result, shader)
-        // clip space z is the depth, without conversion from OpenGL's range yet
-        assertColor(ColorRGBa(0.25, 0.0, 0.0, 1.0), pixels(result.colorBuffer(0))(16, 16), "depth")
+        // clip space z of 0.25 in OpenGL's range of -1..1 is a depth of 0.625
+        assertColor(ColorRGBa(0.625, 0.0, 0.0, 1.0), pixels(result.colorBuffer(0))(16, 16), "depth")
     }
 
     @Test

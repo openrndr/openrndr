@@ -36,7 +36,9 @@ private const val VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation"
 class VulkanDevice(
     applicationName: String = "openrndr",
     validation: Boolean = System.getProperty("org.openrndr.vulkan.validation") == "true",
-    instanceExtensions: List<String> = emptyList()
+    instanceExtensions: List<String> = emptyList(),
+    /** use VK_EXT_depth_clip_control when the device has it, false to test what happens without it */
+    useDepthClipControl: Boolean = true
 ) : AutoCloseable {
     val instance: VkInstance
     val physicalDevice: VkPhysicalDevice
@@ -56,6 +58,12 @@ class VulkanDevice(
 
     /** the highest anisotropy of samplers, 1 when the device has no anisotropic filtering */
     val maxSamplerAnisotropy: Float
+
+    /**
+     * can pipelines map clip space depth from -1 to 1, as OpenGL does, with VK_EXT_depth_clip_control? Without it
+     * vertex shaders convert the depth themselves
+     */
+    val hasDepthClipControl: Boolean
 
     /** the VMA allocator that buffers and images are allocated with */
     val allocator: Long
@@ -138,9 +146,23 @@ class VulkanDevice(
             )
 
             val availableDeviceExtensions = availableDeviceExtensions(stack, physicalDevice)
+            val supportedDepthClipControl = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack)
+                .sType(EXTDepthClipControl.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT)
+            if (EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME in availableDeviceExtensions) {
+                vkGetPhysicalDeviceFeatures2(
+                    physicalDevice,
+                    VkPhysicalDeviceFeatures2.calloc(stack).sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+                        .pNext(supportedDepthClipControl.address())
+                )
+            }
+            hasDepthClipControl = useDepthClipControl && supportedDepthClipControl.depthClipControl()
+
             enabledExtensions = buildSet {
                 if (VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME in availableDeviceExtensions) {
                     add(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
+                }
+                if (hasDepthClipControl) {
+                    add(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME)
                 }
             }
 
@@ -161,8 +183,12 @@ class VulkanDevice(
                 physicalDevice,
                 VkPhysicalDeviceFeatures2.calloc(stack).sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2).pNext(supported11.address())
             )
+            val depthClipControl = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack)
+                .sType(EXTDepthClipControl.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT)
+                .depthClipControl(true)
             val features11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
+                .pNext(if (hasDepthClipControl) depthClipControl.address() else 0L)
                 .shaderDrawParameters(supported11.shaderDrawParameters())
 
             val features13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
