@@ -20,10 +20,16 @@ internal class ResolvedParameter(
 )
 
 /**
- * The drawer's context of the draws of a pass, as it was the last time the pass was executed. [version] changes when
- * the view, the projection or the target change, by value.
+ * The drawer's context of the draws of a pass and the parameters its block set, as they were the last time the pass
+ * was executed. [version] changes when the view, the projection or the target change, [parametersVersion] when the
+ * parameters change, by value.
  */
 internal class PassContext {
+    var names = arrayOfNulls<String>(0)
+    var types = arrayOfNulls<String>(0)
+    var values = arrayOfNulls<Any>(0)
+    var parametersVersion = 0L
+
     var view: Matrix44? = null
     var projection: Matrix44? = null
     var viewNormal: Matrix44 = Matrix44.IDENTITY
@@ -48,6 +54,9 @@ internal class PreparedDraw(
 ) {
     /** the [PassContext.version] the draw's shader has the context uniforms of, see [DrawPipelineVulkan.writeContext] */
     var contextVersion = -1L
+
+    /** the [PassContext.parametersVersion] the draw's shader has the values of the pass's parameters of */
+    var passVersion = -1L
     var model: Matrix44? = null
 
     val modelSlots = shader.uniformSlots("u_modelMatrix")
@@ -66,9 +75,14 @@ internal class PreparedDraw(
     val passParameters = ArrayList<ResolvedParameter>()
     val blockParameters = ArrayList<ResolvedParameter>()
 
-    /** the parameters the blocks set when the pipeline was executed last, their values come from the group or style otherwise */
-    var overridden = ArrayList<ResolvedParameter>()
-    var overriddenNow = ArrayList<ResolvedParameter>()
+    /**
+     * the parameters the block of the pass and of the draw set when they were written last, their values come from
+     * the pass, group or style otherwise
+     */
+    var passOverridden = ArrayList<ResolvedParameter>()
+    var passOverriddenNow = ArrayList<ResolvedParameter>()
+    var blockOverridden = ArrayList<ResolvedParameter>()
+    var blockOverriddenNow = ArrayList<ResolvedParameter>()
 }
 
 /**
@@ -103,7 +117,7 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
             val view = passValues.view ?: drawer?.view ?: Matrix44.IDENTITY
             val projection = passValues.projection ?: drawer?.projection ?: Matrix44.IDENTITY
             val target = pass.target
-            val context = passContext(pass, view, projection, target)
+            val context = passContext(pass, passValues, view, projection, target)
             target.bind()
             try {
                 // deferred clears, they are the load operations of the pass's rendering
@@ -113,7 +127,7 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
                     if (!values.enabled) return@forEachDraw
                     val prepared = prepare(draw)
                     val shader = prepared.shader
-                    writeValues(prepared, draw, passValues, values)
+                    writeValues(prepared, draw, passValues, context, values)
                     val state = values.cullTestPass?.let { draw.state.copy(cullTestPass = it) } ?: draw.state
                     writeContext(prepared, values.model, context)
                     driver.setState(state)
@@ -125,9 +139,30 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         }
     }
 
-    /** the context of the draws of [pass], with a new version when the view, projection or target changed by value */
-    private fun passContext(pass: DrawPass, view: Matrix44, projection: Matrix44, target: RenderTarget): PassContext {
+    /**
+     * The context of the draws of [pass], with a new version when the view, projection or target changed by value,
+     * and a new version of the parameters when those [values] sets changed by value
+     */
+    private fun passContext(pass: DrawPass, values: DrawPassValues, view: Matrix44, projection: Matrix44, target: RenderTarget): PassContext {
         val context = pass.driverState as? PassContext ?: PassContext().also { pass.driverState = it }
+        val count = values.parameterCount
+        var same = context.parametersVersion != 0L && context.names.size == count
+        if (same) {
+            for (i in 0 until count) {
+                if (context.names[i] != values.parameterName(i) || context.types[i] != values.parameterType(i) ||
+                    context.values[i] != values.parameterValue(i)
+                ) {
+                    same = false
+                    break
+                }
+            }
+        }
+        if (!same) {
+            context.names = Array(count) { values.parameterName(it) }
+            context.types = Array(count) { values.parameterType(it) }
+            context.values = Array(count) { values.parameterValue(it) }
+            context.parametersVersion = ++contextVersions
+        }
         if (context.version == 0L || view != context.view || projection != context.projection ||
             target.width != context.width || target.height != context.height || target.contentScale != context.contentScale
         ) {
@@ -234,36 +269,59 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
 
     /**
      * Writes the values that changed since the last execution to the draw's shader: the group's when its version
-     * changed, those of the blocks of the pass and the draw, and those of the group or the style for parameters that
-     * the blocks set the last time but not this time
+     * changed, the pass's when they changed or the group's were written, those of the block of the draw, and those of
+     * the pass, group or style for parameters that the blocks set the last time but not this time
      */
-    private fun writeValues(prepared: PreparedDraw, draw: PipelineDraw, pass: DrawPassValues, values: DrawValues) {
+    private fun writeValues(prepared: PreparedDraw, draw: PipelineDraw, pass: DrawPassValues, context: PassContext, values: DrawValues) {
         val style = draw.style ?: return
         val group = draw.group
         val shader = prepared.shader
-        if (group != null && group.version != prepared.groupVersion) writeGroup(prepared, style, group)
-        // mostly blocks set no parameters, such as those of shadow passes that set the model only
-        if (pass.parameterCount == 0 && values.parameterCount == 0 && prepared.overridden.isEmpty()) return
-        val now = prepared.overriddenNow
-        now.clear()
-        for (i in 0 until pass.parameterCount) {
-            val parameter = positional(prepared, prepared.passParameters, i, style, pass.parameterName(i), pass.parameterType(i))
-            write(shader, parameter, pass.parameterValue(i))
-            now += parameter
+        if (group != null && group.version != prepared.groupVersion) {
+            writeGroup(prepared, style, group)
+            // the group's values may be of parameters the blocks set, those are written again over them
+            prepared.passVersion = -1L
         }
+        // the parameters of the pass are mostly the same for all draws of the pass and from one execution to the next
+        if (prepared.passVersion != context.parametersVersion) {
+            val now = prepared.passOverriddenNow
+            now.clear()
+            for (i in 0 until pass.parameterCount) {
+                val parameter = positional(prepared, prepared.passParameters, i, style, pass.parameterName(i), pass.parameterType(i))
+                write(shader, parameter, pass.parameterValue(i))
+                now += parameter
+            }
+            for (parameter in prepared.passOverridden) {
+                if (now.any { it.name == parameter.name }) continue
+                val value = group?.parameterValues?.get(parameter.name) ?: style.parameterValues[parameter.name] ?: continue
+                write(shader, parameter, value)
+            }
+            prepared.passOverriddenNow = prepared.passOverridden
+            prepared.passOverridden = now
+            prepared.passVersion = context.parametersVersion
+        }
+        // mostly blocks of draws set no parameters, such as those of shadow passes that set the model only
+        if (values.parameterCount == 0 && prepared.blockOverridden.isEmpty()) return
+        val now = prepared.blockOverriddenNow
+        now.clear()
         for (i in 0 until values.parameterCount) {
             val parameter = positional(prepared, prepared.blockParameters, i, style, values.parameterName(i), values.parameterType(i))
             write(shader, parameter, values.parameterValue(i))
             now += parameter
         }
-        // parameters a block set before but not now get the values of the group or the style back
-        for (parameter in prepared.overridden) {
+        for (parameter in prepared.blockOverridden) {
             if (now.any { it.name == parameter.name }) continue
-            val value = group?.parameterValues?.get(parameter.name) ?: style.parameterValues[parameter.name] ?: continue
+            val value = passValue(pass, parameter.name) ?: group?.parameterValues?.get(parameter.name)
+                ?: style.parameterValues[parameter.name] ?: continue
             write(shader, parameter, value)
         }
-        prepared.overriddenNow = prepared.overridden
-        prepared.overridden = now
+        prepared.blockOverriddenNow = prepared.blockOverridden
+        prepared.blockOverridden = now
+    }
+
+    /** the value the block of the pass set for [name], null when it set none */
+    private fun passValue(pass: DrawPassValues, name: String): Any? {
+        for (i in 0 until pass.parameterCount) if (pass.parameterName(i) == name) return pass.parameterValue(i)
+        return null
     }
 
     /** the parameter at [index] of a block, looked up when it is another than the last time */

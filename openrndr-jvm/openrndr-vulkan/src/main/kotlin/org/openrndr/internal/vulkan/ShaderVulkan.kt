@@ -47,8 +47,9 @@ abstract class ProgramShaderVulkan(
             values.buffer.duplicate().clear().put(other.stageValues.getValue(type).buffer.duplicate().clear())
         }
         textureBindings = TextureBindings(other.textureBindings.binding.toMutableMap())
-        samplerUnits.clear()
-        for ((name, units) in other.samplerUnits) samplerUnits[name] = units.copyOf()
+        units.clear()
+        for ((name, units) in other.units) this.units[name] = units.copyOf()
+        unitsByBinding = null
         storageBuffers.clear()
         storageBuffers.putAll(other.storageBuffers)
         storageImages.clear()
@@ -62,6 +63,15 @@ abstract class ProgramShaderVulkan(
         if (binding.name == DEFAULT_UNIFORM_BLOCK) stageValues.getValue(binding.stages.single()).buffer
         else blocks[binding.name]?.buffer ?: error("no uniform block is bound to '${binding.name}' of '${program.name}'")
 
+    /** the values of the default uniform blocks, by the index of their binding in [ProgramVulkan.uniformBindings] */
+    private val defaultUniformData: Array<ByteBuffer?> = Array(program.uniformBindings.size) { i ->
+        val binding = program.uniformBindings[i]
+        if (binding.name == DEFAULT_UNIFORM_BLOCK) stageValues.getValue(binding.stages.single()).buffer else null
+    }
+
+    /** the values of the uniform block of binding [index] of [ProgramVulkan.uniformBindings], for each draw */
+    internal fun uniformData(index: Int): ByteBuffer = defaultUniformData[index] ?: uniformData(program.uniformBindings[index])
+
     /** the counts of the dispatches and draws of the program while [GpuProfile.enabled] */
     val profileCounters by lazy(LazyThreadSafetyMode.NONE) { GpuProfile.counters(program.name) }
 
@@ -73,10 +83,23 @@ abstract class ProgramShaderVulkan(
         .associate { it.name to it.count }
 
     /** the texture units of the elements of the samplers by name, that sampler uniforms were set to */
-    val samplerUnits = mutableMapOf<String, IntArray>()
+    private val units = mutableMapOf<String, IntArray>()
+
+    /** the texture units of the elements of the samplers by name, that sampler uniforms were set to */
+    val samplerUnits: Map<String, IntArray> get() = units
+
+    /** the units of each binding of [ProgramVulkan.samplerBindings], made again when a sampler gets its first units */
+    private var unitsByBinding: Array<IntArray?>? = null
 
     /** the unit of element [index] of the sampler [name], unit 0 when it was not set, as in OpenGL */
-    fun samplerUnit(name: String, index: Int): Int = samplerUnits[name]?.getOrNull(index) ?: 0
+    fun samplerUnit(name: String, index: Int): Int = units[name]?.getOrNull(index) ?: 0
+
+    /** the unit of element [element] of binding [bindingIndex] of [ProgramVulkan.samplerBindings], for each draw */
+    internal fun samplerUnit(bindingIndex: Int, element: Int): Int {
+        val byBinding = unitsByBinding
+            ?: Array(program.samplerBindings.size) { units[program.samplerBindings[it].name] }.also { unitsByBinding = it }
+        return byBinding[bindingIndex]?.getOrNull(element) ?: 0
+    }
 
     /**
      * Sets the unit of a sampler when [name] is one, or one element of an array of samplers when [name] is of the
@@ -87,7 +110,7 @@ abstract class ProgramShaderVulkan(
         val samplerName = if (bracket == -1) name else name.substring(0, bracket)
         val count = samplers[samplerName] ?: return false
         val first = if (bracket == -1) 0 else name.substring(bracket + 1, name.indexOf(']')).toInt()
-        val target = samplerUnits.getOrPut(samplerName) { IntArray(count) }
+        val target = this.units.getOrPut(samplerName) { IntArray(count).also { unitsByBinding = null } }
         units.forEachIndexed { i, unit -> if (first + i < count) target[first + i] = unit }
         return true
     }

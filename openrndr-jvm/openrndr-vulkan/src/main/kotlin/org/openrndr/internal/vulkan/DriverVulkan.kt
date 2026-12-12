@@ -782,10 +782,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     private fun copyUniforms(shader: ProgramShaderVulkan, indexBytes: Long): IntArray {
         val bindings = shader.program.uniformBindings
         var bytes = 0L
-        for (i in bindings.indices) bytes += recorder.uniformSize(shader.uniformData(bindings[i]).capacity())
+        for (i in bindings.indices) bytes += recorder.uniformSize(shader.uniformData(i).capacity())
         recorder.reserve(bytes, indexBytes)
         val offsets = shader.uniformOffsets
-        for (i in bindings.indices) offsets[i] = recorder.uniforms(shader.uniformData(bindings[i])).toInt()
+        for (i in bindings.indices) offsets[i] = recorder.uniforms(shader.uniformData(i)).toInt()
         return offsets
     }
 
@@ -800,7 +800,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             for (i in last.indices) {
                 val (binding, sampled) = last[i]
                 for (element in sampled.indices) {
-                    if (texture(shader, binding, element) !== sampled[element]) {
+                    if (texture(shader, i, binding, element) !== sampled[element]) {
                         same = false
                         break
                     }
@@ -809,14 +809,17 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             }
             if (same) return last
         }
-        return program.samplerBindings.map { binding ->
-            binding to List(binding.count) { element -> texture(shader, binding, element) }
+        return program.samplerBindings.mapIndexed { i, binding ->
+            binding to List(binding.count) { element -> texture(shader, i, binding, element) }
         }.also { shader.lastTextures = it }
     }
 
-    /** the texture at [element] of the sampler [binding] of [shader], from the unit its uniform chose */
-    private fun texture(shader: ProgramShaderVulkan, binding: DescriptorBinding, element: Int): SampledTexture =
-        when (val texture = shader.textureBindings.binding[shader.samplerUnit(binding.name, element)]) {
+    /**
+     * The texture at [element] of the sampler [binding], at [bindingIndex] of the sampler bindings of [shader], from the
+     * unit its uniform chose
+     */
+    private fun texture(shader: ProgramShaderVulkan, bindingIndex: Int, binding: DescriptorBinding, element: Int): SampledTexture =
+        when (val texture = shader.textureBindings.binding[shader.samplerUnit(bindingIndex, element)]) {
             null -> unboundTexture(binding.imageDim ?: ImageDim.D2)
             is SampledTexture -> texture
             else -> notImplemented("sampling ${texture::class.simpleName}")
