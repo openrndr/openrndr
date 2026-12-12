@@ -37,7 +37,7 @@ private val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
  * clipping.
  * Everything else throws.
  */
-class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoCloseable {
+class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputePipelineExecutor, AutoCloseable {
     val compiler = ShaderCompilerVulkan()
     val recorder = CommandRecorderVulkan(device)
     val pipelines = PipelineCacheVulkan(device)
@@ -658,7 +658,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
     )
 
     /** records a dispatch of [shader] of [x] by [y] by [z] work groups, between barriers with all other work */
-    internal fun dispatch(shader: ComputeShaderVulkan, x: Int, y: Int, z: Int) {
+    internal fun dispatch(shader: ComputeShaderVulkan, x: Int, y: Int, z: Int, barriers: Boolean = true) {
         val program = shader.program
         if (program.unsupportedBindings.isNotEmpty()) {
             notImplemented("binding ${program.unsupportedBindings.joinToString { it.name }}")
@@ -670,10 +670,12 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
         val set = descriptorSet(shader, textures, storageBuffers, storageImages)
         transfer { cmd ->
-            memoryBarrier(
-                cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
-            )
+            if (barriers) {
+                memoryBarrier(
+                    cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+                )
+            }
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program.computePipeline)
             stackPush().use { stack ->
                 val dynamicOffsets = stack.mallocInt(program.dynamicUniformStages.size)
@@ -682,13 +684,53 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipelineLayout, 0, stack.longs(set), dynamicOffsets)
             }
             vkCmdDispatch(cmd, x, y, z)
+            if (barriers) {
+                memoryBarrier(
+                    cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+                )
+            }
+        }
+        // what comes after the image atomics of the program sees them only after waiting for the GPU
+        if (program.waitsForImageAtomics) flush()
+    }
+
+    /**
+     * Records the dispatches of [pipeline] with barriers only where it needs them: one after all work before the
+     * pipeline, one between compute shaders before each stage after the first, and one before all work after the
+     * pipeline. The dispatches of a stage have none between them.
+     */
+    override fun executeComputePipeline(pipeline: ComputePipeline, times: Int) {
+        var first = true
+        repeat(times) {
+            for (stage in pipeline.stages) {
+                transfer { cmd ->
+                    if (first) {
+                        memoryBarrier(
+                            cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+                        )
+                    } else {
+                        memoryBarrier(
+                            cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+                        )
+                    }
+                }
+                first = false
+                for (dispatch in stage.dispatches) {
+                    val shader = dispatch.shader() as? ComputeShaderVulkan
+                        ?: error("only compute shaders of the Vulkan backend can be dispatched")
+                    dispatch(shader, dispatch.width, dispatch.height, dispatch.depth, barriers = false)
+                }
+            }
+        }
+        transfer { cmd ->
             memoryBarrier(
                 cmd, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
             )
         }
-        // what comes after the image atomics of the program sees them only after waiting for the GPU
-        if (program.waitsForImageAtomics) flush()
     }
 
     /** writes the uniform memory of the submission, [textures], [storageBuffers] and [storageImages] to [set] */
