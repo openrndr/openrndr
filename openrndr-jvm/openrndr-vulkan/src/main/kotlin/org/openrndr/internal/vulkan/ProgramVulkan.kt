@@ -38,9 +38,12 @@ class ProgramVulkan(
     /** the bindings of storage buffers, in the order of [ProgramLayoutVulkan.bindings] */
     val storageBufferBindings = layout.bindings.filter { it.kind == DescriptorKind.STORAGE_BUFFER }
 
+    /** the bindings of storage images, in the order of [ProgramLayoutVulkan.bindings] */
+    val storageImageBindings = layout.bindings.filter { it.kind == DescriptorKind.STORAGE_IMAGE }
+
     /** the bindings draws and dispatches can't fill yet, using them throws */
     val unsupportedBindings = layout.bindings.filter {
-        it.kind == DescriptorKind.STORAGE_IMAGE || (it.kind == DescriptorKind.UNIFORM_BUFFER && it.name != DEFAULT_UNIFORM_BLOCK)
+        it.kind == DescriptorKind.UNIFORM_BUFFER && it.name != DEFAULT_UNIFORM_BLOCK
     }
 
     /** the pipeline of a compute program, made once */
