@@ -850,8 +850,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     internal fun dispatch(shader: ComputeShaderVulkan, x: Int, y: Int, z: Int, barriers: Boolean = true) {
         counts.dispatches++
         val program = shader.program
-        // on Apple GPUs a timed dispatch is a submission of its own, between timestamps at the end of the submission
-        // before it and the start of the one after it, see [TimestampsVulkan.split]
+        // on Apple GPUs a timed dispatch is a part of a submission of its own, between timestamps at the ends of the
+        // part before it and of its own part, see [TimestampsVulkan.split]
         val timed = GpuProfile.enabled && GpuProfile.gpuTime && device.submissionTimestamps
         var timedPair = -1
         if (timed) {
@@ -894,8 +894,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         }
         // what comes after the image atomics of the program sees them only after waiting for the GPU
         if (timed) {
-            timestamps.split()
             endProfiled(recorder.commandBuffer, timedPair, label = false)
+            timestamps.split()
         }
         if (program.waitsForImageAtomics) flush()
     }

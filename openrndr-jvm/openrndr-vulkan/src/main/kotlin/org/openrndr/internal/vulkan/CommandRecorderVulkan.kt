@@ -34,9 +34,21 @@ private const val SETS_PER_POOL = 1024
  */
 class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
 
-    /** the memory, pools and command buffer of a submission */
+    /**
+     * The memory, pools and command buffers of a submission. A submission is recorded in one command buffer, or in
+     * several when it is [split]; the last signals the fence.
+     */
     private inner class Slot {
+        private val commandBuffers = mutableListOf<VkCommandBuffer>()
+
+        /** the command buffer of the submission that is recorded, of the parts it was split in */
+        var part = 0
+
         val commandBuffer: VkCommandBuffer
+            get() {
+                while (part >= commandBuffers.size) commandBuffers += allocateCommandBuffer()
+                return commandBuffers[part]
+            }
         val fence: Long
         val uniforms = VulkanBuffer(device, UNIFORM_RING_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
         var uniformOffset = 0L
@@ -59,16 +71,19 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         /** the submission the GPU works on with this slot, -1 when it has none */
         var pending = -1L
 
+        private fun allocateCommandBuffer(): VkCommandBuffer = stackPush().use { stack ->
+            val allocateInfo = VkCommandBufferAllocateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                .commandPool(device.commandPool)
+                .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                .commandBufferCount(1)
+            val pCommandBuffer = stack.mallocPointer(1)
+            check(vkAllocateCommandBuffers(device.device, allocateInfo, pCommandBuffer), "vkAllocateCommandBuffers")
+            VkCommandBuffer(pCommandBuffer.get(0), device.device)
+        }
+
         init {
             stackPush().use { stack ->
-                val allocateInfo = VkCommandBufferAllocateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
-                    .commandPool(device.commandPool)
-                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-                    .commandBufferCount(1)
-                val pCommandBuffer = stack.mallocPointer(1)
-                check(vkAllocateCommandBuffers(device.device, allocateInfo, pCommandBuffer), "vkAllocateCommandBuffers")
-                commandBuffer = VkCommandBuffer(pCommandBuffer.get(0), device.device)
                 val fenceInfo = VkFenceCreateInfo.calloc(stack).sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO)
                 val pFence = stack.mallocLong(1)
                 check(vkCreateFence(device.device, fenceInfo, null, pFence), "vkCreateFence")
@@ -85,6 +100,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
             }
             completed = maxOf(completed, pending)
             pending = -1L
+            part = 0
             pools.forEach { vkResetDescriptorPool(device.device, it, 0) }
             poolIndex = 0
             descriptorSets.clear()
@@ -99,7 +115,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         fun destroy() {
             complete()
             vkDestroyFence(device.device, fence, null)
-            vkFreeCommandBuffers(device.device, device.commandPool, commandBuffer)
+            commandBuffers.forEach { vkFreeCommandBuffers(device.device, device.commandPool, it) }
             pools.forEach { vkDestroyDescriptorPool(device.device, it, null) }
             uniforms.close()
             indices.close()
@@ -345,6 +361,35 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         }
         slot.pending = submission
         submission++
+    }
+
+    /**
+     * Submits the work recorded so far and goes on recording the same submission in another command buffer, which
+     * keeps the memory and descriptor sets of the submission. For timestamps that are only taken where the work of a
+     * submission ends: unlike [submit] it doesn't use up the slot of a submission, which the recording would wait for.
+     */
+    fun split() {
+        if (!recording) return
+        beforeFlush()
+        val slot = slot
+        check(vkEndCommandBuffer(slot.commandBuffer), "vkEndCommandBuffer")
+        slot.uniforms.flush()
+        slot.indices.flush()
+        slot.stream.flush()
+        stackPush().use { stack ->
+            val submitInfo = VkSubmitInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                .pCommandBuffers(stack.pointers(slot.commandBuffer))
+            // submissions finish in order, the fence of the last part tells when all parts are finished
+            check(vkQueueSubmit(device.queue, submitInfo, VK_NULL_HANDLE), "vkQueueSubmit")
+        }
+        slot.part++
+        stackPush().use { stack ->
+            val beginInfo = VkCommandBufferBeginInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
+            check(vkBeginCommandBuffer(slot.commandBuffer, beginInfo), "vkBeginCommandBuffer")
+        }
     }
 
     /** submits the recorded work and waits until the GPU has finished all submissions */

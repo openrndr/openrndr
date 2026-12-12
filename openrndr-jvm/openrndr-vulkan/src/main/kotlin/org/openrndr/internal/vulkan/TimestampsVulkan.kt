@@ -33,12 +33,12 @@ internal class TimestampsVulkan(private val device: VulkanDevice, private val re
     }
 
     /**
-     * Submits the work recorded so far when timestamps are only taken where submissions start and end. Timestamps
-     * around work measure it when the first is followed by a split and the second follows one: they are taken at the
-     * end of the submission before the work and at the start of the one after it. Outside of rendering only.
+     * Submits the work recorded so far when timestamps are only taken where the work of a submission ends, see
+     * [CommandRecorderVulkan.split]. Timestamps measure the work between them when each is followed by a split. Outside
+     * of rendering only.
      */
     fun split() {
-        if (device.submissionTimestamps) recorder.submit()
+        if (device.submissionTimestamps) recorder.split()
     }
 
     /** the submission each pair was written in, -1 for pairs that are free */
@@ -139,8 +139,9 @@ internal fun endLabel(device: VulkanDevice, cmd: VkCommandBuffer) {
 /**
  * A [GpuTimer] of the Vulkan backend: the GPU time between two timestamps of the recorded work. The result of a
  * measurement is available once the GPU has finished the submission it ended in. Beginning and ending end the
- * rendering that is going on, and on Apple GPUs submit the work before, so that the timestamps are taken around the
- * work.
+ * rendering that is going on. On Apple GPUs, whose timestamps are taken where the parts of a submission end, beginning
+ * and ending also split the submission into parts: a measurement then includes the time the GPU waits for the CPU to
+ * submit the work.
  */
 class GpuTimerVulkan internal constructor(private val driver: DriverVulkan, private val timestamps: TimestampsVulkan) : GpuTimer {
     override val isSupported: Boolean get() = timestamps.supported
@@ -172,8 +173,8 @@ class GpuTimerVulkan internal constructor(private val driver: DriverVulkan, priv
         begun = false
         if (running >= 0) {
             driver.endRendering()
-            timestamps.split()
             timestamps.end(driver.recorder.commandBuffer, running)
+            timestamps.split()
             pending.addLast(running)
         }
         running = -1
