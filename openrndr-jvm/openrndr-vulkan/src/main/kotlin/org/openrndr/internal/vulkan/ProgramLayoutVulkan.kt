@@ -148,6 +148,21 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
     fun bindingOf(name: String): DescriptorBinding? = byName[name]
 }
 
+/** does [spirv] use image atomics? They take a pointer to a texel, with OpImageTexelPointer */
+fun usesImageAtomics(spirv: ByteBuffer): Boolean {
+    val words = spirv.duplicate().order(spirv.order()).asIntBuffer()
+    // the instructions follow the 5 words of the header, the first word of each holds its length and opcode
+    var i = 5
+    while (i < words.limit()) {
+        val word = words.get(i)
+        val length = word ushr 16
+        if (word and 0xffff == 60) return true
+        if (length == 0) break
+        i += length
+    }
+    return false
+}
+
 private fun patch(words: java.nio.IntBuffer, word: Int, value: Int, name: String) {
     require(word >= 0) { "the SPIR-V has no decoration word for '$name'" }
     words.put(word, value)

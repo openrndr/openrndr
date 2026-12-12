@@ -32,6 +32,12 @@ class ProgramVulkan(
     val descriptorSetLayout: Long
     val pipelineLayout: Long
 
+    /**
+     * Does the driver wait for the GPU after each dispatch and draw of the program? It does for programs that use image
+     * atomics on devices that don't order them, see [VulkanDevice.orderedImageAtomics]
+     */
+    val waitsForImageAtomics: Boolean = !device.orderedImageAtomics && layout.stages.any { usesImageAtomics(it.spirv) }
+
     /** the bindings of samplers, in the order of [ProgramLayoutVulkan.bindings] */
     val samplerBindings = layout.bindings.filter { it.kind == DescriptorKind.COMBINED_IMAGE_SAMPLER }
 

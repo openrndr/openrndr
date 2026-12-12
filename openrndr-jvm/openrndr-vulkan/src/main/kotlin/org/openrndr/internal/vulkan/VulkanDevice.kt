@@ -32,6 +32,11 @@ private const val VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation"
  *
  * Validation is turned on with `-Dorg.openrndr.vulkan.validation=true` and needs the Khronos validation layer to be
  * installed, its messages are logged.
+ *
+ * On MoltenVK, Metal argument buffers are turned off: with them every barrier between compute dispatches took 15 µs
+ * on the GPU of an M3 Max instead of next to nothing, ANGLE turns them off as well. Without them MoltenVK doesn't
+ * order image atomics before the work after them, see [orderedImageAtomics]. They are kept with
+ * `-Dorg.openrndr.vulkan.argument_buffers=true`.
  */
 class VulkanDevice(
     applicationName: String = "openrndr",
@@ -40,7 +45,9 @@ class VulkanDevice(
     /** device extensions to enable besides the ones the driver uses, VK_KHR_swapchain to present to windows */
     deviceExtensions: List<String> = emptyList(),
     /** use VK_EXT_depth_clip_control when the device has it, false to test what happens without it */
-    useDepthClipControl: Boolean = true
+    useDepthClipControl: Boolean = true,
+    /** keep the Metal argument buffers of MoltenVK, see [VulkanDevice] */
+    metalArgumentBuffers: Boolean = System.getProperty("org.openrndr.vulkan.argument_buffers") == "true"
 ) : AutoCloseable {
     val instance: VkInstance
     val physicalDevice: VkPhysicalDevice
@@ -57,6 +64,15 @@ class VulkanDevice(
 
     /** the device extensions that were enabled */
     val enabledExtensions: Set<String>
+
+    /**
+     * Are image atomics, `imageAtomicAdd` and the like, ordered before the work after them by barriers? Not by MoltenVK
+     * without Metal argument buffers: a copy of an image after a dispatch that added to it saw part of the additions,
+     * after barriers and also in a later submission, only waiting for the GPU in between helped. The driver waits for
+     * the GPU after dispatches and draws of shaders that use image atomics then, see
+     * [ProgramVulkan.waitsForImageAtomics]
+     */
+    val orderedImageAtomics: Boolean
 
     /** the highest anisotropy of samplers, 1 when the device has no anisotropic filtering */
     val maxSamplerAnisotropy: Float
@@ -107,6 +123,29 @@ class VulkanDevice(
                 extensions += VK_EXT_DEBUG_UTILS_EXTENSION_NAME
             }
 
+            // MoltenVK takes its configuration through layer settings, instead of the environment
+            val moltenVK = "VK_MVK_moltenvk" in availableInstanceExtensions
+            val useArgumentBuffers = metalArgumentBuffers
+            orderedImageAtomics = !moltenVK || useArgumentBuffers
+            val layerSettings = if (moltenVK && EXTLayerSettings.VK_EXT_LAYER_SETTINGS_EXTENSION_NAME in availableInstanceExtensions) {
+                extensions += EXTLayerSettings.VK_EXT_LAYER_SETTINGS_EXTENSION_NAME
+                // the name of the setting with and without the prefix of its environment variable, MoltenVK versions
+                // differ in which they take
+                val names = listOf("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "USE_METAL_ARGUMENT_BUFFERS")
+                val settings = VkLayerSettingEXT.calloc(names.size, stack)
+                names.forEachIndexed { i, name ->
+                    settings[i]
+                        .pLayerName(stack.UTF8("MoltenVK"))
+                        .pSettingName(stack.UTF8(name))
+                        .type(EXTLayerSettings.VK_LAYER_SETTING_TYPE_INT32_EXT)
+                        .valueCount(1)
+                        .pValues(stack.malloc(4).putInt(0, if (useArgumentBuffers) 1 else 0))
+                }
+                VkLayerSettingsCreateInfoEXT.calloc(stack)
+                    .sType(EXTLayerSettings.VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT)
+                    .pSettings(settings)
+            } else null
+
             val appInfo = VkApplicationInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_APPLICATION_INFO)
                 .pApplicationName(stack.UTF8(applicationName))
@@ -115,6 +154,7 @@ class VulkanDevice(
 
             val createInfo = VkInstanceCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
+                .pNext(layerSettings?.address() ?: 0L)
                 .flags(flags)
                 .pApplicationInfo(appInfo)
                 .ppEnabledExtensionNames(stack.utf8List(extensions))

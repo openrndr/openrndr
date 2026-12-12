@@ -7,6 +7,8 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * GLSL as openrndr writes it, with uniforms outside of blocks and without bindings and locations, compiles to SPIR-V
@@ -73,6 +75,14 @@ class TestShaderCompilerVulkan {
             compiler.compile("#version 450\nvoid main() { undefined(); }", ShaderType.FRAGMENT, "broken")
         }
         assertEquals("broken", e.name)
+    }
+
+    @Test
+    fun `image atomics are found in SPIR-V`() {
+        val atomic = "#version 450\nlayout(local_size_x = 1) in;\nlayout(r32ui) uniform uimage2D p_c;\nvoid main() { imageAtomicAdd(p_c, ivec2(0), 1u); }"
+        val store = "#version 450\nlayout(local_size_x = 1) in;\nlayout(r32ui) uniform uimage2D p_c;\nvoid main() { imageStore(p_c, ivec2(0), uvec4(1u)); }"
+        assertTrue(org.openrndr.internal.vulkan.usesImageAtomics(compiler.compile(atomic, ShaderType.COMPUTE, "atomic")))
+        assertFalse(org.openrndr.internal.vulkan.usesImageAtomics(compiler.compile(store, ShaderType.COMPUTE, "store")))
     }
 
     @Test

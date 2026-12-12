@@ -576,6 +576,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), dynamicOffsets)
             recordDraw(cmd, stack, target, style, buffers, vertexBuffers.size, first, count, firstInstance, instanceCount, indexBuffer, indexOffsetInBytes, generated)
         }
+        // what comes after the image atomics of the program sees them only after waiting for the GPU
+        if (program.waitsForImageAtomics) flush()
     }
 
     /** the textures of each sampler binding of [shader], from the units the sampler uniforms chose */
@@ -685,6 +687,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                 VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
             )
         }
+        // what comes after the image atomics of the program sees them only after waiting for the GPU
+        if (program.waitsForImageAtomics) flush()
     }
 
     /** writes the uniform memory of the submission, [textures], [storageBuffers] and [storageImages] to [set] */
