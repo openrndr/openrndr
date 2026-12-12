@@ -286,4 +286,46 @@ class TestDrawPipelineVulkan {
         assertEquals(linear, data.getFloat(0), 1e-4f)
         assertEquals(linear, data.getFloat(4), 1e-4f)
     }
+
+    @Test
+    fun `parameters of passes follow each execution, under those of blocks and back to the style's`() {
+        val target = target()
+        val style = style()
+        var passScale: Double? = 0.5
+        var blockScale: Double? = null
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels; passScale?.let { parameter("scale", it) } }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(0); blockScale?.let { parameter("scale", it) } }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(1) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.0f, 0.0f), reds(target))
+        passScale = 0.25
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.25f, 0.0f, 0.0f), reds(target))
+        blockScale = 0.75
+        pipeline.execute()
+        assertEquals(listOf(0.75f, 0.25f, 0.0f, 0.0f), reds(target))
+        // the block stops, the pass's value is back
+        blockScale = null
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.25f, 0.0f, 0.0f), reds(target))
+        // the pass stops, the style's value is back
+        passScale = null
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 1.0f, 0.0f, 0.0f), reds(target))
+        passScale = 0.5
+        blockScale = 0.75
+        pipeline.execute()
+        assertEquals(listOf(0.75f, 0.5f, 0.0f, 0.0f), reds(target))
+        // the pass changes while the block stops
+        passScale = 0.25
+        blockScale = null
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.25f, 0.0f, 0.0f), reds(target))
+    }
 }
