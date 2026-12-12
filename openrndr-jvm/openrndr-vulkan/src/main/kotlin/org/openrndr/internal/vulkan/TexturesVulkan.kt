@@ -42,6 +42,15 @@ class ColorBufferVulkan(
 
     override val sampledView: Long get() = image.view
 
+    /**
+     * are pixels of [otherFormat] and [otherType] stored as the pixels of this color buffer? 8 bit sRGB and linear
+     * colors are the same bytes, which OpenGL reads and writes without conversion
+     */
+    private fun sameBytes(otherFormat: ColorFormat, otherType: ColorType): Boolean {
+        fun ColorType.bytes() = if (this == ColorType.UINT8_SRGB) ColorType.UINT8 else this
+        return otherFormat == format && otherType.bytes() == type.bytes()
+    }
+
     /** integer formats can only be sampled with nearest filtering */
     override val samplerKey: SamplerKey
         get() = if (type.colorSampling == ColorSampling.NORMALIZED) {
@@ -60,7 +69,7 @@ class ColorBufferVulkan(
         width: Int,
         height: Int
     ) {
-        require(sourceFormat == format && sourceType == type) {
+        require(sameBytes(sourceFormat, sourceType)) {
             "writing $sourceFormat $sourceType to a $format $type color buffer is not supported by the Vulkan backend yet"
         }
         require(level == 0) { "color buffers of the Vulkan backend have one level" }
@@ -95,7 +104,7 @@ class ColorBufferVulkan(
     ) = writeBuffer(sourceBuffer.byteBuffer, sourceFormat, sourceType, level, x, y, width, height)
 
     override fun read(targetBuffer: ByteBuffer, targetFormat: ColorFormat, targetType: ColorType, level: Int) {
-        require(targetFormat == format && targetType == type) {
+        require(sameBytes(targetFormat, targetType)) {
             "reading a $format $type color buffer as $targetFormat $targetType is not supported by the Vulkan backend yet"
         }
         require(level == 0) { "color buffers of the Vulkan backend have one level" }

@@ -7,12 +7,13 @@ import org.lwjgl.vulkan.VK13.*
 import java.nio.ByteBuffer
 
 private const val UNIFORM_RING_SIZE = 4L shl 20
+private const val INDEX_RING_SIZE = 4L shl 20
 private const val SETS_PER_POOL = 1024
 
 /**
  * Records the work of the driver in one command buffer until [flush] submits it and waits for the GPU to finish it.
- * Uniform values and descriptor sets of the recorded work are allocated from memory and pools that are reused after
- * each flush.
+ * Uniform values, generated indices and descriptor sets of the recorded work are allocated from memory and pools that
+ * are reused after each flush. A draw [reserve]s what it needs first, so that its allocations don't flush halfway.
  *
  * Resources remember the [submission] they were last used in: while it is the current one, the GPU may still read
  * them once the commands are submitted, and changing them from the CPU needs a [flush] first.
@@ -30,6 +31,9 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
     private val uniforms = VulkanBuffer(device, UNIFORM_RING_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
     private var uniformOffset = 0L
     private val uniformAlignment = device.limits.minUniformBufferOffsetAlignment.coerceAtLeast(16)
+
+    private val indices = VulkanBuffer(device, INDEX_RING_SIZE, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+    private var indexOffset = 0L
 
     private val pools = mutableListOf<Long>()
     private var poolIndex = 0
@@ -79,6 +83,42 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
 
     /** the buffer [uniforms] copies to */
     val uniformBuffer: Long get() = uniforms.buffer
+
+    /** the bytes [uniforms] takes for a block of [size] bytes, with the alignment of uniform buffer offsets */
+    fun uniformSize(size: Int): Long = (size + uniformAlignment - 1) / uniformAlignment * uniformAlignment
+
+    /**
+     * Flushes when [uniformBytes] of uniforms and [indexBytes] of indices don't fit in what is left of their memory,
+     * so that allocating them after this doesn't flush. Indices that don't fit at all get memory of their own.
+     */
+    fun reserve(uniformBytes: Long, indexBytes: Long) {
+        val indicesFit = indexBytes > INDEX_RING_SIZE || indexOffset + indexBytes <= INDEX_RING_SIZE
+        if (uniformOffset + uniformBytes > UNIFORM_RING_SIZE || !indicesFit) {
+            flush()
+        }
+    }
+
+    /**
+     * Copies 32 bit [values] to the index memory of this submission.
+     * @return the buffer and the offset in it the indices were copied to
+     */
+    fun indices(values: IntArray): Pair<Long, Long> {
+        val size = values.size * 4L
+        if (size > INDEX_RING_SIZE) {
+            val own = VulkanBuffer(device, size, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+            own.mapped!!.asIntBuffer().put(values)
+            own.flush()
+            afterCompletion { own.close() }
+            return own.buffer to 0L
+        }
+        if (indexOffset + size > INDEX_RING_SIZE) {
+            flush()
+        }
+        val offset = indexOffset
+        indices.mapped!!.duplicate().order(java.nio.ByteOrder.nativeOrder()).position(offset.toInt()).asIntBuffer().put(values)
+        indexOffset = offset + size
+        return indices.buffer to offset
+    }
 
     /** allocates a descriptor set of [layout] that is valid until the next flush */
     fun descriptorSet(layout: Long): Long {
@@ -137,6 +177,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
             check(vkCreateFence(device.device, fenceInfo, null, pFence), "vkCreateFence")
             try {
                 uniforms.flush()
+                indices.flush()
                 val submitInfo = VkSubmitInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
                     .pCommandBuffers(stack.pointers(commandBuffer))
@@ -150,6 +191,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         pools.forEach { vkResetDescriptorPool(device.device, it, 0) }
         poolIndex = 0
         uniformOffset = 0
+        indexOffset = 0
         submission++
         val completions = afterCompletion.toList()
         afterCompletion.clear()
@@ -160,6 +202,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         flush()
         pools.forEach { vkDestroyDescriptorPool(device.device, it, null) }
         uniforms.close()
+        indices.close()
     }
 }
 

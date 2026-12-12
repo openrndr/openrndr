@@ -158,6 +158,16 @@ class IndexBufferVulkan(
         data.duplicate().put(source)
     }
 
+    /** the [count] indices from [offsetInBytes], read from the memory the CPU wrote them to */
+    fun readIndices(offsetInBytes: Int, count: Int): IntArray {
+        val bytes = buffer.mapped!!.duplicate().order(ByteOrder.nativeOrder())
+        bytes.position(offsetInBytes)
+        return when (type) {
+            IndexType.INT16 -> bytes.asShortBuffer().let { shorts -> IntArray(count) { shorts.get(it).toInt() and 0xffff } }
+            IndexType.INT32 -> bytes.asIntBuffer().let { ints -> IntArray(count) { ints.get(it) } }
+        }
+    }
+
     override fun shaderStorageBufferView(): ShaderStorageBuffer = notImplemented("shaderStorageBufferView")
 
     override fun destroy() {
