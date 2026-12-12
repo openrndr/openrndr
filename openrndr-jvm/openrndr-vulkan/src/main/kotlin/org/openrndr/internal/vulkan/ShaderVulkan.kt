@@ -59,20 +59,73 @@ class ShaderVulkan(
     override fun end() {
     }
 
-    override fun hasUniform(name: String): Boolean =
-        stageValues.values.any { name in it.block.members } || program.layout.binding(name) != null
+    /** the names of the uniforms and of the textures and buffers the shader uses */
+    private val names: Set<String> =
+        stageValues.values.flatMap { it.block.members.keys }.toSet() + program.layout.bindings.map { it.name }
+
+    override fun hasUniform(name: String): Boolean = name in names
+
+    /** where a uniform is in the values of one stage */
+    private class Slot(val buffer: java.nio.ByteBuffer, val offset: Int)
+
+    /** the places of each uniform in the values of the stages that have it, looked up once per value that is set */
+    private val slots: Map<String, Array<Slot>> = stageValues.values
+        .flatMap { values -> values.block.members.values.map { it.name to Slot(values.buffer, it.offset) } }
+        .groupBy({ it.first }, { it.second })
+        .mapValues { it.value.toTypedArray() }
 
     private inline fun each(f: UniformBlockValues.() -> Unit) = stageValues.values.forEach(f)
 
-    override fun uniform(name: String, value: Matrix33) = each { set(name, value) }
-    override fun uniform(name: String, value: Matrix44) = each { set(name, value) }
-    override fun uniform(name: String, value: ColorRGBa) = each { set(name, value) }
-    override fun uniform(name: String, value: Vector4) = each { set(name, value) }
-    override fun uniform(name: String, value: Vector3) = each { set(name, value) }
-    override fun uniform(name: String, value: Vector2) = each { set(name, value) }
-    override fun uniform(name: String, value: IntVector4) = each { set(name, value) }
-    override fun uniform(name: String, value: IntVector3) = each { set(name, value) }
-    override fun uniform(name: String, value: IntVector2) = each { set(name, value) }
+    /** writes to the places of [name], if the shader has it */
+    private inline fun slots(name: String, write: (java.nio.ByteBuffer, Int) -> Unit) {
+        val places = slots[name] ?: return
+        for (slot in places) write(slot.buffer, slot.offset)
+    }
+
+    override fun uniform(name: String, value: Matrix33) = slots(name) { b, o ->
+        b.putFloat(o, value.c0r0.toFloat()).putFloat(o + 4, value.c0r1.toFloat()).putFloat(o + 8, value.c0r2.toFloat())
+        b.putFloat(o + 16, value.c1r0.toFloat()).putFloat(o + 20, value.c1r1.toFloat()).putFloat(o + 24, value.c1r2.toFloat())
+        b.putFloat(o + 32, value.c2r0.toFloat()).putFloat(o + 36, value.c2r1.toFloat()).putFloat(o + 40, value.c2r2.toFloat())
+    }
+
+    override fun uniform(name: String, value: Matrix44) = slots(name) { b, o ->
+        b.putFloat(o, value.c0r0.toFloat()).putFloat(o + 4, value.c0r1.toFloat())
+            .putFloat(o + 8, value.c0r2.toFloat()).putFloat(o + 12, value.c0r3.toFloat())
+        b.putFloat(o + 16, value.c1r0.toFloat()).putFloat(o + 20, value.c1r1.toFloat())
+            .putFloat(o + 24, value.c1r2.toFloat()).putFloat(o + 28, value.c1r3.toFloat())
+        b.putFloat(o + 32, value.c2r0.toFloat()).putFloat(o + 36, value.c2r1.toFloat())
+            .putFloat(o + 40, value.c2r2.toFloat()).putFloat(o + 44, value.c2r3.toFloat())
+        b.putFloat(o + 48, value.c3r0.toFloat()).putFloat(o + 52, value.c3r1.toFloat())
+            .putFloat(o + 56, value.c3r2.toFloat()).putFloat(o + 60, value.c3r3.toFloat())
+    }
+
+    override fun uniform(name: String, value: ColorRGBa) = slots(name) { b, o ->
+        b.putFloat(o, value.r.toFloat()).putFloat(o + 4, value.g.toFloat())
+            .putFloat(o + 8, value.b.toFloat()).putFloat(o + 12, value.alpha.toFloat())
+    }
+
+    override fun uniform(name: String, value: Vector4) = slots(name) { b, o ->
+        b.putFloat(o, value.x.toFloat()).putFloat(o + 4, value.y.toFloat())
+            .putFloat(o + 8, value.z.toFloat()).putFloat(o + 12, value.w.toFloat())
+    }
+
+    override fun uniform(name: String, value: Vector3) = slots(name) { b, o ->
+        b.putFloat(o, value.x.toFloat()).putFloat(o + 4, value.y.toFloat()).putFloat(o + 8, value.z.toFloat())
+    }
+
+    override fun uniform(name: String, value: Vector2) = slots(name) { b, o ->
+        b.putFloat(o, value.x.toFloat()).putFloat(o + 4, value.y.toFloat())
+    }
+
+    override fun uniform(name: String, value: IntVector4) = slots(name) { b, o ->
+        b.putInt(o, value.x).putInt(o + 4, value.y).putInt(o + 8, value.z).putInt(o + 12, value.w)
+    }
+
+    override fun uniform(name: String, value: IntVector3) = slots(name) { b, o ->
+        b.putInt(o, value.x).putInt(o + 4, value.y).putInt(o + 8, value.z)
+    }
+
+    override fun uniform(name: String, value: IntVector2) = slots(name) { b, o -> b.putInt(o, value.x).putInt(o + 4, value.y) }
     override fun uniform(name: String, value: BooleanVector4) =
         each { set(name, IntVector4(value.x.toInt(), value.y.toInt(), value.z.toInt(), value.w.toInt())) }
 
@@ -89,12 +142,14 @@ class ShaderVulkan(
         uniform(name, Vector3(x.toDouble(), y.toDouble(), z.toDouble()))
 
     override fun uniform(name: String, x: Float, y: Float) = uniform(name, Vector2(x.toDouble(), y.toDouble()))
-    override fun uniform(name: String, value: Double) = each { set(name, value) }
-    override fun uniform(name: String, value: Float) = each { set(name, value) }
+    override fun uniform(name: String, value: Double) = slots(name) { b, o -> b.putFloat(o, value.toFloat()) }
+    override fun uniform(name: String, value: Float) = slots(name) { b, o -> b.putFloat(o, value) }
     override fun uniform(name: String, value: Int) {
-        if (!setSamplerUnits(name, intArrayOf(value))) each { set(name, value) }
+        if (samplers.isNotEmpty() && setSamplerUnits(name, intArrayOf(value))) return
+        slots(name) { b, o -> b.putInt(o, value) }
     }
-    override fun uniform(name: String, value: Boolean) = each { set(name, if (value) 1 else 0) }
+
+    override fun uniform(name: String, value: Boolean) = slots(name) { b, o -> b.putInt(o, if (value) 1 else 0) }
 
     // arrays in std140 have elements of at least 16 bytes
     override fun uniform(name: String, value: Array<Matrix33>) = each {

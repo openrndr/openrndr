@@ -32,6 +32,23 @@ class ProgramVulkan(
     val descriptorSetLayout: Long
     val pipelineLayout: Long
 
+    /** the bindings of samplers, in the order of [ProgramLayoutVulkan.bindings] */
+    val samplerBindings = layout.bindings.filter { it.kind == DescriptorKind.COMBINED_IMAGE_SAMPLER }
+
+    /** the bindings draws can't fill yet, a draw with them throws */
+    val unsupportedBindings = layout.bindings.filter {
+        it.name != DEFAULT_UNIFORM_BLOCK && it.kind != DescriptorKind.COMBINED_IMAGE_SAMPLER
+    }
+
+    /** the stages whose default uniform blocks are bound with dynamic offsets, in the order of their bindings */
+    val dynamicUniformStages: List<ShaderType> = layout.bindings
+        .filter { it.kind == DescriptorKind.UNIFORM_BUFFER && it.name == DEFAULT_UNIFORM_BLOCK }
+        .sortedBy { it.binding }
+        .map { it.stages.single() }
+
+    /** the vertex layouts of the program by the formats of the vertex and instance buffers it is drawn with */
+    internal val vertexLayouts = HashMap<VertexFormatsKey, Pair<List<VertexBindingKey>, List<VertexAttributeKey>>>()
+
     init {
         stackPush().use { stack ->
             modules = layout.stages.associate { stage ->
@@ -124,9 +141,13 @@ void main() {
 }
 
 
+/**
+ * The Vulkan descriptor type of a binding. Uniform buffers are dynamic: the offset of the values of a draw is given
+ * when the descriptor set is bound, so one set serves all draws of a program in a submission.
+ */
 internal val DescriptorKind.descriptorType: Int
     get() = when (this) {
-        DescriptorKind.UNIFORM_BUFFER -> VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+        DescriptorKind.UNIFORM_BUFFER -> VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC
         DescriptorKind.COMBINED_IMAGE_SAMPLER -> VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
         DescriptorKind.STORAGE_IMAGE -> VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
         DescriptorKind.STORAGE_BUFFER -> VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
@@ -237,3 +258,6 @@ class UniformBlockValues(val block: UniformBlockReflection) {
         target.duplicate().position(offset).put(source)
     }
 }
+
+/** the formats of the vertex buffers and of the instance buffers of a draw */
+internal data class VertexFormatsKey(val vertexFormats: List<org.openrndr.draw.VertexFormat>, val instanceFormats: List<org.openrndr.draw.VertexFormat>)
