@@ -1,0 +1,174 @@
+import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.*
+import org.openrndr.internal.Driver
+import org.openrndr.math.Vector3
+import org.openrndr.math.Vector4
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** draw pipelines on the OpenGL driver, which draws their draws one by one; the same cases run in TestDrawPipelineVulkan */
+class TestDrawPipelineGL3 : AbstractApplicationTestFixture() {
+    /** a quad over one pixel of a target of 4 by 1, at x = 0 */
+    private val quad by lazy {
+        vertexBuffer(vertexFormat { position(3) }, 6).apply {
+            put {
+                write(Vector3(0.0, 0.0, 0.0)); write(Vector3(1.0, 0.0, 0.0)); write(Vector3(1.0, 1.0, 0.0))
+                write(Vector3(0.0, 0.0, 0.0)); write(Vector3(1.0, 1.0, 0.0)); write(Vector3(0.0, 1.0, 0.0))
+            }
+        }
+    }
+
+    /** pixels in a target of 4 by 1: the view is the identity, the projection maps x 0..4 and y 0..1 */
+    private val pixels = org.openrndr.math.transforms.ortho(0.0, 4.0, 0.0, 1.0, -1.0, 1.0)
+
+    private fun target() = renderTarget(4, 1, 1.0) { colorBuffer(type = ColorType.FLOAT32) }
+
+    private fun style() = shadeStyle {
+        // the scale leaves alpha at 1, the drawer premultiplies the color by alpha
+        fragmentTransform = "x_fill = vec4(p_color.rgb * p_scale, 1.0);"
+        parameter("color", Vector4(1.0, 0.0, 0.0, 1.0))
+        parameter("scale", 1.0)
+    }
+
+    /** the red channels of the 4 pixels of [target] */
+    private fun reds(target: RenderTarget): List<Float> {
+        val data = ByteBuffer.allocateDirect(4 * 16).order(ByteOrder.nativeOrder())
+        target.colorBuffer(0).read(data, ColorFormat.RGBa, ColorType.FLOAT32)
+        return (0 until 4).map { data.getFloat(it * 16) }
+    }
+
+    private fun at(x: Int) = org.openrndr.math.transforms.transform { translate(x.toDouble(), 0.0, 0.0) }
+
+    @Test
+    fun `draws take the values of the style, their group, the pass and their block, in that order`() {
+        val target = target()
+        val style = style()
+        val material = parameterGroup { parameter("color", Vector4(0.25, 0.0, 0.0, 1.0)) }
+        var passScale = 1.0
+        var blockColor = Vector4(0.5, 0.0, 0.0, 1.0)
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels; parameter("scale", passScale) }
+                // the style's values
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(0); parameter("scale", 1.0) }
+                // the group's color
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(1) }
+                // the block's color over the group's
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(2); parameter("color", blockColor) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 0.25f, 0.5f, 0.0f), reds(target))
+
+        // values that change between executions: the style's own, the group's, the pass's and the block's
+        style.parameter("color", Vector4(0.75, 0.0, 0.0, 1.0))
+        material.parameter("color", Vector4(0.125, 0.0, 0.0, 1.0))
+        blockColor = Vector4(0.0625, 0.0, 0.0, 1.0)
+        passScale = 2.0
+        pipeline.execute()
+        // the first draw's block sets the scale back to 1, the pass's 2 applies to the others
+        assertEquals(listOf(0.75f, 0.25f, 0.125f, 0.0f), reds(target))
+    }
+
+    @Test
+    fun `draws and passes are skipped and change their cull test and instance count`() {
+        val target = target()
+        val style = shadeStyle {
+            vertexTransform = "x_position.x += float(c_instance);"
+            fragmentTransform = "x_fill = vec4(1.0, 0.0, 0.0, 1.0);"
+        }
+        var visible = true
+        var instances = 2
+        var passEnabled = true
+        var cull = CullTestPass.ALWAYS
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels; enabled = passEnabled }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, instanceAttributes = listOf(instanceIndices), instanceCount = 1) {
+                    enabled = visible
+                    instanceCount = instances
+                    cullTestPass = cull
+                }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 1.0f, 0.0f, 0.0f), reds(target), "two instances")
+        instances = 3
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 1.0f, 1.0f, 0.0f), reds(target), "three instances")
+        // the quad is counter-clockwise, culling front faces culls it
+        cull = CullTestPass.BACK
+        pipeline.execute()
+        assertEquals(listOf(0.0f, 0.0f, 0.0f, 0.0f), reds(target), "culled")
+        cull = CullTestPass.ALWAYS
+        visible = false
+        pipeline.execute()
+        assertEquals(listOf(0.0f, 0.0f, 0.0f, 0.0f), reds(target), "skipped, the target is cleared")
+        visible = true
+        target.clearColor(0, ColorRGBa(0.5, 0.0, 0.0, 1.0))
+        passEnabled = false
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.5f, 0.5f), reds(target), "the pass is skipped, not cleared")
+    }
+
+    /** a per instance attribute the instanced draws need, the shader uses c_instance */
+    private val instanceIndices by lazy {
+        vertexBuffer(vertexFormat { attribute("unused", VertexElementType.FLOAT32) }, 4).apply {
+            put { repeat(4) { write(0.0f) } }
+        }
+    }
+
+    @Test
+    fun `parameter groups share their textures and values between draws`() {
+        val target = target()
+        val texture = colorBuffer(1, 1, 1.0, type = ColorType.FLOAT32).apply { fill(ColorRGBa(0.25, 0.0, 0.0, 1.0)) }
+        val other = colorBuffer(1, 1, 1.0, type = ColorType.FLOAT32).apply { fill(ColorRGBa(0.75, 0.0, 0.0, 1.0)) }
+        val style = shadeStyle {
+            fragmentTransform = "x_fill = vec4(texture(p_map, vec2(0.5)).rgb * p_scale, 1.0);"
+            parameter("map", texture)
+            parameter("scale", 1.0)
+        }
+        val material = parameterGroup { parameter("map", texture); parameter("scale", 2.0) }
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels }
+                for (x in 0 until 3) draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(x) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.5f, 0.0f), reds(target))
+        material.parameter("map", other)
+        pipeline.execute()
+        assertEquals(listOf(1.5f, 1.5f, 1.5f, 0.0f), reds(target))
+    }
+
+    @Test
+    fun `parameters a block set before and not now get the values of the group or the style back`() {
+        val target = target()
+        val style = style()
+        val material = parameterGroup { parameter("color", Vector4(0.25, 0.0, 0.0, 1.0)) }
+        var override = true
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(0); if (override) parameter("color", Vector4(0.5, 0.0, 0.0, 1.0)) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(1); if (override) parameter("color", Vector4(0.5, 0.0, 0.0, 1.0)) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.0f, 0.0f), reds(target))
+        override = false
+        pipeline.execute()
+        assertEquals(listOf(1.0f, 0.25f, 0.0f, 0.0f), reds(target), "the style's and the group's colors again")
+    }
+}

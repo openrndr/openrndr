@@ -137,9 +137,23 @@ class ObservableHashmap<K, V>(val b: MutableMap<K, V>, val onChange: () -> Unit)
  */
 @Suppress("unused")
 open class ShadeStyle(
-    override var parameterValues: MutableMap<String, Any> = mutableMapOf(),
+    parameterValues: MutableMap<String, Any> = mutableMapOf(),
     override var textureBaseIndex: Int = 2
 ) : StyleParameters, StyleBufferBindings, StyleImageBindings {
+    /**
+     * Counts the changes of the values of the parameters and buffers of this shade style. Drivers that keep the values
+     * of a style, such as for the draws of a [DrawPipeline], compare it to know when to read them again.
+     * @since 0.5.1
+     */
+    var valuesVersion = 0L
+        private set
+
+    override var parameterValues: MutableMap<String, Any> = ObservableHashmap(parameterValues) { valuesVersion++ }
+        set(value) {
+            field = ObservableHashmap(value) { valuesVersion++ }
+            valuesVersion++
+        }
+
     /**
      * Is the structure of this shade style changed since its shaders were generated?
      */
@@ -268,7 +282,11 @@ open class ShadeStyle(
             }
         }
 
-    override var bufferValues = mutableMapOf<String, Any>()
+    override var bufferValues: MutableMap<String, Any> = ObservableHashmap(mutableMapOf()) { valuesVersion++ }
+        set(value) {
+            field = ObservableHashmap(value) { valuesVersion++ }
+            valuesVersion++
+        }
     override val buffers = mutableMapOf<String, String>()
     override val bufferTypes = mutableMapOf<String, String>()
     override val bufferFlags = mutableMapOf<String, Set<BufferFlag>>()

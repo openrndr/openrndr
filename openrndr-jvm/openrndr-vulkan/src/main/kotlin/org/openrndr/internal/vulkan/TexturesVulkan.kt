@@ -70,12 +70,15 @@ class ColorBufferVulkan(
     override val sampledView: Long get() = image.view
 
     /** integer formats can only be sampled with nearest filtering */
+    private var cachedSamplerKey: SamplerKey? = null
+
+    /** made again when the filters, wrap modes or anisotropy change, draws compare it by identity first */
     override val samplerKey: SamplerKey
-        get() = if (type.colorSampling == ColorSampling.NORMALIZED) {
+        get() = cachedSamplerKey ?: (if (type.colorSampling == ColorSampling.NORMALIZED) {
             SamplerKey(filterMin, filterMag, wrapU, wrapV, anisotropy.toFloat(), levels)
         } else {
             SamplerKey(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST, wrapU, wrapV, 1.0f, levels)
-        }
+        }).also { cachedSamplerKey = it }
 
     override fun writeBuffer(
         sourceBuffer: ByteBuffer,
@@ -265,11 +268,16 @@ class ColorBufferVulkan(
     }
 
     override var wrapU = WrapMode.CLAMP_TO_EDGE
+        set(value) { field = value; cachedSamplerKey = null }
     override var wrapV = WrapMode.CLAMP_TO_EDGE
+        set(value) { field = value; cachedSamplerKey = null }
     override var flipV = false
     override var filterMin = MinifyingFilter.LINEAR
+        set(value) { field = value; cachedSamplerKey = null }
     override var filterMag = MagnifyingFilter.LINEAR
+        set(value) { field = value; cachedSamplerKey = null }
     override var anisotropy = 0.0
+        set(value) { field = value; cachedSamplerKey = null }
 
     override fun filter(filterMin: MinifyingFilter, filterMag: MagnifyingFilter) {
         this.filterMin = filterMin

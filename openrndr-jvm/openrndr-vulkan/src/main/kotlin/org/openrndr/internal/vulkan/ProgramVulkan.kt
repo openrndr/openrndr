@@ -77,6 +77,15 @@ class ProgramVulkan(
         .filter { it.kind == DescriptorKind.UNIFORM_BUFFER }
         .sortedBy { it.binding }
 
+    /**
+     * The descriptor set of the last draw or dispatch of the program and what it was written for, see
+     * [DriverVulkan.descriptorSet]: draws in a row that bind the same resources in the same submission use it without
+     * making a key, also when they are draws of different shaders of the program, as those of draw pipelines
+     */
+    internal var lastSet = 0L
+    internal var lastSetSubmission = -1L
+    internal var lastSetResources: Array<Any?> = emptyArray()
+
     /** the vertex layouts of the program by the formats of the vertex and instance buffers it is drawn with */
     internal val vertexLayouts = HashMap<VertexFormatsKey, Pair<List<VertexBindingKey>, List<VertexAttributeKey>>>()
 
@@ -281,7 +290,7 @@ class UniformBlockValues(val block: UniformBlockReflection) {
      * Writes [count] elements of an array, each [stride] bytes from the one before, with [write] that is given the
      * offset and index of the element. Elements that don't fit in the member are skipped, as OpenGL ignores them.
      */
-    fun setArray(name: String, count: Int, stride: Int, write: (offset: Int, index: Int) -> Unit) {
+    inline fun setArray(name: String, count: Int, stride: Int, write: (offset: Int, index: Int) -> Unit) {
         val member = block.members[name] ?: return
         for (i in 0 until count) {
             val offset = member.offset + i * stride
