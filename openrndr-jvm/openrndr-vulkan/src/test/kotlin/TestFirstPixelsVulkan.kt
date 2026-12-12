@@ -43,10 +43,10 @@ class TestFirstPixelsVulkan {
                 val pixels = draw(device, compiler)
                 fun pixel(x: Int, y: Int) = IntArray(4) { pixels[(y * width + x) * 4 + it].toInt() and 0xff }
 
-                // the triangle covers the top half: y = 1 in clip space is the first row, as in OpenGL's
-                // convention that y points up, the viewport is flipped for it
-                val top = pixel(width / 2, height / 4)
-                val bottom = pixel(width / 2, height * 3 / 4)
+                // the triangle covers the top half of clip space, which is the second half of the rows: as in
+                // OpenGL the bottom row comes first
+                val top = pixel(width / 2, height * 3 / 4)
+                val bottom = pixel(width / 2, height / 4)
                 val expected = intArrayOf(255, 128, 64, 255)
                 assertTrue(top.indices.all { abs(top[it] - expected[it]) <= 1 }, "top ${top.toList()}")
                 assertTrue(bottom.contentEquals(intArrayOf(0, 0, 0, 255)), "bottom ${bottom.toList()}")
@@ -59,8 +59,13 @@ class TestFirstPixelsVulkan {
         val layout = program.layout
         val format = VK_FORMAT_R8G8B8A8_UNORM
         val pipeline = createGraphicsPipeline(
-            device, program,
-            PipelineDescription(format, 8, listOf(Triple(layout.vertexInputs.getValue("a_position"), VK_FORMAT_R32G32_SFLOAT, 0)))
+            device, PipelineKey(
+                program,
+                listOf(VertexBindingKey(0, 8, false)),
+                listOf(VertexAttributeKey(layout.vertexInputs.getValue("a_position"), 0, VK_FORMAT_R32G32_SFLOAT, 0)),
+                VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
+                listOf(format)
+            )
         )
         val image = VulkanImage(device, width, height, format, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT or VK_IMAGE_USAGE_TRANSFER_SRC_BIT)
 
@@ -147,9 +152,8 @@ class TestFirstPixelsVulkan {
                     vkCmdBeginRendering(cmd, renderingInfo)
 
                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
-                    // a negative height flips the viewport, so that y points up as in OpenGL
                     val viewport = VkViewport.calloc(1, s)
-                    viewport[0].x(0f).y(height.toFloat()).width(width.toFloat()).height(-height.toFloat())
+                    viewport[0].x(0f).y(0f).width(width.toFloat()).height(height.toFloat())
                         .minDepth(0f).maxDepth(1f)
                     vkCmdSetViewport(cmd, 0, viewport)
                     val scissor = VkRect2D.calloc(1, s)

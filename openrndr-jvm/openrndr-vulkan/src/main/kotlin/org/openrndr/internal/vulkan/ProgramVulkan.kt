@@ -6,6 +6,10 @@ import org.lwjgl.vulkan.VK10.*
 import org.lwjgl.vulkan.VK13.*
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.ShaderType
+import org.openrndr.math.IntVector2
+import org.openrndr.math.IntVector3
+import org.openrndr.math.IntVector4
+import org.openrndr.math.Matrix33
 import org.openrndr.math.Matrix44
 import org.openrndr.math.Vector2
 import org.openrndr.math.Vector3
@@ -153,99 +157,46 @@ class UniformBlockValues(val block: UniformBlockReflection) {
         }
     }
 
+    fun set(name: String, value: IntVector2) {
+        offset(name)?.let { buffer.putInt(it, value.x).putInt(it + 4, value.y) }
+    }
+
+    fun set(name: String, value: IntVector3) {
+        offset(name)?.let { buffer.putInt(it, value.x).putInt(it + 4, value.y).putInt(it + 8, value.z) }
+    }
+
+    fun set(name: String, value: IntVector4) {
+        offset(name)?.let { buffer.putInt(it, value.x).putInt(it + 4, value.y).putInt(it + 8, value.z).putInt(it + 12, value.w) }
+    }
+
+    /** a mat3 is 3 columns of vec3, each padded to a vec4 */
+    fun set(name: String, value: Matrix33) {
+        offset(name)?.let {
+            with(value) {
+                val columns = arrayOf(
+                    doubleArrayOf(c0r0, c0r1, c0r2), doubleArrayOf(c1r0, c1r1, c1r2), doubleArrayOf(c2r0, c2r1, c2r2)
+                )
+                for (c in 0 until 3) for (r in 0 until 3) buffer.putFloat(it + c * 16 + r * 4, columns[c][r].toFloat())
+            }
+        }
+    }
+
+    /**
+     * Writes [count] elements of an array, each [stride] bytes from the one before, with [write] that is given the
+     * offset and index of the element. Elements that don't fit in the member are skipped, as OpenGL ignores them.
+     */
+    fun setArray(name: String, count: Int, stride: Int, write: (offset: Int, index: Int) -> Unit) {
+        val member = block.members[name] ?: return
+        for (i in 0 until count) {
+            val offset = member.offset + i * stride
+            if (offset + 4 > member.offset + member.size) break
+            write(offset, i)
+        }
+    }
+
     /** copies the values to [target] at [offset] */
     fun copyTo(target: ByteBuffer, offset: Int = 0) {
         val source = buffer.duplicate().clear()
         target.duplicate().position(offset).put(source)
-    }
-}
-
-/** the color format, vertex layout and primitive a graphics pipeline is made for */
-class PipelineDescription(
-    val colorFormat: Int,
-    val vertexStride: Int,
-    /** the attributes of binding 0 by location: format and offset */
-    val attributes: List<Triple<Int, Int, Int>>,
-    val topology: Int = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST
-)
-
-/**
- * Makes a graphics pipeline of [program] for dynamic rendering to one color attachment, with no blending, depth or
- * culling. The viewport and scissor are dynamic.
- */
-fun createGraphicsPipeline(device: VulkanDevice, program: ProgramVulkan, description: PipelineDescription): Long {
-    stackPush().use { stack ->
-        val stages = VkPipelineShaderStageCreateInfo.calloc(program.modules.size, stack)
-        program.modules.entries.forEachIndexed { i, (type, module) ->
-            stages[i]
-                .sType(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO)
-                .stage(type.stageBit)
-                .module(module)
-                .pName(stack.UTF8("main"))
-        }
-
-        val bindings = VkVertexInputBindingDescription.calloc(1, stack)
-        bindings[0].binding(0).stride(description.vertexStride).inputRate(VK_VERTEX_INPUT_RATE_VERTEX)
-        val attributes = VkVertexInputAttributeDescription.calloc(description.attributes.size, stack)
-        description.attributes.forEachIndexed { i, (location, format, offset) ->
-            attributes[i].location(location).binding(0).format(format).offset(offset)
-        }
-        val vertexInput = VkPipelineVertexInputStateCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO)
-            .pVertexBindingDescriptions(bindings)
-            .pVertexAttributeDescriptions(attributes)
-
-        val inputAssembly = VkPipelineInputAssemblyStateCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO)
-            .topology(description.topology)
-
-        val viewportState = VkPipelineViewportStateCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO)
-            .viewportCount(1)
-            .scissorCount(1)
-
-        val rasterization = VkPipelineRasterizationStateCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO)
-            .polygonMode(VK_POLYGON_MODE_FILL)
-            .cullMode(VK_CULL_MODE_NONE)
-            .frontFace(VK_FRONT_FACE_COUNTER_CLOCKWISE)
-            .lineWidth(1.0f)
-
-        val multisample = VkPipelineMultisampleStateCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO)
-            .rasterizationSamples(VK_SAMPLE_COUNT_1_BIT)
-
-        val blendAttachments = VkPipelineColorBlendAttachmentState.calloc(1, stack)
-        blendAttachments[0].colorWriteMask(
-            VK_COLOR_COMPONENT_R_BIT or VK_COLOR_COMPONENT_G_BIT or VK_COLOR_COMPONENT_B_BIT or VK_COLOR_COMPONENT_A_BIT
-        )
-        val colorBlend = VkPipelineColorBlendStateCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO)
-            .pAttachments(blendAttachments)
-
-        val dynamicState = VkPipelineDynamicStateCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO)
-            .pDynamicStates(stack.ints(VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR))
-
-        val rendering = VkPipelineRenderingCreateInfo.calloc(stack)
-            .sType(VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO)
-            .colorAttachmentCount(1)
-            .pColorAttachmentFormats(stack.ints(description.colorFormat))
-
-        val pipelineInfo = VkGraphicsPipelineCreateInfo.calloc(1, stack)
-            .sType(VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO)
-            .pNext(rendering.address())
-            .pStages(stages)
-            .pVertexInputState(vertexInput)
-            .pInputAssemblyState(inputAssembly)
-            .pViewportState(viewportState)
-            .pRasterizationState(rasterization)
-            .pMultisampleState(multisample)
-            .pColorBlendState(colorBlend)
-            .pDynamicState(dynamicState)
-            .layout(program.pipelineLayout)
-        val pPipeline = stack.mallocLong(1)
-        check(vkCreateGraphicsPipelines(device.device, VK_NULL_HANDLE, pipelineInfo, null, pPipeline), "vkCreateGraphicsPipelines")
-        return pPipeline.get(0)
     }
 }
