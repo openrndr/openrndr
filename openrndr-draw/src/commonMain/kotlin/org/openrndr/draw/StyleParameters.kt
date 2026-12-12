@@ -160,6 +160,25 @@ class Parameter<R : Any>(
     }
 }
 
+// the shade style types of the parameters, worked out once instead of for each parameter that is set
+private val TYPE_BOOLEAN = shadeStyleType<Boolean>()
+private val TYPE_BOOLEAN_VECTOR2 = shadeStyleType<BooleanVector2>()
+private val TYPE_BOOLEAN_VECTOR3 = shadeStyleType<BooleanVector3>()
+private val TYPE_BOOLEAN_VECTOR4 = shadeStyleType<BooleanVector4>()
+private val TYPE_COLOR_RGBA = shadeStyleType<ColorRGBa>()
+private val TYPE_DEPTH_BUFFER = shadeStyleType<DepthBuffer>()
+private val TYPE_DOUBLE = shadeStyleType<Double>()
+private val TYPE_FLOAT = shadeStyleType<Float>()
+private val TYPE_INT = shadeStyleType<Int>()
+private val TYPE_INT_VECTOR2 = shadeStyleType<IntVector2>()
+private val TYPE_INT_VECTOR3 = shadeStyleType<IntVector3>()
+private val TYPE_INT_VECTOR4 = shadeStyleType<IntVector4>()
+private val TYPE_MATRIX33 = shadeStyleType<Matrix33>()
+private val TYPE_MATRIX44 = shadeStyleType<Matrix44>()
+private val TYPE_VECTOR2 = shadeStyleType<Vector2>()
+private val TYPE_VECTOR3 = shadeStyleType<Vector3>()
+private val TYPE_VECTOR4 = shadeStyleType<Vector4>()
+
 /**
  * An interface designed to handle and manage shader style parameters. It provides functionality
  * for associating named parameters with various data types and maintaining type information.
@@ -192,112 +211,112 @@ interface StyleParameters {
 
     fun parameter(name: String, value: Boolean) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Boolean>()
+        parameterTypes[name] = TYPE_BOOLEAN
     }
 
     fun parameter(name: String, value: Int) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Int>()
+        parameterTypes[name] = TYPE_INT
     }
 
     fun parameter(name: String, value: Matrix33) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Matrix33>()
+        parameterTypes[name] = TYPE_MATRIX33
     }
 
     fun parameter(name: String, value: Matrix44) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Matrix44>()
+        parameterTypes[name] = TYPE_MATRIX44
     }
 
     fun parameter(name: String, value: Array<Matrix33>) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<Matrix33>(), ",", value.size)
+        setArrayType(name, TYPE_MATRIX33, ",", value.size)
     }
 
     fun parameter(name: String, value: Array<Matrix44>) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<Matrix44>(), ",", value.size)
+        setArrayType(name, TYPE_MATRIX44, ",", value.size)
     }
 
     fun parameter(name: String, value: Array<Vector2>) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<Vector2>(), ",", value.size)
+        setArrayType(name, TYPE_VECTOR2, ",", value.size)
     }
 
     fun parameter(name: String, value: Array<Vector3>) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<Vector3>(), ",", value.size)
+        setArrayType(name, TYPE_VECTOR3, ",", value.size)
     }
 
     fun parameter(name: String, value: Array<Vector4>) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<Vector4>(), ",", value.size)
+        setArrayType(name, TYPE_VECTOR4, ",", value.size)
     }
 
     fun parameter(name: String, value: Array<ColorRGBa>) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<ColorRGBa>(), ",", value.size)
+        setArrayType(name, TYPE_COLOR_RGBA, ",", value.size)
     }
 
     fun parameter(name: String, value: Float) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Float>()
+        parameterTypes[name] = TYPE_FLOAT
     }
 
     fun parameter(name: String, value: Double) {
         parameterValues[name] = value.toFloat()
-        parameterTypes[name] = shadeStyleType<Float>()
+        parameterTypes[name] = TYPE_FLOAT
     }
 
     fun parameter(name: String, value: Vector2) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Vector2>()
+        parameterTypes[name] = TYPE_VECTOR2
     }
 
     fun parameter(name: String, value: Vector3) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Vector3>()
+        parameterTypes[name] = TYPE_VECTOR3
     }
 
     fun parameter(name: String, value: Vector4) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<Vector4>()
+        parameterTypes[name] = TYPE_VECTOR4
     }
 
     fun parameter(name: String, value: IntVector2) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<IntVector2>()
+        parameterTypes[name] = TYPE_INT_VECTOR2
     }
 
     fun parameter(name: String, value: IntVector3) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<IntVector3>()
+        parameterTypes[name] = TYPE_INT_VECTOR3
     }
 
     fun parameter(name: String, value: IntVector4) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<IntVector4>()
+        parameterTypes[name] = TYPE_INT_VECTOR4
     }
 
     fun parameter(name: String, value: BooleanVector2) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<BooleanVector2>()
+        parameterTypes[name] = TYPE_BOOLEAN_VECTOR2
     }
 
     fun parameter(name: String, value: BooleanVector3) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<BooleanVector3>()
+        parameterTypes[name] = TYPE_BOOLEAN_VECTOR3
     }
 
     fun parameter(name: String, value: BooleanVector4) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<BooleanVector4>()
+        parameterTypes[name] = TYPE_BOOLEAN_VECTOR4
     }
 
     fun parameter(name: String, value: ColorRGBa) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<ColorRGBa>()
+        parameterTypes[name] = TYPE_COLOR_RGBA
     }
 
     /**
@@ -330,7 +349,7 @@ interface StyleParameters {
 
     fun parameter(name: String, value: DepthBuffer) {
         parameterValues[name] = value
-        parameterTypes[name] = shadeStyleType<DepthBuffer>()
+        parameterTypes[name] = TYPE_DEPTH_BUFFER
     }
 
     fun parameter(name: String, value: ArrayTexture) {
@@ -344,12 +363,12 @@ interface StyleParameters {
 
     fun parameter(name: String, value: IntArray) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<Int>(), ", ", value.size)
+        setArrayType(name, TYPE_INT, ", ", value.size)
     }
 
     fun parameter(name: String, value: DoubleArray) {
         parameterValues[name] = value
-        setArrayType(name, shadeStyleType<Double>(), ", ", value.size)
+        setArrayType(name, TYPE_DOUBLE, ", ", value.size)
     }
 
     fun parameter(name: String, value: ArrayCubemap) {
