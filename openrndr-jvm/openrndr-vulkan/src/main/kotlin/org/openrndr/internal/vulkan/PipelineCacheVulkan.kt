@@ -146,7 +146,9 @@ fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
             .sType(VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO)
             .polygonMode(VK_POLYGON_MODE_FILL)
             .cullMode(cullMode(key.cullTestPass))
-            .frontFace(VK_FRONT_FACE_COUNTER_CLOCKWISE)
+            // the area of triangles has the opposite sign in Vulkan, whose framebuffer y points down: with clip space
+            // mapped to pixels as in OpenGL, the counter-clockwise front faces of OpenGL are clockwise in Vulkan
+            .frontFace(VK_FRONT_FACE_CLOCKWISE)
             .lineWidth(1.0f)
 
         val multisample = VkPipelineMultisampleStateCreateInfo.calloc(stack)
