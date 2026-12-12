@@ -114,7 +114,11 @@ internal class TimestampsVulkan(private val device: VulkanDevice, private val re
     }
 
     companion object {
-        const val QUERY_PAIRS = 4096
+        /**
+         * MoltenVK keeps the timestamps of a pool in a Metal counter sample buffer, of at most 32 KiB: 4096 timestamps.
+         * Larger pools are emulated, with timestamps of the CPU.
+         */
+        const val QUERY_PAIRS = 2048
     }
 }
 
