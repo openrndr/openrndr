@@ -44,7 +44,8 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         var indexOffset = 0L
         val stream = VulkanBuffer(
             device, STREAM_SIZE,
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or
+                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             HostAccess.SEQUENTIAL_WRITE
         )
         var streamOffset = 0L
@@ -357,6 +358,37 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         slots.forEach { it.destroy() }
     }
 }
+
+/**
+ * Records a barrier between all memory accesses in [srcStage] of [srcAccess] before it and those in [dstStage] of
+ * [dstAccess] after it, for buffers. Stages and accesses are those of synchronization2.
+ */
+fun memoryBarrier(commandBuffer: VkCommandBuffer, srcStage: Long, srcAccess: Long, dstStage: Long, dstAccess: Long) {
+    stackPush().use { stack ->
+        val barrier = VkMemoryBarrier2.calloc(1, stack)
+            .sType(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2)
+            .srcStageMask(srcStage).srcAccessMask(srcAccess)
+            .dstStageMask(dstStage).dstAccessMask(dstAccess)
+        vkCmdPipelineBarrier2(
+            commandBuffer,
+            VkDependencyInfo.calloc(stack).sType(VK_STRUCTURE_TYPE_DEPENDENCY_INFO).pMemoryBarriers(barrier)
+        )
+    }
+}
+
+/** the work before a transfer of a buffer, which may read or write it in any stage */
+internal fun beforeTransfer(commandBuffer: VkCommandBuffer, write: Boolean) = memoryBarrier(
+    commandBuffer,
+    VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT,
+    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, if (write) VK_ACCESS_2_TRANSFER_WRITE_BIT or VK_ACCESS_2_TRANSFER_READ_BIT else VK_ACCESS_2_TRANSFER_READ_BIT
+)
+
+/** the work after a transfer to a buffer, which may read or write it in any stage */
+internal fun afterTransfer(commandBuffer: VkCommandBuffer) = memoryBarrier(
+    commandBuffer,
+    VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+    VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_READ_BIT or VK_ACCESS_2_MEMORY_WRITE_BIT
+)
 
 /** the stages and accesses of the work that uses an image in [layout], for the barriers between layouts */
 private fun layoutAccess(layout: Int): Pair<Long, Long> = when (layout) {
