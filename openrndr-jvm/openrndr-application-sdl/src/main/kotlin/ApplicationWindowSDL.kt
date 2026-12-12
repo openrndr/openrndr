@@ -45,7 +45,8 @@ internal fun destroySystemCursors() {
 class ApplicationWindowSDL(
     val application: ApplicationSDL,
     window: Long,
-    var glContext: Long,
+    /** what the window is drawn to and presented with, see [GraphicsSDL] */
+    val surface: WindowSurfaceSDL,
     windowTitle: String,
     override var windowResizable: Boolean,
     override var windowMultisample: WindowMultisample,
@@ -177,8 +178,6 @@ class ApplicationWindowSDL(
      */
     internal var pacing = false
 
-    /** The pacing the swap interval of the context was set for, null before it was set */
-    private var swapIntervalPacing: Boolean? = null
 
     /** Was the window drawn and not presented yet? */
     internal var presentPending = false
@@ -345,7 +344,7 @@ class ApplicationWindowSDL(
         this.windowTitle = windowTitle
     }
 
-    val defaultRenderTarget by lazy { ProgramRenderTargetGL3(program) }
+    val defaultRenderTarget get() = surface.defaultRenderTarget
     override fun destroy() {
         logger.debug { "Destroying window $window" }
         if (windowHitTest != null) {
@@ -358,16 +357,7 @@ class ApplicationWindowSDL(
             extension.shutdown(program)
         }
         program.ended.trigger(ProgramEvent(ProgramEventType.ENDED))
-        // the context of another window may be current, it is made current again after this context is destroyed
-        val previousWindow = SDL_GL_GetCurrentWindow()
-        val previousContext = SDL_GL_GetCurrentContext()
-        // the driver keys its state by GL context, it deletes the VAOs of the context when it is current
-        SDL_GL_MakeCurrent(window, glContext)
-        Driver.instance.destroyContext(glContext)
-        SDL_GL_DestroyContext(glContext)
-        if (previousContext != NULL && previousContext != glContext && previousWindow != window) {
-            SDL_GL_MakeCurrent(previousWindow, previousContext)
-        }
+        surface.destroy()
 
         application.windowsById.remove(SDL_GetWindowID(window))
         application.windows.remove(this)
@@ -377,12 +367,12 @@ class ApplicationWindowSDL(
 
     internal fun setupSizes() {
         val (width, height) = updateProgramSize()
-        glViewport(0, 0, width, height)
+        surface.resize(width, height)
     }
 
     /**
-     * Sets the content scale and the size of the program from the size of the window in pixels, without touching the
-     * OpenGL context, which may belong to another window
+     * Sets the content scale and the size of the program from the size of the window in pixels, without touching its
+     * surface, the OpenGL context of another window may be current
      * @return the size of the window in pixels
      */
     internal fun updateProgramSize(): Pair<Int, Int> {
@@ -459,14 +449,8 @@ class ApplicationWindowSDL(
             return false
 
         Program.active = program
-        SDL_GL_MakeCurrent(window, glContext)
-        // binding the target every frame would grow the stack of bound targets, it is bound once and made current
-        // again in the frames after that
-        if (RenderTarget.active !== defaultRenderTarget) {
-            defaultRenderTarget.bind()
-        } else {
-            defaultRenderTarget.bindTarget()
-        }
+        surface.makeCurrent()
+        surface.bindDefaultTarget()
 
         setupSizes()
         deliverEvents()
@@ -503,22 +487,15 @@ class ApplicationWindowSDL(
     }
 
     /**
-     * Presents the window when it was drawn by [update] and not presented yet. The swap interval of its context
-     * follows [pacing].
+     * Presents the window when it was drawn by [update] and not presented yet. It waits for a vertical blank when it
+     * [pacing]s the loop.
      */
     internal fun present() {
         if (!presentPending || destroyed) {
             return
         }
         presentPending = false
-        // swapping and the swap interval act on the current context
-        SDL_GL_MakeCurrent(window, glContext)
-        val waits = pacing && vsync
-        if (swapIntervalPacing != waits) {
-            setSwapInterval(window, waits)
-            swapIntervalPacing = waits
-        }
-        SDL_GL_SwapWindow(window)
+        surface.present(pacing && vsync)
         if (!shown) {
             show()
         }
@@ -536,7 +513,7 @@ class ApplicationWindowSDL(
      */
     internal fun showBeforeSetup() {
         program.drawer.clear(ColorRGBa.BLACK)
-        SDL_GL_SwapWindow(window)
+        surface.present(false)
         show()
     }
 
@@ -553,11 +530,9 @@ class ApplicationWindowSDL(
         SDL_SyncWindow(window)
     }
 
+    /** destroys the OpenGL context of the window and makes a new one, only for windows drawn with OpenGL */
     fun recreateContext() {
-        SDL_GL_MakeCurrent(window, glContext)
-        SDL_GL_DestroyContext(glContext)
-        glContext = SDL_GL_CreateContext(window)
-        require(glContext != 0L) { "Failed to create OpenGL context. ${SDL_GetError()}" }
+        (surface as? WindowSurfaceSDLGL ?: error("the window is not drawn with OpenGL")).recreateContext()
     }
 }
 
@@ -568,44 +543,10 @@ fun createApplicationWindowSDL(
     drawer: Drawer?
 ): ApplicationWindowSDL {
 
-    SDL_GL_ResetAttributes()
-    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1)
-    SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1)
-
-    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24)
-    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8)
-    // windows are created while the primary context is current, sharing with it puts all window contexts in one
-    // share group so a Drawer and resources can be used in all windows, VAOs are kept per context by the driver
-    SDL_GL_SetAttribute(SDL_GL_SHARE_WITH_CURRENT_CONTEXT, 1)
-    SDL_GL_SetAttribute(SDL_GL_FRAMEBUFFER_SRGB_CAPABLE, 1)
-
-    if (configuration.hdr) {
-        SDL_GL_SetAttribute(SDL_GL_FLOATBUFFERS, 1)
-        SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 16)
-        SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 16)
-        SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 16)
-        SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 16)
-    }
-    // the EGL surface may be created with the window or with the context, keep this until both exist
-    val scrgbCallback = if (configuration.hdr && DriverGL3Configuration.driverType == DriverTypeGL.GLES) {
-        installScrgbLinearEglSurface()
-    } else {
-        null
-    }
-
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, Driver.glVersion.majorVersion)
-    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, Driver.glVersion.minorVersion)
-
-    if (DriverGL3Configuration.driverType == DriverTypeGL.GLES) {
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES)
-    } else {
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG)
-        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE)
-    }
-
+    val graphics = GraphicsSDL.instance
     val props = SDL_CreateProperties()
 
-    SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_OPENGL_BOOLEAN, true)
+    graphics.configureWindow(props, configuration)
     SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true)
 
     if (configuration.fullscreen == Fullscreen.DISABLED) {
@@ -642,8 +583,6 @@ fun createApplicationWindowSDL(
         Fullscreen.SET_DISPLAY_MODE -> TODO("not yet implemented")
     }
 
-    setMultisampleAttributes(configuration.multisample)
-
     var positionX: Long = SDL_WINDOWPOS_CENTERED_DISPLAY(0).toLong()
     var positionY: Long = SDL_WINDOWPOS_CENTERED_DISPLAY(0).toLong()
     var displayX = 0L
@@ -678,11 +617,7 @@ fun createApplicationWindowSDL(
 
     var window = SDL_CreateWindowWithProperties(props)
 
-    // the primary context is current, it tells how many samples the renderer supports
-    require(window != 0L) {
-        windowCreationFailedMessage("window", SDL_GetError(), configuration.multisample, currentMaxSamples(), configuration)
-    }
-    val glContext: Long
+    require(window != 0L) { graphics.creationFailedMessage("window", SDL_GetError(), configuration) }
 
 
     if (configuration.fullscreen == Fullscreen.DISABLED) {
@@ -714,39 +649,7 @@ fun createApplicationWindowSDL(
     }
     SDL_DestroyProperties(props)
 
-    glContext = SDL_GL_CreateContext(window)
-    scrgbCallback?.let { uninstallScrgbLinearEglSurface(it) }
-    require(glContext != 0L) {
-        windowCreationFailedMessage(
-            "OpenGL context", SDL_GetError(), configuration.multisample, currentMaxSamples(), configuration
-        )
-    }
-
-    if (configuration.hdr) {
-        if (!isDefaultFramebufferFloat()) {
-            logger.warn { "HDR requested but the window framebuffer is not floating point, output is limited to SDR" }
-        } else if (Platform.type == PlatformType.MAC && DriverGL3Configuration.driverType == DriverTypeGL.GL
-            && !enableExtendedDynamicRangeMac(window)) {
-            // with OpenGL ES the (ANGLE) EGL surface enables extended dynamic range for the scRGB colorspace
-            logger.warn { "HDR requested but extended dynamic range could not be enabled, output is limited to SDR" }
-        } else {
-            logger.info { "Created HDR window, display HDR enabled: ${SDL_GetBooleanProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, false)}" }
-        }
-    }
-
-//    if (!SDL_SetWindowSurfaceVSync(window, 1)) {
-//        logger.warn { "Failed to set vsync for window $window: ${SDL_GetError()}" }
-//    }
-
-    // the default swap interval differs per platform, windows do not wait for vertical blanks until they pace the
-    // loop, see ApplicationWindowSDL.pacing
-    setSwapInterval(window, false)
-
-//    if (!SDL_SetWindowSurfaceVSync(window, if (configuration.vsync) -1 else 0)) {
-//        if (!SDL_SetWindowSurfaceVSync(window, if (configuration.vsync) 1 else 0)) {
-//            logger.warn { "Failed to set vsync for window $window: ${SDL_GetError()}" }
-//        }
-//    }
+    val surface = graphics.createSurface(window, configuration, program)
 
     if (configuration.hideMouseCursor) {
         if (!SDL_HideCursor()) {
@@ -772,7 +675,7 @@ fun createApplicationWindowSDL(
     return ApplicationWindowSDL(
         application,
         window,
-        glContext,
+        surface,
         configuration.title,
         configuration.resizable,
         configuration.multisample,
@@ -782,28 +685,6 @@ fun createApplicationWindowSDL(
         drawer,
         vsync = configuration.vsync
     )
-}
-
-/** Is adaptive vsync supported? Set to false when it could not be set, it is not tried again */
-private var adaptiveVsyncSupported = true
-
-/**
- * Sets the swap interval of the current context, adaptive vsync when [vsync] is true and it is supported
- */
-private fun setSwapInterval(window: Long, vsync: Boolean) {
-    if (vsync) {
-        if (!adaptiveVsyncSupported || !SDL_GL_SetSwapInterval(-1)) {
-            if (adaptiveVsyncSupported) {
-                logger.warn { "Failed to set adaptive vsync for window $window: ${SDL_GetError()}" }
-                adaptiveVsyncSupported = false
-            }
-            if (!SDL_GL_SetSwapInterval(1)) {
-                logger.warn { "Failed to set vsync for window $window: ${SDL_GetError()}" }
-            }
-        }
-    } else if (!SDL_GL_SetSwapInterval(0)) {
-        logger.warn { "Failed to disable vsync for window $window: ${SDL_GetError()}" }
-    }
 }
 
 /**
