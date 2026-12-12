@@ -65,6 +65,7 @@ dependencies {
     testImplementation(project(":openrndr-filter"))
     testImplementation(project(":openrndr-jvm:openrndr-fontdriver-freetype"))
     testImplementation(project(":openrndr-jvm:openrndr-textshapingdriver-harfbuzz"))
+    testImplementation(project(":openrndr-jvm:openrndr-imagedriver-stb"))
     implementation(libs.kotlin.coroutines)
     implementation(libs.lwjgl.core)
     implementation(libs.lwjgl.vulkan)

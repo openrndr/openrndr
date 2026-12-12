@@ -47,10 +47,6 @@ class ProgramVulkan(
     /** the bindings of storage images, in the order of [ProgramLayoutVulkan.bindings] */
     val storageImageBindings = layout.bindings.filter { it.kind == DescriptorKind.STORAGE_IMAGE }
 
-    /** the bindings draws and dispatches can't fill yet, using them throws */
-    val unsupportedBindings = layout.bindings.filter {
-        it.kind == DescriptorKind.UNIFORM_BUFFER && it.name != DEFAULT_UNIFORM_BLOCK
-    }
 
     /** the pipeline of a compute program, made once */
     val computePipeline: Long by lazy {
@@ -73,11 +69,13 @@ class ProgramVulkan(
     }
     private var computePipelineMade = false
 
-    /** the stages whose default uniform blocks are bound with dynamic offsets, in the order of their bindings */
-    val dynamicUniformStages: List<ShaderType> = layout.bindings
-        .filter { it.kind == DescriptorKind.UNIFORM_BUFFER && it.name == DEFAULT_UNIFORM_BLOCK }
+    /**
+     * The uniform blocks, the default blocks of the stages and the named blocks, which are bound with dynamic offsets,
+     * in the order of their bindings
+     */
+    val uniformBindings: List<DescriptorBinding> = layout.bindings
+        .filter { it.kind == DescriptorKind.UNIFORM_BUFFER }
         .sortedBy { it.binding }
-        .map { it.stages.single() }
 
     /** the vertex layouts of the program by the formats of the vertex and instance buffers it is drawn with */
     internal val vertexLayouts = HashMap<VertexFormatsKey, Pair<List<VertexBindingKey>, List<VertexAttributeKey>>>()

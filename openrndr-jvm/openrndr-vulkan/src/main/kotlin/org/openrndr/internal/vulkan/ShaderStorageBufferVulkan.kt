@@ -22,10 +22,7 @@ internal fun uploadToBuffer(driver: DriverVulkan, target: VulkanBuffer, offset: 
     val staging = region?.buffer ?: VulkanBuffer(driver.device, length.toLong(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, HostAccess.SEQUENTIAL_WRITE)
     val stagingOffset = region?.offset ?: 0L
     staging.mapped!!.duplicate().position(stagingOffset.toInt()).put(source.duplicate())
-    if (region == null) {
-        staging.flush()
-        driver.recorder.afterCompletion { staging.close() }
-    }
+    if (region == null) staging.flush()
     driver.transfer { cmd ->
         beforeTransfer(cmd, write = true)
         stackPush().use { stack ->
@@ -35,6 +32,8 @@ internal fun uploadToBuffer(driver: DriverVulkan, target: VulkanBuffer, offset: 
         }
         afterTransfer(cmd)
     }
+    // released after the submission that copies it, which is being recorded now
+    if (region == null) driver.recorder.afterCompletion { staging.close() }
 }
 
 /** copies [length] bytes from [offset] in [source] to [target] once the recorded work has written them, waits for the GPU */

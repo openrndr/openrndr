@@ -70,14 +70,39 @@ class VulkanBuffer(
     override fun close() = vmaDestroyBuffer(device.allocator, buffer, allocation)
 }
 
-/** a 2D image allocated with VMA on the device, with a view of all of it. [layout] is the layout it was last put in */
+/**
+ * A view of [image] that is rendered to or bound as a storage image: one level, of one layer or of [layerCount]
+ * layers, of [width] by [height] pixels
+ */
+data class ImageTarget(val image: VulkanImage, val view: Long, val width: Int, val height: Int, val layerCount: Int = 1)
+
+/** the kinds of images and the views shaders see them through */
+enum class ImageKind(val viewType: Int) {
+    TEXTURE_2D(VK_IMAGE_VIEW_TYPE_2D),
+    TEXTURE_2D_ARRAY(VK_IMAGE_VIEW_TYPE_2D_ARRAY),
+    CUBE(VK_IMAGE_VIEW_TYPE_CUBE),
+    CUBE_ARRAY(VK_IMAGE_VIEW_TYPE_CUBE_ARRAY),
+    TEXTURE_3D(VK_IMAGE_VIEW_TYPE_3D)
+}
+
+/**
+ * An image allocated with VMA on the device, with a view of all of it. Images have [levels] mip levels and [layers]
+ * array layers, six for each cube of cube images, or a [depth] of more than one for 3D images. [layout] is the layout
+ * all of its levels and layers were last put in.
+ */
 class VulkanImage(
     private val device: VulkanDevice,
     val width: Int,
     val height: Int,
     val format: Int,
     usage: Int,
-    val aspect: Int = VK_IMAGE_ASPECT_COLOR_BIT
+    val aspect: Int = VK_IMAGE_ASPECT_COLOR_BIT,
+    val levels: Int = 1,
+    val kind: ImageKind = ImageKind.TEXTURE_2D,
+    val layers: Int = 1,
+    val depth: Int = 1,
+    /** a `VK_SAMPLE_COUNT_*_BIT` */
+    val samples: Int = VK_SAMPLE_COUNT_1_BIT
 ) : AutoCloseable {
     val image: Long
     val view: Long
@@ -86,14 +111,21 @@ class VulkanImage(
 
     init {
         stackPush().use { stack ->
+            val flags = when (kind) {
+                ImageKind.CUBE, ImageKind.CUBE_ARRAY -> VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT
+                // the slices of 3D images are seen as layers of 2D images to draw to them
+                ImageKind.TEXTURE_3D -> if (device.has2DViewsOf3DImages) VK11.VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT else 0
+                else -> 0
+            }
             val imageInfo = VkImageCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO)
-                .imageType(VK_IMAGE_TYPE_2D)
+                .flags(flags)
+                .imageType(if (kind == ImageKind.TEXTURE_3D) VK_IMAGE_TYPE_3D else VK_IMAGE_TYPE_2D)
                 .format(format)
-                .extent { it.width(width).height(height).depth(1) }
-                .mipLevels(1)
-                .arrayLayers(1)
-                .samples(VK_SAMPLE_COUNT_1_BIT)
+                .extent { it.width(width).height(height).depth(depth) }
+                .mipLevels(levels)
+                .arrayLayers(layers)
+                .samples(samples)
                 .tiling(VK_IMAGE_TILING_OPTIMAL)
                 .usage(usage)
                 .sharingMode(VK_SHARING_MODE_EXCLUSIVE)
@@ -109,18 +141,74 @@ class VulkanImage(
         view = createView(aspect)
     }
 
-    /** makes a view of the [aspect] of all of the image, the caller destroys it */
-    fun createView(aspect: Int): Long {
+    /** the width of [level] */
+    fun levelWidth(level: Int) = (width shr level).coerceAtLeast(1)
+
+    /** the height of [level] */
+    fun levelHeight(level: Int) = (height shr level).coerceAtLeast(1)
+
+    /** the depth of [level], of 3D images */
+    fun levelDepth(level: Int) = (depth shr level).coerceAtLeast(1)
+
+    /**
+     * Makes a view of the [aspect] of [levelCount] levels from [baseLevel] and [layerCount] layers from [baseLayer],
+     * all of them by default, seen as [viewType]. The caller destroys it.
+     */
+    fun createView(
+        aspect: Int,
+        viewType: Int = kind.viewType,
+        baseLevel: Int = 0,
+        levelCount: Int = levels - baseLevel,
+        baseLayer: Int = 0,
+        layerCount: Int = layers - baseLayer
+    ): Long {
         stackPush().use { stack ->
             val viewInfo = VkImageViewCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO)
                 .image(image)
-                .viewType(VK_IMAGE_VIEW_TYPE_2D)
+                .viewType(viewType)
                 .format(format)
-                .subresourceRange { it.aspectMask(aspect).levelCount(1).layerCount(1) }
+                .subresourceRange {
+                    it.aspectMask(aspect).baseMipLevel(baseLevel).levelCount(levelCount)
+                        .baseArrayLayer(baseLayer).layerCount(layerCount)
+                }
             val pView = stack.mallocLong(1)
             check(vkCreateImageView(device.device, viewInfo, null, pView), "vkCreateImageView")
             return pView.get(0)
+        }
+    }
+
+    /** the views of single levels and layers made by [subresourceView], destroyed with the image */
+    private val subresourceViews = HashMap<Long, Long>()
+
+    /**
+     * A 2D view of [level] and [layer] of the [aspect] of the image, for rendering to them and for binding them as
+     * images, the layer of 3D images is a slice. It is made once and destroyed with the image.
+     */
+    fun subresourceView(level: Int, layer: Int, aspect: Int = this.aspect): Long {
+        if (level == 0 && layer == 0 && layers == 1 && levels == 1 && aspect == this.aspect && kind == ImageKind.TEXTURE_2D) {
+            return view
+        }
+        val key = (level.toLong() shl 40) or (layer.toLong() shl 8) or aspect.toLong()
+        return subresourceViews.getOrPut(key) {
+            createView(aspect, VK_IMAGE_VIEW_TYPE_2D, level, 1, layer, 1)
+        }
+    }
+
+    /**
+     * A view of [level] with all layers, seen as the kind of the image, or as a 2D array of all layers of cube images
+     * and of all slices of 3D images when [layered] is true. Made once and destroyed with the image.
+     */
+    fun levelView(level: Int, layered: Boolean = false, aspect: Int = this.aspect): Long {
+        if (level == 0 && levels == 1 && !layered && aspect == this.aspect) return view
+        val key = (1L shl 62) or (level.toLong() shl 40) or (if (layered) 1L shl 32 else 0L) or aspect.toLong()
+        return subresourceViews.getOrPut(key) {
+            when {
+                !layered -> createView(aspect, kind.viewType, level, 1)
+                // the slices of the level of a 3D image as layers
+                kind == ImageKind.TEXTURE_3D -> createView(aspect, VK_IMAGE_VIEW_TYPE_2D_ARRAY, level, 1, 0, levelDepth(level))
+                else -> createView(aspect, VK_IMAGE_VIEW_TYPE_2D_ARRAY, level, 1)
+            }
         }
     }
 
@@ -135,24 +223,45 @@ class VulkanImage(
         srcStage: Long, srcAccess: Long,
         dstStage: Long, dstAccess: Long
     ) {
+        transition(commandBuffer, layout, newLayout, srcStage, srcAccess, dstStage, dstAccess, 0, levels)
+        layout = newLayout
+    }
+
+    /**
+     * Records a barrier that puts [levelCount] levels from [baseLevel] of all layers from [oldLayout] in [newLayout],
+     * without changing [layout]. For work that puts levels in different layouts for a while, such as making mipmaps.
+     */
+    fun transition(
+        commandBuffer: VkCommandBuffer,
+        oldLayout: Int,
+        newLayout: Int,
+        srcStage: Long, srcAccess: Long,
+        dstStage: Long, dstAccess: Long,
+        baseLevel: Int,
+        levelCount: Int
+    ) {
         stackPush().use { stack ->
             val barrier = VkImageMemoryBarrier2.calloc(1, stack)
                 .sType(VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2)
                 .srcStageMask(srcStage).srcAccessMask(srcAccess)
                 .dstStageMask(dstStage).dstAccessMask(dstAccess)
-                .oldLayout(layout).newLayout(newLayout)
+                .oldLayout(oldLayout).newLayout(newLayout)
                 .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                 .image(image)
-                .subresourceRange { it.aspectMask(aspect).levelCount(1).layerCount(1) }
+                .subresourceRange {
+                    it.aspectMask(aspect).baseMipLevel(baseLevel).levelCount(levelCount)
+                        .baseArrayLayer(0).layerCount(layers)
+                }
             val dependency = VkDependencyInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
                 .pImageMemoryBarriers(barrier)
             vkCmdPipelineBarrier2(commandBuffer, dependency)
         }
-        layout = newLayout
     }
 
     override fun close() {
+        subresourceViews.values.forEach { vkDestroyImageView(device.device, it, null) }
+        subresourceViews.clear()
         vkDestroyImageView(device.device, view, null)
         vmaDestroyImage(device.allocator, image, allocation)
     }

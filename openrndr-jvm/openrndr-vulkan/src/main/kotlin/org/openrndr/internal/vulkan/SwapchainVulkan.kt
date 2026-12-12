@@ -24,7 +24,9 @@ class SwapchainVulkan(
     private val driver: DriverVulkan,
     val surface: Long,
     /** wait for vertical blanks, with FIFO presentation, or present right away */
-    private val vsync: Boolean
+    private val vsync: Boolean,
+    /** present half floats in extended linear sRGB, colors brighter than 1.0 brighter than SDR white */
+    private val hdr: Boolean = false
 ) : AutoCloseable {
     private val device = driver.device
     private var swapchain = VK_NULL_HANDLE
@@ -141,6 +143,13 @@ class SwapchainVulkan(
         val formats = VkSurfaceFormatKHR.malloc(count.get(0), stack)
         vkGetPhysicalDeviceSurfaceFormatsKHR(device.physicalDevice, surface, count, formats)
         val all = formats.map { it.format() to it.colorSpace() }
+        if (hdr) {
+            val extended = all.firstOrNull {
+                it.first == VK_FORMAT_R16G16B16A16_SFLOAT && it.second == EXTSwapchainColorspace.VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT
+            }
+            if (extended != null) return extended
+            logger.warn { "HDR was asked for but the surface can't present extended linear sRGB, output is limited to SDR" }
+        }
         return all.firstOrNull { it.first == VK_FORMAT_B8G8R8A8_SRGB && it.second == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR }
             ?: all.firstOrNull { it.first == VK_FORMAT_R8G8B8A8_SRGB && it.second == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR }
             ?: all.first()

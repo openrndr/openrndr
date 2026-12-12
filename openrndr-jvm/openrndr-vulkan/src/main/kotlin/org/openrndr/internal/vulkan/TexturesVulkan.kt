@@ -6,11 +6,17 @@ import org.lwjgl.vulkan.VK10.*
 import org.openrndr.color.ColorRGBa
 import org.openrndr.Program
 import org.openrndr.draw.*
+import org.openrndr.internal.ImageData
+import org.openrndr.internal.ImageDriver
 import org.openrndr.internal.ImageSaveConfiguration
+import org.openrndr.internal.glcommon.ColorBufferShadowGLCommon
+import org.openrndr.internal.glcommon.defaultCopyRectangles
 import org.openrndr.shape.IntRectangle
 import org.openrndr.utils.buffer.MPPBuffer
+import org.lwjgl.system.MemoryUtil
 import java.io.File
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * A color buffer of the Vulkan backend. Its rows are stored bottom row first, as in OpenGL: the driver maps clip space
@@ -28,33 +34,40 @@ class ColorBufferVulkan(
     override val session: Session?
 ) : ColorBuffer(), SampledTexture {
     init {
-        require(levels == 1) { "mipmapped color buffers are not supported by the Vulkan backend yet" }
-        require(multisample == BufferMultisample.Disabled) { "multisampled color buffers are not supported by the Vulkan backend yet" }
+        require(levels >= 1) { "color buffers have at least one level, $levels were asked for" }
+        require(levels == 1 || multisample == BufferMultisample.Disabled) { "multisampled color buffers have one level" }
+        require(!type.compressed || driver.device.hasCompressionBC) { "the Vulkan device has no images of $type" }
+        require(!type.compressed || multisample == BufferMultisample.Disabled) { "compressed color buffers have one sample" }
     }
 
-    /** can shaders read and write the color buffer as an image? Not every format can, sRGB formats can't */
-    val storage: Boolean = driver.device.supportsStorageImage(colorFormat(format, type))
+    /** the `VK_SAMPLE_COUNT_*_BIT` of the image, the device's count closest to [multisample] */
+    val samples = driver.device.sampleCount(multisample)
+    private val multisampled = samples != VK_SAMPLE_COUNT_1_BIT
+
+    /**
+     * can shaders read and write the color buffer as an image? Not every format can, sRGB formats can't, multisampled
+     * color buffers can't
+     */
+    val storage: Boolean = !multisampled && !type.compressed && driver.device.supportsStorageImage(colorFormat(format, type))
+
+    /** compressed color buffers are written and sampled, not drawn to */
+    private val compressed = type.compressed
 
     override val image = VulkanImage(
         driver.device, effectiveWidth, effectiveHeight, colorFormat(format, type),
-        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT or VK_IMAGE_USAGE_SAMPLED_BIT or
+        (if (compressed) 0 else VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) or VK_IMAGE_USAGE_SAMPLED_BIT or
                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT or
-                (if (storage) VK_IMAGE_USAGE_STORAGE_BIT else 0)
+                (if (storage) VK_IMAGE_USAGE_STORAGE_BIT else 0),
+        levels = levels,
+        samples = samples
     )
 
-    private val bytesPerPixel = format.componentCount * type.componentSize
+    /** the format the pixels are stored in, three components are stored as four */
+    private val stored = storedFormat(format, type)
+    private val bytesPerPixel = if (type.compressed) 0 else stored.componentCount * type.componentSize
     private var destroyed = false
 
     override val sampledView: Long get() = image.view
-
-    /**
-     * are pixels of [otherFormat] and [otherType] stored as the pixels of this color buffer? 8 bit sRGB and linear
-     * colors are the same bytes, which OpenGL reads and writes without conversion
-     */
-    private fun sameBytes(otherFormat: ColorFormat, otherType: ColorType): Boolean {
-        fun ColorType.bytes() = if (this == ColorType.UINT8_SRGB) ColorType.UINT8 else this
-        return otherFormat == format && otherType.bytes() == type.bytes()
-    }
 
     /** integer formats can only be sampled with nearest filtering */
     override val samplerKey: SamplerKey
@@ -74,27 +87,17 @@ class ColorBufferVulkan(
         width: Int,
         height: Int
     ) {
-        require(sameBytes(sourceFormat, sourceType)) {
-            "writing $sourceFormat $sourceType to a $format $type color buffer is not supported by the Vulkan backend yet"
+        requireLevel(level)
+        require(!multisampled) { "multisampled color buffers can't be written, draw to them or copy to them" }
+        if (compressed) {
+            require(sourceType == type) { "compressed color buffers of $type are written with pixels of $type" }
+            writeImage(driver, image, level, 0, 1, x, y, width, height, type.compressedSize(width, height), sourceBuffer)
+        } else {
+            // pixels of other formats and types are converted, as OpenGL converts them
+            val count = width * height
+            val data = toStored(sourceBuffer, sourceFormat, sourceType, count, stored, type)
+            writeImage(driver, image, level, 0, 1, x, y, width, height, count * bytesPerPixel, data)
         }
-        require(level == 0) { "color buffers of the Vulkan backend have one level" }
-        val size = width * height * bytesPerPixel
-        require(sourceBuffer.remaining() >= size) { "the buffer has ${sourceBuffer.remaining()} bytes, $size are needed" }
-        val staging = VulkanBuffer(driver.device, size.toLong(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, HostAccess.SEQUENTIAL_WRITE)
-        staging.mapped!!.put(sourceBuffer.duplicate().limit(sourceBuffer.position() + size))
-        staging.flush()
-        driver.transfer { cmd ->
-            image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-            stackPush().use { stack ->
-                val region = VkBufferImageCopy.calloc(1, stack)
-                region[0]
-                    .imageSubresource { it.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1) }
-                    .imageOffset { it.x(x).y(y) }
-                    .imageExtent { it.width(width).height(height).depth(1) }
-                vkCmdCopyBufferToImage(cmd, staging.buffer, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region)
-            }
-        }
-        driver.recorder.afterCompletion { staging.close() }
     }
 
     override fun write(
@@ -109,30 +112,31 @@ class ColorBufferVulkan(
     ) = writeBuffer(sourceBuffer.byteBuffer, sourceFormat, sourceType, level, x, y, width, height)
 
     override fun read(targetBuffer: ByteBuffer, targetFormat: ColorFormat, targetType: ColorType, level: Int) {
-        require(sameBytes(targetFormat, targetType)) {
-            "reading a $format $type color buffer as $targetFormat $targetType is not supported by the Vulkan backend yet"
-        }
-        require(level == 0) { "color buffers of the Vulkan backend have one level" }
-        val size = effectiveWidth * effectiveHeight * bytesPerPixel
-        VulkanBuffer(driver.device, size.toLong(), VK_BUFFER_USAGE_TRANSFER_DST_BIT, HostAccess.READ).use { readback ->
-            driver.transfer { cmd ->
-                image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
-                stackPush().use { stack ->
-                    val region = VkBufferImageCopy.calloc(1, stack)
-                    region[0]
-                        .imageSubresource { it.aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).layerCount(1) }
-                        .imageExtent { it.width(effectiveWidth).height(effectiveHeight).depth(1) }
-                    vkCmdCopyImageToBuffer(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback.buffer, region)
-                }
+        requireLevel(level)
+        if (multisampled) {
+            // multisampled images are read through a resolved copy
+            val resolved = resolvedCopy()
+            try {
+                resolved.read(targetBuffer, targetFormat, targetType, 0)
+            } finally {
+                resolved.destroy()
             }
-            driver.flush()
-            readback.invalidate()
-            targetBuffer.duplicate().put(readback.mapped!!.duplicate())
+            return
+        }
+        require(!compressed) { "compressed color buffers can't be read" }
+        if (sameBytes(stored, type, targetFormat, targetType)) {
+            readImage(driver, image, level, 0, 1, bytesPerPixel, targetBuffer)
+        } else {
+            val count = image.levelWidth(level) * image.levelHeight(level)
+            val read = ByteBuffer.allocateDirect(count * bytesPerPixel).order(ByteOrder.nativeOrder())
+            readImage(driver, image, level, 0, 1, bytesPerPixel, read)
+            targetBuffer.duplicate().put(convertPixels(read, stored, type, count, targetFormat, targetType))
         }
     }
 
     override fun fill(color: ColorRGBa, level: Int) {
-        require(level == 0) { "color buffers of the Vulkan backend have one level" }
+        requireLevel(level)
+        require(!compressed) { "compressed color buffers can't be filled" }
         driver.transfer { cmd ->
             image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
             stackPush().use { stack ->
@@ -140,7 +144,7 @@ class ColorBufferVulkan(
                     .float32(0, color.r.toFloat()).float32(1, color.g.toFloat())
                     .float32(2, color.b.toFloat()).float32(3, color.alpha.toFloat())
                 val range = VkImageSubresourceRange.calloc(stack)
-                    .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1)
+                    .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).baseMipLevel(level).levelCount(1).layerCount(1)
                 vkCmdClearColorImage(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, clear, range)
             }
         }
@@ -155,17 +159,63 @@ class ColorBufferVulkan(
 
     override fun close() = destroy()
 
-    override fun saveToFile(file: File, imageFileFormat: ImageFileFormat, async: Boolean): Unit =
-        notImplemented("saveToFile")
+    internal fun requireLevel(level: Int) =
+        require(level in 0 until levels) { "level $level of a color buffer of $levels levels" }
 
-    override fun saveToFile(file: File, async: Boolean, configuration: ImageSaveConfiguration): Unit =
-        notImplemented("saveToFile")
+    /** a color buffer of one sample with the resolved samples of this one */
+    private fun resolvedCopy(): ColorBufferVulkan =
+        (driver.createColorBuffer(width, height, contentScale, format, type, BufferMultisample.Disabled, 1, null) as ColorBufferVulkan)
+            .also { copyTo(it) }
 
-    override fun toDataUrl(imageFileFormat: ImageFileFormat): String = notImplemented("toDataUrl")
-    override fun generateMipmaps(): Unit = notImplemented("generateMipmaps")
-    override fun copyTo(target: ColorBuffer, fromLevel: Int, toLevel: Int, filter: MagnifyingFilter): Unit =
-        notImplemented("copyTo")
+    /** the pixels of the first level as image data, its rows bottom first as [flipV] says */
+    private fun toImageData(): ImageData {
+        val buffer = MemoryUtil.memAlloc(effectiveWidth * effectiveHeight * format.componentCount * type.componentSize)
+        read(buffer)
+        return ImageDriver.instance.createImageData(effectiveWidth, effectiveHeight, format, type, flipV, MPPBuffer(buffer))
+    }
 
+    override fun saveToFile(file: File, imageFileFormat: ImageFileFormat, async: Boolean) {
+        toImageData().use { ImageDriver.instance.saveImage(it, file.absolutePath, imageFileFormat) }
+    }
+
+    override fun saveToFile(file: File, async: Boolean, configuration: ImageSaveConfiguration) {
+        toImageData().use { ImageDriver.instance.saveImage(it, file.absolutePath, configuration) }
+    }
+
+    override fun toDataUrl(imageFileFormat: ImageFileFormat): String {
+        require(type == ColorType.UINT8 || type == ColorType.UINT8_SRGB) { "only 8 bit color buffers can be data urls" }
+        return toImageData().use { ImageDriver.instance.imageToDataUrl(it, imageFileFormat) }
+    }
+
+    /**
+     * Makes the levels after the first by blitting each level to the next, with linear filtering when the format has
+     * it, as glGenerateMipmap does
+     */
+    override fun generateMipmaps() {
+        if (levels == 1) return
+        require(!multisampled) { "multisampled color buffers have no mipmaps" }
+        val vkFormat = image.format
+        val linear = type.colorSampling == ColorSampling.NORMALIZED && driver.device.supportsBlit(vkFormat, true)
+        require(linear || driver.device.supportsBlit(vkFormat, false)) {
+            "the Vulkan device can't make mipmaps of $format $type color buffers"
+        }
+        driver.transfer { cmd -> generateMipmaps(cmd, image, if (linear) VK_FILTER_LINEAR else VK_FILTER_NEAREST) }
+    }
+
+    override fun copyTo(target: ColorBuffer, fromLevel: Int, toLevel: Int, filter: MagnifyingFilter) {
+        val (sourceRectangle, targetRectangle) = defaultCopyRectangles(
+            IntRectangle(0, 0, image.levelWidth(fromLevel), image.levelHeight(fromLevel)),
+            IntRectangle(0, 0, target.effectiveWidth shr toLevel, target.effectiveHeight shr toLevel)
+        )
+        copyTo(target, fromLevel, toLevel, sourceRectangle, targetRectangle, filter)
+    }
+
+    /**
+     * Copies [sourceRectangle] of level [fromLevel] to [targetRectangle] of level [toLevel] of [target]. The rectangles
+     * are top-down, as in the OpenGL driver; negative sizes mirror. Unscaled copies of equal formats are image copies,
+     * all others blits. Multisampled color buffers are resolved, unless they are copied to a color buffer of the same
+     * samples, format and size; copies to multisampled color buffers are drawn.
+     */
     override fun copyTo(
         target: ColorBuffer,
         fromLevel: Int,
@@ -173,9 +223,46 @@ class ColorBufferVulkan(
         sourceRectangle: IntRectangle,
         targetRectangle: IntRectangle,
         filter: MagnifyingFilter
-    ): Unit = notImplemented("copyTo")
+    ) {
+        require(target is ColorBufferVulkan) { "only color buffers of the Vulkan backend can be copied to" }
+        requireLevel(fromLevel)
+        target.requireLevel(toLevel)
+        val plain = sourceRectangle.width == targetRectangle.width && sourceRectangle.height == targetRectangle.height &&
+                sourceRectangle.width >= 0 && sourceRectangle.height >= 0 && image.format == target.image.format
+        if (multisampled || target.multisampled) {
+            when {
+                plain && samples == target.samples ->
+                    copyImage(driver, ImageRegion(image, 0, 0, sourceRectangle), type, ImageRegion(target.image, 0, 0, targetRectangle), target.type, filter)
 
-    override fun copyTo(target: ArrayTexture, layer: Int, fromLevel: Int, toLevel: Int): Unit = notImplemented("copyTo")
+                multisampled && !target.multisampled && plain ->
+                    resolveImage(driver, ImageRegion(image, 0, 0, sourceRectangle), ImageRegion(target.image, toLevel, 0, targetRectangle))
+
+                multisampled -> {
+                    val resolved = resolvedCopy()
+                    try {
+                        resolved.copyTo(target, 0, toLevel, sourceRectangle, targetRectangle, filter)
+                    } finally {
+                        resolved.destroy()
+                    }
+                }
+
+                else -> drawCopy(this, target, fromLevel, toLevel, sourceRectangle, targetRectangle, filter)
+            }
+            return
+        }
+        copyImage(
+            driver,
+            ImageRegion(image, fromLevel, 0, sourceRectangle), type,
+            ImageRegion(target.image, toLevel, 0, targetRectangle), target.type,
+            filter
+        )
+    }
+
+    override fun copyTo(target: ArrayTexture, layer: Int, fromLevel: Int, toLevel: Int) {
+        require(target is ArrayTextureVulkan) { "only array textures of the Vulkan backend can be copied to" }
+        require(!multisampled) { "multisampled color buffers are resolved before they are copied to array textures" }
+        copyLayers(driver, image, fromLevel, 0, target.image, toLevel, layer, 1)
+    }
 
     override var wrapU = WrapMode.CLAMP_TO_EDGE
     override var wrapV = WrapMode.CLAMP_TO_EDGE
@@ -189,8 +276,11 @@ class ColorBufferVulkan(
         this.filterMag = filterMag
     }
 
+    private var realShadow: ColorBufferShadow? = null
+
+    /** a copy of the first level in memory, made at first use */
     override val shadow: ColorBufferShadow
-        get() = notImplemented("color buffer shadows")
+        get() = realShadow ?: ColorBufferShadowGLCommon(this) { realShadow = null }.also { realShadow = it }
 }
 
 /** a depth buffer of the Vulkan backend */
@@ -202,15 +292,15 @@ class DepthBufferVulkan(
     override val multisample: BufferMultisample,
     override val session: Session?
 ) : DepthBuffer, SampledTexture {
-    init {
-        require(multisample == BufferMultisample.Disabled) { "multisampled depth buffers are not supported by the Vulkan backend yet" }
-    }
+    /** the `VK_SAMPLE_COUNT_*_BIT` of the image, the device's count closest to [multisample] */
+    val samples = driver.device.sampleCount(multisample)
 
     override val image = VulkanImage(
         driver.device, width, height, depthFormat(format),
         VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT or VK_IMAGE_USAGE_SAMPLED_BIT or
                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-        depthAspect(format)
+        depthAspect(format),
+        samples = samples
     )
 
     /** shaders sample the depth of depth buffers that have depth, a view can have only one of depth and stencil */
@@ -227,8 +317,35 @@ class DepthBufferVulkan(
 
     private var destroyed = false
 
-    override fun resolveTo(target: DepthBuffer): Unit = notImplemented("resolveTo")
-    override fun copyTo(target: DepthBuffer): Unit = notImplemented("copyTo")
+    /** resolves the samples of this depth buffer to [target], which has one sample, taking the first sample of each */
+    override fun resolveTo(target: DepthBuffer) {
+        require(target is DepthBufferVulkan) { "only depth buffers of the Vulkan backend can be resolved to" }
+        require(target.samples == VK_SAMPLE_COUNT_1_BIT) { "depth buffers are resolved to depth buffers of one sample" }
+        require(target.format == format && target.width == width && target.height == height) {
+            "depth buffers are resolved to depth buffers of the same format and size"
+        }
+        driver.resolveDepth(this, target)
+    }
+
+    /** copies this depth buffer to [target], of the same format, size and samples */
+    override fun copyTo(target: DepthBuffer) {
+        require(target is DepthBufferVulkan) { "only depth buffers of the Vulkan backend can be copied to" }
+        require(target.format == format && target.width == width && target.height == height && target.samples == samples) {
+            "depth buffers are copied to depth buffers of the same format, size and samples"
+        }
+        driver.transfer { cmd ->
+            image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+            target.image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+            stackPush().use { stack ->
+                val region = VkImageCopy.calloc(1, stack)
+                region[0]
+                    .srcSubresource { it.aspectMask(image.aspect).layerCount(1) }
+                    .dstSubresource { it.aspectMask(image.aspect).layerCount(1) }
+                    .extent { it.width(width).height(height).depth(1) }
+                vkCmdCopyImage(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target.image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region)
+            }
+        }
+    }
 
     override fun destroy() {
         if (destroyed) return
@@ -262,20 +379,77 @@ open class RenderTargetVulkan(
 
     override var depthBuffer: DepthBuffer? = null
 
+    /** the `VK_SAMPLE_COUNT_*_BIT` of the attachments, the device's count closest to [multisample] */
+    val samples: Int get() = driver.device.sampleCount(multisample)
+
     /** increases when the attachments or blend modes change, pipelines chosen for the target are chosen again */
     var version = 0
         private set
 
-    private var cachedColorBuffers: List<ColorBufferVulkan>? = null
+    private var cachedAttachmentViews: List<ImageTarget>? = null
 
-    /** the color buffers of the attachments, in order */
+    /** the views of the color attachments that are rendered to, in order */
+    val attachmentViews: List<ImageTarget>
+        get() = cachedAttachmentViews ?: colorAttachments.map { attachmentView(it) }.also { cachedAttachmentViews = it }
+
+    /** the color buffers of the attachments that are color buffers, in order */
     val colorBuffers: List<ColorBufferVulkan>
-        get() = cachedColorBuffers ?: colorAttachments.map { ((it as ColorBufferAttachment).colorBuffer as ColorBufferVulkan) }
-            .also { cachedColorBuffers = it }
+        get() = colorAttachments.mapNotNull { ((it as? ColorBufferAttachment)?.colorBuffer as ColorBufferVulkan?) }
+
+    private fun attachmentView(attachment: ColorAttachment): ImageTarget {
+        fun layer(texture: Any, level: Int, layer: Int): ImageTarget {
+            val image = (texture as SampledTexture).image
+            return ImageTarget(image, image.subresourceView(level, layer), image.levelWidth(level), image.levelHeight(level))
+        }
+
+        fun layered(texture: Any, level: Int): ImageTarget {
+            val image = (texture as SampledTexture).image
+            val layers = if (image.kind == ImageKind.TEXTURE_3D) image.levelDepth(level) else image.layers
+            return ImageTarget(image, image.levelView(level, layered = true), image.levelWidth(level), image.levelHeight(level), layers)
+        }
+        return when (attachment) {
+            is ColorBufferAttachment -> layer(attachment.colorBuffer, attachment.level, 0)
+            is ArrayTextureAttachment -> layer(attachment.arrayTexture, attachment.level, attachment.layer)
+            is CubemapAttachment -> layer(attachment.cubemap, attachment.level, attachment.side.ordinal)
+            is ArrayCubemapAttachment -> layer(attachment.arrayCubemap, attachment.level, attachment.layer * 6 + attachment.side.ordinal)
+            is VolumeTextureAttachment -> layer(attachment.volumeTexture, attachment.level, attachment.layer)
+            is LayeredArrayTextureAttachment -> layered(attachment.arrayTexture, attachment.level)
+            is LayeredCubemapAttachment -> layered(attachment.cubemap, attachment.level)
+            is LayeredArrayCubemapAttachment -> layered(attachment.arrayCubemap, attachment.level)
+            is LayeredVolumeTextureAttachment -> layered(attachment.volumeTexture, attachment.level)
+        }
+    }
+
+    /**
+     * The number of layers that are rendered to, those of the layered attachments, 1 when there are none. Vertex
+     * shaders choose the layer of a primitive with gl_Layer.
+     */
+    val layerCount: Int get() = attachmentViews.minOfOrNull { it.layerCount } ?: 1
+
+    /** attaches the [level] of [texture] by [attachment], when its size is the size of the render target */
+    private fun attachTexture(texture: Any, level: Int, layered: Boolean, attachment: (Int) -> ColorAttachment) {
+        require(texture is ImageTexture) { "only textures of the Vulkan backend can be attached" }
+        val image = texture.image
+        require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels" }
+        require(image.levelWidth(level) == effectiveWidth && image.levelHeight(level) == effectiveHeight) {
+            "level $level of the texture is ${image.levelWidth(level)}x${image.levelHeight(level)}, the render target ${effectiveWidth}x$effectiveHeight"
+        }
+        require(samples == VK_SAMPLE_COUNT_1_BIT) { "textures can only be attached to render targets of one sample" }
+        if (layered) {
+            require(driver.device.hasVertexLayer) { "the Vulkan device can't draw to layers, vertex shaders can't write gl_Layer" }
+        }
+        if (image.kind == ImageKind.TEXTURE_3D) {
+            require(driver.device.has2DViewsOf3DImages) { "the Vulkan device can't draw to the slices of volume textures" }
+        }
+        driver.endRendering(this)
+        colorAttachments.add(attachment(colorAttachments.size))
+        blendModes.add(BlendMode.OVER)
+        changed()
+    }
 
     private fun changed() {
         version++
-        cachedColorBuffers = null
+        cachedAttachmentViews = null
     }
 
     override fun setBlendMode(index: Int, blendMode: BlendMode) {
@@ -285,9 +459,14 @@ open class RenderTargetVulkan(
 
     override fun attach(colorBuffer: ColorBuffer, level: Int, name: String?, ownedByRenderTarget: Boolean) {
         require(colorBuffer is ColorBufferVulkan) { "only color buffers of the Vulkan backend can be attached" }
-        require(level == 0) { "color buffers of the Vulkan backend have one level" }
-        require(colorBuffer.effectiveWidth == effectiveWidth && colorBuffer.effectiveHeight == effectiveHeight) {
-            "the color buffer is ${colorBuffer.effectiveWidth}x${colorBuffer.effectiveHeight}, the render target ${effectiveWidth}x$effectiveHeight"
+        require(level in 0 until colorBuffer.levels) { "level $level of a color buffer of ${colorBuffer.levels} levels" }
+        val levelWidth = colorBuffer.image.levelWidth(level)
+        val levelHeight = colorBuffer.image.levelHeight(level)
+        require(levelWidth == effectiveWidth && levelHeight == effectiveHeight) {
+            "level $level of the color buffer is ${levelWidth}x$levelHeight, the render target ${effectiveWidth}x$effectiveHeight"
+        }
+        require(colorBuffer.samples == samples) {
+            "the color buffer is ${colorBuffer.multisample}, the render target $multisample, the attachments of a render target have the same samples"
         }
         driver.endRendering(this)
         colorAttachments.add(ColorBufferAttachment(colorAttachments.size, name, colorBuffer, level, ownedByRenderTarget))
@@ -298,24 +477,38 @@ open class RenderTargetVulkan(
 
     override fun attach(depthBuffer: DepthBuffer, ownedByRenderTarget: Boolean) {
         require(depthBuffer is DepthBufferVulkan) { "only depth buffers of the Vulkan backend can be attached" }
+        require(depthBuffer.samples == samples) {
+            "the depth buffer is ${depthBuffer.multisample}, the render target $multisample, the attachments of a render target have the same samples"
+        }
         driver.endRendering(this)
         this.depthBuffer = depthBuffer
         changed()
         if (ownedByRenderTarget) owned += depthBuffer
     }
 
-    override fun attach(arrayTexture: ArrayTexture, layer: Int, level: Int, name: String?): Unit = notImplemented("attaching array textures")
-    override fun attach(arrayCubemap: ArrayCubemap, side: CubemapSide, layer: Int, level: Int, name: String?): Unit =
-        notImplemented("attaching array cubemaps")
+    override fun attach(arrayTexture: ArrayTexture, layer: Int, level: Int, name: String?) =
+        attachTexture(arrayTexture, level, false) { ArrayTextureAttachment(it, name, arrayTexture, layer, level) }
 
-    override fun attach(cubemap: Cubemap, side: CubemapSide, level: Int, name: String?): Unit = notImplemented("attaching cubemaps")
-    override fun attach(volumeTexture: VolumeTexture, layer: Int, level: Int, name: String?): Unit =
-        notImplemented("attaching volume textures")
+    override fun attach(arrayCubemap: ArrayCubemap, side: CubemapSide, layer: Int, level: Int, name: String?) =
+        attachTexture(arrayCubemap, level, false) { ArrayCubemapAttachment(it, name, arrayCubemap, side, layer, level) }
 
-    override fun attachLayered(arrayTexture: ArrayTexture, level: Int, name: String?): Unit = notImplemented("layered attachments")
-    override fun attachLayered(arrayCubemap: ArrayCubemap, level: Int, name: String?): Unit = notImplemented("layered attachments")
-    override fun attachLayered(cubemap: Cubemap, level: Int, name: String?): Unit = notImplemented("layered attachments")
-    override fun attachLayered(volumeTexture: VolumeTexture, level: Int, name: String?): Unit = notImplemented("layered attachments")
+    override fun attach(cubemap: Cubemap, side: CubemapSide, level: Int, name: String?) =
+        attachTexture(cubemap, level, false) { CubemapAttachment(it, name, cubemap, side, level) }
+
+    override fun attach(volumeTexture: VolumeTexture, layer: Int, level: Int, name: String?) =
+        attachTexture(volumeTexture, level, false) { VolumeTextureAttachment(it, name, volumeTexture, layer, level) }
+
+    override fun attachLayered(arrayTexture: ArrayTexture, level: Int, name: String?) =
+        attachTexture(arrayTexture, level, true) { LayeredArrayTextureAttachment(it, name, arrayTexture, level) }
+
+    override fun attachLayered(arrayCubemap: ArrayCubemap, level: Int, name: String?) =
+        attachTexture(arrayCubemap, level, true) { LayeredArrayCubemapAttachment(it, name, arrayCubemap, level) }
+
+    override fun attachLayered(cubemap: Cubemap, level: Int, name: String?) =
+        attachTexture(cubemap, level, true) { LayeredCubemapAttachment(it, name, cubemap, level) }
+
+    override fun attachLayered(volumeTexture: VolumeTexture, level: Int, name: String?) =
+        attachTexture(volumeTexture, level, true) { LayeredVolumeTextureAttachment(it, name, volumeTexture, level) }
 
     override fun detachColorAttachments() {
         driver.endRendering(this)
@@ -363,8 +556,13 @@ open class RenderTargetVulkan(
  * when the window changes size, [resize] is called before the window is drawn. The color buffer holds sRGB colors as
  * the windows of the OpenGL driver do, the depth buffer has depth and stencil.
  */
-class ProgramRenderTargetVulkan(private val driver: DriverVulkan, override val program: Program) : ProgramRenderTarget,
-    RenderTargetVulkan(driver, 0, 0, 1.0, BufferMultisample.Disabled, Session.root) {
+class ProgramRenderTargetVulkan(
+    private val driver: DriverVulkan,
+    override val program: Program,
+    multisample: BufferMultisample = BufferMultisample.Disabled,
+    /** does the window present HDR colors? Its color buffer then holds linear half floats instead of sRGB colors */
+    private val hdr: Boolean = false
+) : ProgramRenderTarget, RenderTargetVulkan(driver, 0, 0, 1.0, multisample, Session.root) {
     private var cachedWidth = 0
     private var cachedHeight = 0
     private var cachedContentScale = 1.0
@@ -373,9 +571,23 @@ class ProgramRenderTargetVulkan(private val driver: DriverVulkan, override val p
     override val height: Int get() = cachedHeight
     override val contentScale: Double get() = cachedContentScale
 
-    /** the color buffer that is presented */
+    /** the color buffer that is drawn to */
     val colorBuffer: ColorBufferVulkan?
         get() = colorBuffers.firstOrNull()
+
+    private var resolved: ColorBufferVulkan? = null
+
+    /** the color buffer that is presented, the resolved samples of [colorBuffer] when the window is multisampled */
+    val presentedColorBuffer: ColorBufferVulkan?
+        get() {
+            val drawn = colorBuffer ?: return null
+            if (drawn.samples == VK_SAMPLE_COUNT_1_BIT) return drawn
+            val target = resolved?.takeIf { it.width == drawn.width && it.height == drawn.height && it.contentScale == drawn.contentScale }
+                ?: (driver.createColorBuffer(drawn.width, drawn.height, drawn.contentScale, drawn.format, drawn.type, BufferMultisample.Disabled, 1, null) as ColorBufferVulkan)
+                    .also { resolved?.destroy(); resolved = it }
+            drawn.copyTo(target)
+            return target
+        }
 
     /** makes the buffers again when the size or content scale of the program changed */
     fun resize() {
@@ -396,8 +608,9 @@ class ProgramRenderTargetVulkan(private val driver: DriverVulkan, override val p
         cachedHeight = height
         cachedContentScale = contentScale
         if (width > 0 && height > 0) {
-            attach(driver.createColorBuffer(width, height, contentScale, ColorFormat.RGBa, ColorType.UINT8_SRGB, BufferMultisample.Disabled, 1, null))
-            attach(driver.createDepthBuffer(effectiveWidth, effectiveHeight, DepthFormat.DEPTH24_STENCIL8, BufferMultisample.Disabled, null))
+            val type = if (hdr) ColorType.FLOAT16 else ColorType.UINT8_SRGB
+            attach(driver.createColorBuffer(width, height, contentScale, ColorFormat.RGBa, type, multisample, 1, null))
+            attach(driver.createDepthBuffer(effectiveWidth, effectiveHeight, DepthFormat.DEPTH24_STENCIL8, multisample, null))
         }
     }
 }

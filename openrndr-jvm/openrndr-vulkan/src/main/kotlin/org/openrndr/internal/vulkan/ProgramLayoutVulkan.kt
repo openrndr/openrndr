@@ -22,7 +22,9 @@ data class DescriptorBinding(
     val stages: Set<ShaderType>,
     val count: Int = 1,
     /** the other name of a buffer, of its variable or block */
-    val alias: String? = null
+    val alias: String? = null,
+    /** the dimensionality of a sampler or image, null for buffers */
+    val imageDim: ImageDim? = null
 ) {
     /** the names the binding is known by */
     val names: List<String> get() = listOfNotNull(name, alias)
@@ -69,9 +71,12 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
         val blocks = mutableMapOf<ShaderType, UniformBlockReflection>()
         val named = mutableMapOf<String, UniformBlockReflection>()
 
-        fun assign(key: String, name: String, kind: DescriptorKind, type: ShaderType, count: Int = 1, alias: String? = null): Int {
+        fun assign(
+            key: String, name: String, kind: DescriptorKind, type: ShaderType, count: Int = 1, alias: String? = null,
+            imageDim: ImageDim? = null
+        ): Int {
             val index = byKey.getOrPut(key) {
-                assigned += DescriptorBinding(assigned.size, kind, name, emptySet(), count, alias)
+                assigned += DescriptorBinding(assigned.size, kind, name, emptySet(), count, alias, imageDim)
                 assigned.size - 1
             }
             val existing = assigned[index]
@@ -111,7 +116,10 @@ class ProgramLayoutVulkan(code: List<StageCode>) {
                     ResourceKind.STORAGE_IMAGE -> DescriptorKind.STORAGE_IMAGE
                     ResourceKind.STORAGE_BUFFER -> DescriptorKind.STORAGE_BUFFER
                 }
-                val binding = assign("resource:${resource.name}", resource.name, kind, stage.type, resource.arraySize, resource.alias)
+                val binding = assign(
+                    "resource:${resource.name}", resource.name, kind, stage.type, resource.arraySize, resource.alias,
+                    resource.imageDim
+                )
                 patch(ints, resource.bindingWord, binding, resource.name)
             }
             previousOutputs?.let { outputs ->

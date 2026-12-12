@@ -161,7 +161,7 @@ class TestFirstPixelsVulkan {
                     scissor[0].extent().width(width).height(height)
                     vkCmdSetScissor(cmd, 0, scissor)
                     vkCmdBindVertexBuffers(cmd, 0, s.longs(vertices.buffer), s.longs(0L))
-                    val offsets = program.dynamicUniformStages.map { if (it == ShaderType.VERTEX) 0 else fragmentOffset }
+                    val offsets = program.uniformBindings.map { if (it.stages.single() == ShaderType.VERTEX) 0 else fragmentOffset }
                     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, s.longs(set), s.ints(*offsets.toIntArray()))
                     vkCmdDraw(cmd, 3, 1, 0, 0)
                     vkCmdEndRendering(cmd)

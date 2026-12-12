@@ -15,6 +15,7 @@ import org.openrndr.WindowConfiguration
 import org.openrndr.WindowMultisample
 import org.openrndr.application.sdl.GraphicsSDL
 import org.openrndr.application.sdl.WindowSurfaceSDL
+import org.openrndr.draw.BufferMultisample
 import org.openrndr.draw.RenderTarget
 import org.openrndr.internal.Driver
 
@@ -42,16 +43,11 @@ class GraphicsSDLVulkan : GraphicsSDL {
             VulkanDevice(instanceExtensions = instanceExtensions, deviceExtensions = listOf(VK_KHR_SWAPCHAIN_EXTENSION_NAME))
         )
         Driver.driver = driver
+        driver.onMainThreadWork = onMainThreadWork
     }
 
     override fun configureWindow(props: Int, configuration: WindowConfiguration) {
         SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_VULKAN_BOOLEAN, true)
-        if (configuration.multisample != WindowMultisample.Disabled) {
-            logger.warn { "multisampled windows are not supported by the Vulkan backend yet" }
-        }
-        if (configuration.hdr) {
-            logger.warn { "HDR windows are not supported by the Vulkan backend yet" }
-        }
     }
 
     override fun createSurface(window: Long, configuration: WindowConfiguration, program: Program): WindowSurfaceSDL {
@@ -60,7 +56,16 @@ class GraphicsSDLVulkan : GraphicsSDL {
             require(SDL_Vulkan_CreateSurface(window, driver.device.instance, null, pSurface)) {
                 creationFailedMessage("Vulkan surface", SDL_GetError(), configuration)
             }
-            return WindowSurfaceSDLVulkan(driver, window, SwapchainVulkan(driver, pSurface.get(0), configuration.vsync), program)
+            val multisample = when (val m = configuration.multisample) {
+                is WindowMultisample.SampleCount -> BufferMultisample.SampleCount(m.count)
+                else -> BufferMultisample.Disabled
+            }
+            val hdr = configuration.hdr && driver.device.hasSwapchainColorSpaces
+            if (configuration.hdr && !hdr) {
+                logger.warn { "HDR was asked for but the Vulkan instance has no other color spaces than sRGB, output is limited to SDR" }
+            }
+            val swapchain = SwapchainVulkan(driver, pSurface.get(0), configuration.vsync, hdr)
+            return WindowSurfaceSDLVulkan(driver, window, swapchain, program, multisample, hdr)
         }
     }
 
@@ -70,8 +75,8 @@ class GraphicsSDLVulkan : GraphicsSDL {
     /** Vulkan has no current context, all windows draw with the same device */
     override fun <T> withPrimaryContext(block: () -> T): T = block()
 
-    override fun processMainThreadWork() {
-    }
+    /** the work of draw threads and resource threads, which runs on the main thread with the Vulkan driver */
+    override fun processMainThreadWork() = driver.processMainThreadWork()
 
     override fun shutdown() {
         driver.close()
@@ -84,9 +89,11 @@ class WindowSurfaceSDLVulkan(
     private val driver: DriverVulkan,
     private val window: Long,
     private val swapchain: SwapchainVulkan,
-    program: Program
+    program: Program,
+    multisample: BufferMultisample = BufferMultisample.Disabled,
+    hdr: Boolean = false
 ) : WindowSurfaceSDL {
-    override val defaultRenderTarget = ProgramRenderTargetVulkan(driver, program)
+    override val defaultRenderTarget = ProgramRenderTargetVulkan(driver, program, multisample, hdr)
 
     /** draws without a bound target go to the window that is drawn */
     override fun makeCurrent() {
@@ -105,7 +112,7 @@ class WindowSurfaceSDLVulkan(
 
     /** the swapchain waits for vertical blanks when the window was configured with vsync, independent of pacing */
     override fun present(waitForVerticalBlank: Boolean) {
-        val colorBuffer = defaultRenderTarget.colorBuffer ?: return
+        val colorBuffer = defaultRenderTarget.presentedColorBuffer ?: return
         stackPush().use { stack ->
             val w = stack.mallocInt(1)
             val h = stack.mallocInt(1)

@@ -17,7 +17,8 @@ data class SamplerKey(
     val wrapU: WrapMode = WrapMode.CLAMP_TO_EDGE,
     val wrapV: WrapMode = WrapMode.CLAMP_TO_EDGE,
     val anisotropy: Float = 1.0f,
-    val levels: Int = 1
+    val levels: Int = 1,
+    val wrapW: WrapMode = WrapMode.CLAMP_TO_EDGE
 )
 
 /** a texture the driver can bind to a sampler of a shader */
@@ -54,7 +55,7 @@ class SamplerCacheVulkan(private val device: VulkanDevice) : AutoCloseable {
                 )
                 .addressModeU(addressMode(key.wrapU))
                 .addressModeV(addressMode(key.wrapV))
-                .addressModeW(VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE)
+                .addressModeW(addressMode(key.wrapW))
                 .anisotropyEnable(anisotropy > 1.0f)
                 .maxAnisotropy(anisotropy.coerceAtLeast(1.0f))
                 .minLod(0.0f)

@@ -1,13 +1,25 @@
 package org.openrndr.internal.vulkan
 
+import org.lwjgl.vulkan.VK10
 import org.lwjgl.system.MemoryStack.stackPush
 import org.lwjgl.util.spvc.Spv.*
 import org.lwjgl.util.spvc.Spvc.*
 import org.lwjgl.util.spvc.SpvcReflectedResource
+import org.openrndr.draw.UniformType
 import java.nio.ByteBuffer
 
 /** a member of a uniform block, at [offset] bytes from its start */
-data class UniformMember(val name: String, val offset: Int, val size: Int)
+data class UniformMember(
+    val name: String,
+    val offset: Int,
+    val size: Int,
+    /** the type of the member or of its elements, null for types openrndr's uniform blocks don't have */
+    val type: UniformType? = null,
+    /** the number of elements of an array, 1 when it is not an array */
+    val arraySize: Int = 1,
+    /** the bytes between the elements of an array, 0 when it is not an array */
+    val arrayStride: Int = 0
+)
 
 /**
  * a uniform block at descriptor [set] and [binding], its members by name. [bindingWord] is the index of the SPIR-V
@@ -21,6 +33,15 @@ data class UniformBlockReflection(
     val members: Map<String, UniformMember>,
     val bindingWord: Int = -1
 )
+
+/** the dimensionality of an image a shader samples or reads and writes */
+enum class ImageDim(val viewType: Int) {
+    D2(VK10.VK_IMAGE_VIEW_TYPE_2D),
+    D2_ARRAY(VK10.VK_IMAGE_VIEW_TYPE_2D_ARRAY),
+    CUBE(VK10.VK_IMAGE_VIEW_TYPE_CUBE),
+    CUBE_ARRAY(VK10.VK_IMAGE_VIEW_TYPE_CUBE_ARRAY),
+    D3(VK10.VK_IMAGE_VIEW_TYPE_3D)
+}
 
 enum class ResourceKind {
     SAMPLED_IMAGE,
@@ -41,7 +62,9 @@ data class ResourceReflection(
     /** the number of elements of an array of textures or buffers, 1 when it is not an array */
     val arraySize: Int = 1,
     /** the other name of a buffer: the name of its block when [name] is the name of the variable, or the other way */
-    val alias: String? = null
+    val alias: String? = null,
+    /** the dimensionality of an image, null for buffers */
+    val imageDim: ImageDim? = null
 )
 
 /** an input or output of a stage at [location]. [locationWord] is the index of the SPIR-V word that holds the location */
@@ -107,7 +130,17 @@ fun reflect(spirv: ByteBuffer): ShaderReflection {
                         spvc_compiler_get_declared_struct_member_size(compiler, type, i, memberSize),
                         context, "member size"
                     )
-                    name to UniformMember(name, offset.get(0), memberSize.get(0).toInt())
+                    val memberType = spvc_compiler_get_type_handle(compiler, spvc_type_get_member_type(type, i))
+                    val arrays = spvc_type_get_num_array_dimensions(memberType)
+                    val arraySize = (0 until arrays).fold(1) { s, d -> s * spvc_type_get_array_dimension(memberType, d).coerceAtLeast(1) }
+                    val arrayStride = if (arrays == 0) 0 else stack.mallocInt(1).let {
+                        checkSpvc(spvc_compiler_type_struct_member_array_stride(compiler, type, i, it), context, "array stride")
+                        it.get(0)
+                    }
+                    val uniformType = uniformType(
+                        spvc_type_get_basetype(memberType), spvc_type_get_vector_size(memberType), spvc_type_get_columns(memberType)
+                    )
+                    name to UniformMember(name, offset.get(0), memberSize.get(0).toInt(), uniformType, arraySize, arrayStride)
                 }
                 UniformBlockReflection(
                     spvc_compiler_get_name(compiler, r.base_type_id()) ?: "",
@@ -129,8 +162,16 @@ fun reflect(spirv: ByteBuffer): ShaderReflection {
                     val variableName = spvc_compiler_get_name(compiler, r.id())
                     val name = blockName?.takeIf { it.isNotEmpty() } ?: r.nameString()
                     val alias = listOf(variableName, r.nameString()).firstOrNull { !it.isNullOrEmpty() && it != name }
+                    val imageDim = if (kind == ResourceKind.STORAGE_BUFFER) null else {
+                        val arrayed = spvc_type_get_image_arrayed(typeHandle)
+                        when (spvc_type_get_image_dimension(typeHandle)) {
+                            SpvDim3D -> ImageDim.D3
+                            SpvDimCube -> if (arrayed) ImageDim.CUBE_ARRAY else ImageDim.CUBE
+                            else -> if (arrayed) ImageDim.D2_ARRAY else ImageDim.D2
+                        }
+                    }
                     ResourceReflection(
-                        name, kind, set(r.id()), binding(r.id()), word(r.id(), SpvDecorationBinding), arraySize, alias
+                        name, kind, set(r.id()), binding(r.id()), word(r.id(), SpvDecorationBinding), arraySize, alias, imageDim
                     )
                 }
             }
@@ -157,4 +198,20 @@ private fun checkSpvc(result: Int, context: Long, what: String) {
         val detail = if (context != 0L) spvc_context_get_last_error_string(context) else ""
         error("SPIRV-Cross $what failed ($result): $detail")
     }
+}
+
+/** the type of uniforms of SPIRV-Cross [baseType] with [vectorSize] components and [columns] columns */
+private fun uniformType(baseType: Int, vectorSize: Int, columns: Int): UniformType? = when (baseType) {
+    SPVC_BASETYPE_FP32 -> when {
+        columns == 2 && vectorSize == 2 -> UniformType.MATRIX22_FLOAT32
+        columns == 3 && vectorSize == 3 -> UniformType.MATRIX33_FLOAT32
+        columns == 4 && vectorSize == 4 -> UniformType.MATRIX44_FLOAT32
+        columns == 1 -> listOf(UniformType.FLOAT32, UniformType.VECTOR2_FLOAT32, UniformType.VECTOR3_FLOAT32, UniformType.VECTOR4_FLOAT32)[vectorSize - 1]
+        else -> null
+    }
+
+    SPVC_BASETYPE_INT32, SPVC_BASETYPE_UINT32, SPVC_BASETYPE_BOOLEAN -> if (columns != 1) null else
+        listOf(UniformType.INT32, UniformType.VECTOR2_INT32, UniformType.VECTOR3_INT32, UniformType.VECTOR4_INT32)[vectorSize - 1]
+
+    else -> null
 }
