@@ -52,6 +52,9 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         var poolIndex = 0
         val completions = mutableListOf<() -> Unit>()
 
+        /** the descriptor sets made in this slot by what they hold, see [cachedDescriptorSet] */
+        val descriptorSets = HashMap<Any, Long>()
+
         /** the submission the GPU works on with this slot, -1 when it has none */
         var pending = -1L
 
@@ -83,6 +86,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
             pending = -1L
             pools.forEach { vkResetDescriptorPool(device.device, it, 0) }
             poolIndex = 0
+            descriptorSets.clear()
             uniformOffset = 0
             indexOffset = 0
             streamOffset = 0
@@ -229,6 +233,19 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         return StreamRegion(slot.stream, offset, size, submission)
     }
 
+    /**
+     * The descriptor set of [layout] that holds what [key] stands for, made with [write] the first time in this
+     * submission. Sets are made again for each submission: the uniform memory they refer to is the submission's.
+     */
+    fun cachedDescriptorSet(key: Any, layout: Long, write: (Long) -> Unit): Long {
+        if (!recording) begin()
+        val slot = slot
+        return slot.descriptorSets[key] ?: descriptorSet(layout).also {
+            write(it)
+            slot.descriptorSets[key] = it
+        }
+    }
+
     /** allocates a descriptor set of [layout] that is valid until the GPU has finished this submission */
     fun descriptorSet(layout: Long): Long {
         if (!recording) begin()
@@ -255,7 +272,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
     private fun createPool(): Long {
         stackPush().use { stack ->
             val types = listOf(
-                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
             )
             val sizes = VkDescriptorPoolSize.calloc(types.size, stack)

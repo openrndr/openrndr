@@ -258,12 +258,25 @@ open class RenderTargetVulkan(
 
     override var depthBuffer: DepthBuffer? = null
 
+    /** increases when the attachments or blend modes change, pipelines chosen for the target are chosen again */
+    var version = 0
+        private set
+
+    private var cachedColorBuffers: List<ColorBufferVulkan>? = null
+
     /** the color buffers of the attachments, in order */
     val colorBuffers: List<ColorBufferVulkan>
-        get() = colorAttachments.map { ((it as ColorBufferAttachment).colorBuffer as ColorBufferVulkan) }
+        get() = cachedColorBuffers ?: colorAttachments.map { ((it as ColorBufferAttachment).colorBuffer as ColorBufferVulkan) }
+            .also { cachedColorBuffers = it }
+
+    private fun changed() {
+        version++
+        cachedColorBuffers = null
+    }
 
     override fun setBlendMode(index: Int, blendMode: BlendMode) {
         blendModes[index] = blendMode
+        changed()
     }
 
     override fun attach(colorBuffer: ColorBuffer, level: Int, name: String?, ownedByRenderTarget: Boolean) {
@@ -275,6 +288,7 @@ open class RenderTargetVulkan(
         driver.endRendering(this)
         colorAttachments.add(ColorBufferAttachment(colorAttachments.size, name, colorBuffer, level, ownedByRenderTarget))
         blendModes.add(BlendMode.OVER)
+        changed()
         if (ownedByRenderTarget) owned += colorBuffer
     }
 
@@ -282,6 +296,7 @@ open class RenderTargetVulkan(
         require(depthBuffer is DepthBufferVulkan) { "only depth buffers of the Vulkan backend can be attached" }
         driver.endRendering(this)
         this.depthBuffer = depthBuffer
+        changed()
         if (ownedByRenderTarget) owned += depthBuffer
     }
 
@@ -302,6 +317,7 @@ open class RenderTargetVulkan(
         driver.endRendering(this)
         colorAttachments.clear()
         blendModes.clear()
+        changed()
     }
 
     @Deprecated("detachColorBuffer is deprecated, use detachColorAttachments", replaceWith = ReplaceWith("detachColorAttachments"))
@@ -310,6 +326,7 @@ open class RenderTargetVulkan(
     override fun detachDepthBuffer() {
         driver.endRendering(this)
         depthBuffer = null
+        changed()
     }
 
     override fun destroy() {

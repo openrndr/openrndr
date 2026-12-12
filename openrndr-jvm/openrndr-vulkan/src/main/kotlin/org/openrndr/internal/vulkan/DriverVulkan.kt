@@ -128,6 +128,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
 
     /** destroys [program] and its pipelines once the GPU no longer uses them */
     internal fun destroyProgram(program: ProgramVulkan) {
+        if (lastPipeline?.program === program) lastPipeline = null
         recorder.afterCompletion {
             pipelines.remove(program) { vkDestroyPipeline(device.device, it, null) }
             program.close()
@@ -529,13 +530,12 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         val style = drawStyle
         val buffers = (vertexBuffers + instanceAttributes).map { it as VertexBufferVulkan }
 
-        val unsupported = program.layout.bindings.filter {
-            it.name != DEFAULT_UNIFORM_BLOCK && it.kind != DescriptorKind.COMBINED_IMAGE_SAMPLER
+        if (program.unsupportedBindings.isNotEmpty()) {
+            notImplemented("binding ${program.unsupportedBindings.joinToString { it.name }}")
         }
-        if (unsupported.isNotEmpty()) notImplemented("binding ${unsupported.joinToString { it.name }}")
 
         // the textures of each sampler binding, from the units the sampler uniforms chose
-        val textures = program.layout.bindings.filter { it.kind == DescriptorKind.COMBINED_IMAGE_SAMPLER }.map { binding ->
+        val textures = if (program.samplerBindings.isEmpty()) emptyList() else program.samplerBindings.map { binding ->
             binding to List(binding.count) { element ->
                 when (val texture = shader.textureBindings.binding[shader.samplerUnit(binding.name, element)]) {
                     null -> unboundTexture.also { unboundTextureMade = true }
@@ -544,16 +544,18 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                 }
             }
         }
-        val attachedImages = target.colorBuffers.map { it.image } + listOfNotNull((target.depthBuffer as DepthBufferVulkan?)?.image)
-        textures.forEach { (binding, sampled) ->
-            sampled.forEach {
-                require(it.image !in attachedImages) {
-                    "'${binding.name}' samples a buffer that is attached to the render target that is drawn to"
+        if (textures.isNotEmpty()) {
+            val depthImage = (target.depthBuffer as DepthBufferVulkan?)?.image
+            textures.forEach { (binding, sampled) ->
+                sampled.forEach { texture ->
+                    require(texture.image !== depthImage && target.colorBuffers.none { it.image === texture.image }) {
+                        "'${binding.name}' samples a buffer that is attached to the render target that is drawn to"
+                    }
                 }
             }
         }
 
-        val pipeline = pipelines.pipeline(pipelineKey(program, vertexBuffers, instanceAttributes, primitive, target, style))
+        val pipeline = pipeline(program, vertexBuffers, instanceAttributes, primitive, target, style)
 
         // what the draw allocates fits after this, a flush would reset the allocations and the descriptor sets
         recorder.reserve(
@@ -562,7 +564,6 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         )
         val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
         val generated = generatedIndices?.let { recorder.indices(it) }
-        val set = recorder.descriptorSet(program.descriptorSetLayout)
 
         // textures are put in the layout for sampling outside of rendering
         if (textures.any { (_, sampled) -> sampled.any { it.image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL } }) {
@@ -571,16 +572,41 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             }
         }
 
+        // a set holds the uniform memory of the submission and the textures, the offsets of the uniforms are given when
+        // it is bound: draws of a program without textures share a set
+        val setKey: Any = if (textures.isEmpty()) program else DescriptorSetKey(
+            program, textures.flatMap { (_, sampled) -> sampled.map { it.sampledView to samplers.sampler(it.samplerKey) } }
+        )
+        val set = recorder.cachedDescriptorSet(setKey, program.descriptorSetLayout) { set -> writeDescriptorSet(set, shader, textures) }
+
+        val cmd = beginRendering(target)
         stackPush().use { stack ->
-            val writes = VkWriteDescriptorSet.calloc(uniformOffsets.size + textures.size, stack)
-            uniformOffsets.entries.forEachIndexed { i, (type, offset) ->
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
+            val dynamicOffsets = stack.mallocInt(program.dynamicUniformStages.size)
+            program.dynamicUniformStages.forEach { dynamicOffsets.put(uniformOffsets.getValue(it).toInt()) }
+            dynamicOffsets.flip()
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), dynamicOffsets)
+            recordDraw(cmd, stack, target, style, buffers, vertexBuffers.size, first, count, firstInstance, instanceCount, indexBuffer, indexOffsetInBytes, generated)
+        }
+    }
+
+    /** what a descriptor set of a program with textures holds: the views and samplers of its textures */
+    private data class DescriptorSetKey(val program: ProgramVulkan, val textures: List<Pair<Long, Long>>)
+
+    /** writes the uniform memory of the submission and [textures] to [set] */
+    private fun writeDescriptorSet(set: Long, shader: ShaderVulkan, textures: List<Pair<DescriptorBinding, List<SampledTexture>>>) {
+        val program = shader.program
+        stackPush().use { stack ->
+            val uniformStages = program.dynamicUniformStages
+            val writes = VkWriteDescriptorSet.calloc(uniformStages.size + textures.size, stack)
+            uniformStages.forEachIndexed { i, type ->
                 val bufferInfo = VkDescriptorBufferInfo.calloc(1, stack)
-                bufferInfo[0].buffer(recorder.uniformBuffer).offset(offset).range(shader.stageValues.getValue(type).block.size.toLong())
+                bufferInfo[0].buffer(recorder.uniformBuffer).offset(0).range(shader.stageValues.getValue(type).block.size.toLong())
                 writes[i]
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                     .dstSet(set)
                     .dstBinding(program.layout.defaultUniformBlockBinding(type)!!)
-                    .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+                    .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
                     .descriptorCount(1)
                     .pBufferInfo(bufferInfo)
             }
@@ -592,7 +618,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                         .imageView(texture.sampledView)
                         .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
                 }
-                writes[uniformOffsets.size + i]
+                writes[uniformStages.size + i]
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                     .dstSet(set)
                     .dstBinding(binding.binding)
@@ -602,66 +628,147 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             }
             vkUpdateDescriptorSets(device.device, writes, null)
         }
+    }
 
-        val cmd = beginRendering(target)
-        stackPush().use { stack ->
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
-            val width = target.effectiveWidth
-            val height = target.effectiveHeight
-            val viewport = VkViewport.calloc(1, stack)
-            viewport[0].x(0f).y(0f).width(width.toFloat()).height(height.toFloat()).minDepth(0f).maxDepth(1f)
-            vkCmdSetViewport(cmd, 0, viewport)
+    /** records the viewport, scissor, buffers and draw call of a draw whose pipeline and descriptor set are bound */
+    private fun recordDraw(
+        cmd: VkCommandBuffer,
+        stack: org.lwjgl.system.MemoryStack,
+        target: RenderTargetVulkan,
+        style: DrawStyle,
+        buffers: List<VertexBufferVulkan>,
+        vertexBufferCount: Int,
+        first: Int,
+        count: Int,
+        firstInstance: Int,
+        instanceCount: Int,
+        indexBuffer: IndexBufferVulkan?,
+        indexOffsetInBytes: Int,
+        generated: Pair<Long, Long>?
+    ) {
+        val width = target.effectiveWidth
+        val height = target.effectiveHeight
+        val viewport = VkViewport.calloc(1, stack)
+        viewport[0].x(0f).y(0f).width(width.toFloat()).height(height.toFloat()).minDepth(0f).maxDepth(1f)
+        vkCmdSetViewport(cmd, 0, viewport)
 
-            // the pixels whose centers lie inside the clip, counted from the bottom row as in the OpenGL driver
-            val scissor = VkRect2D.calloc(1, stack)
-            val clip = style.clip
-            if (clip != null) {
-                val scale = target.contentScale
-                val x0 = (min(clip.x, clip.x + clip.width) * scale).roundToInt().coerceIn(0, width)
-                val x1 = (max(clip.x, clip.x + clip.width) * scale).roundToInt().coerceIn(0, width)
-                val top = (min(clip.y, clip.y + clip.height) * scale).roundToInt()
-                val bottom = (max(clip.y, clip.y + clip.height) * scale).roundToInt()
-                val y0 = (height - bottom).coerceIn(0, height)
-                val y1 = (height - top).coerceIn(0, height)
-                scissor[0].offset { it.x(x0).y(y0) }.extent { it.width(x1 - x0).height(y1 - y0) }
-            } else {
-                scissor[0].extent { it.width(width).height(height) }
-            }
-            vkCmdSetScissor(cmd, 0, scissor)
+        // the pixels whose centers lie inside the clip, counted from the bottom row as in the OpenGL driver
+        val scissor = VkRect2D.calloc(1, stack)
+        val clip = style.clip
+        if (clip != null) {
+            val scale = target.contentScale
+            val x0 = (min(clip.x, clip.x + clip.width) * scale).roundToInt().coerceIn(0, width)
+            val x1 = (max(clip.x, clip.x + clip.width) * scale).roundToInt().coerceIn(0, width)
+            val top = (min(clip.y, clip.y + clip.height) * scale).roundToInt()
+            val bottom = (max(clip.y, clip.y + clip.height) * scale).roundToInt()
+            val y0 = (height - bottom).coerceIn(0, height)
+            val y1 = (height - top).coerceIn(0, height)
+            scissor[0].offset { it.x(x0).y(y0) }.extent { it.width(x1 - x0).height(y1 - y0) }
+        } else {
+            scissor[0].extent { it.width(width).height(height) }
+        }
+        vkCmdSetScissor(cmd, 0, scissor)
 
-            // the ranges the draw reads are made valid in the memory of each buffer, all of it for indexed draws
-            val handles = stack.mallocLong(buffers.size)
-            val offsets = stack.mallocLong(buffers.size)
-            buffers.forEachIndexed { i, buffer ->
-                val stride = buffer.vertexFormat.size.toLong()
-                val perInstance = i >= vertexBuffers.size
-                val binding = when {
-                    perInstance -> buffer.memory.prepare(firstInstance * stride, (firstInstance + instanceCount) * stride)
-                    indexBuffer != null || generated != null -> buffer.memory.prepare()
-                    else -> buffer.memory.prepare(first * stride, (first + count) * stride)
-                }
-                handles.put(binding.buffer)
-                offsets.put(binding.offset)
+        // the ranges the draw reads are made valid in the memory of each buffer, all of it for indexed draws
+        val handles = stack.mallocLong(buffers.size)
+        val offsets = stack.mallocLong(buffers.size)
+        buffers.forEachIndexed { i, buffer ->
+            val stride = buffer.vertexFormat.size.toLong()
+            val perInstance = i >= vertexBufferCount
+            val binding = when {
+                perInstance -> buffer.memory.prepare(firstInstance * stride, (firstInstance + instanceCount) * stride)
+                indexBuffer != null || generated != null -> buffer.memory.prepare()
+                else -> buffer.memory.prepare(first * stride, (first + count) * stride)
             }
-            handles.flip()
-            offsets.flip()
-            vkCmdBindVertexBuffers(cmd, 0, handles, offsets)
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), null)
-            if (generated != null) {
-                vkCmdBindIndexBuffer(cmd, generated.first, generated.second, VK_INDEX_TYPE_UINT32)
-                vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
-            } else if (indexBuffer != null) {
-                val indexBytes = indexOffsetInBytes.toLong() + count.toLong() * indexBuffer.type.sizeInBytes
-                val binding = indexBuffer.memory.prepare(indexOffsetInBytes.toLong(), indexBytes)
-                vkCmdBindIndexBuffer(cmd, binding.buffer, binding.offset + indexOffsetInBytes, indexBuffer.indexType)
-                vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
-            } else {
-                vkCmdDraw(cmd, count, instanceCount, first, firstInstance)
-            }
+            handles.put(binding.buffer)
+            offsets.put(binding.offset)
+        }
+        handles.flip()
+        offsets.flip()
+        vkCmdBindVertexBuffers(cmd, 0, handles, offsets)
+        if (generated != null) {
+            vkCmdBindIndexBuffer(cmd, generated.first, generated.second, VK_INDEX_TYPE_UINT32)
+            vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
+        } else if (indexBuffer != null) {
+            val indexBytes = indexOffsetInBytes.toLong() + count.toLong() * indexBuffer.type.sizeInBytes
+            val binding = indexBuffer.memory.prepare(indexOffsetInBytes.toLong(), indexBytes)
+            vkCmdBindIndexBuffer(cmd, binding.buffer, binding.offset + indexOffsetInBytes, indexBuffer.indexType)
+            vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
+        } else {
+            vkCmdDraw(cmd, count, instanceCount, first, firstInstance)
         }
     }
 
-    /** the pipeline a draw with these buffers, primitive, target and style needs */
+    /** the inputs of the last pipeline that was chosen and the pipeline, see [pipeline] */
+    private class LastPipeline(
+        val program: ProgramVulkan,
+        val vertexFormats: List<VertexFormat>,
+        val instanceFormats: List<VertexFormat>,
+        val primitive: DrawPrimitive,
+        val target: RenderTargetVulkan,
+        val targetVersion: Int,
+        val key: PipelineKey,
+        val pipeline: Long
+    )
+
+    private var lastPipeline: LastPipeline? = null
+
+    /**
+     * The pipeline a draw with these buffers, primitive, target and style needs. Draws in a row are often made with
+     * the same: the inputs are compared to those of the last draw first, which costs less than making a key and
+     * looking it up.
+     */
+    private fun pipeline(
+        program: ProgramVulkan,
+        vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        target: RenderTargetVulkan,
+        style: DrawStyle
+    ): Long {
+        val last = lastPipeline
+        if (last != null && last.program === program && last.primitive == primitive && last.target === target &&
+            last.targetVersion == target.version && sameFormats(last.vertexFormats, vertexBuffers) &&
+            sameFormats(last.instanceFormats, instanceAttributes) && sameStyle(last.key, style, target)
+        ) {
+            return last.pipeline
+        }
+        val key = pipelineKey(program, vertexBuffers, instanceAttributes, primitive, target, style)
+        val pipeline = pipelines.pipeline(key)
+        lastPipeline = LastPipeline(
+            program, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
+            primitive, target, target.version, key, pipeline
+        )
+        return pipeline
+    }
+
+    private fun sameFormats(formats: List<VertexFormat>, buffers: List<VertexBuffer>): Boolean {
+        if (formats.size != buffers.size) return false
+        for (i in formats.indices) if (formats[i] !== buffers[i].vertexFormat) return false
+        return true
+    }
+
+    /** does [style] ask for the state of [key]? */
+    private fun sameStyle(key: PipelineKey, style: DrawStyle, target: RenderTargetVulkan): Boolean {
+        if (key.depthTestPass != style.depthTestPass || key.depthWrite != style.depthWrite ||
+            key.cullTestPass != style.cullTestPass || key.depthRange != style.depthRange ||
+            key.colorWriteMask != colorWriteMask(style.channelWriteMask)
+        ) return false
+        for (i in key.blendModes.indices) {
+            if (key.blendModes[i] != blendMode(style, target, i)) return false
+        }
+        val (front, back) = stencilKeys(style)
+        return key.frontStencil == front && key.backStencil == back
+    }
+
+    private fun blendMode(style: DrawStyle, target: RenderTargetVulkan, attachment: Int): BlendMode =
+        if (style.alphaToCoverage) BlendMode.REPLACE else style.blendMode ?: target.blendModes[attachment]
+
+    private fun colorWriteMask(mask: ChannelMask): Int =
+        (if (mask.red) VK_COLOR_COMPONENT_R_BIT else 0) or (if (mask.green) VK_COLOR_COMPONENT_G_BIT else 0) or
+                (if (mask.blue) VK_COLOR_COMPONENT_B_BIT else 0) or (if (mask.alpha) VK_COLOR_COMPONENT_A_BIT else 0)
+
+    /** the pipeline key of a draw with these buffers, primitive, target and style */
     private fun pipelineKey(
         program: ProgramVulkan,
         vertexBuffers: List<VertexBuffer>,
@@ -670,12 +777,38 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         target: RenderTargetVulkan,
         style: DrawStyle
     ): PipelineKey {
+        val formats = VertexFormatsKey(vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat })
+        val (bindings, attributes) = program.vertexLayouts.getOrPut(formats) { vertexLayout(program, formats) }
+        val colorBuffers = target.colorBuffers
+        val depth = target.depthBuffer as DepthBufferVulkan?
+        val (front, back) = stencilKeys(style)
+        return PipelineKey(
+            program = program,
+            bindings = bindings,
+            attributes = attributes,
+            topology = topology(primitive),
+            colorFormats = colorBuffers.map { it.image.format },
+            depthFormat = depth?.image?.format ?: VK_FORMAT_UNDEFINED,
+            hasStencil = depth?.format?.hasStencil == true,
+            blendModes = colorBuffers.indices.map { blendMode(style, target, it) },
+            colorWriteMask = colorWriteMask(style.channelWriteMask),
+            depthTestPass = style.depthTestPass,
+            depthWrite = style.depthWrite,
+            cullTestPass = style.cullTestPass,
+            frontStencil = front,
+            backStencil = back,
+            depthRange = style.depthRange
+        )
+    }
+
+    /** the vertex buffer bindings and attributes of [program] for buffers of [formats] */
+    private fun vertexLayout(program: ProgramVulkan, formats: VertexFormatsKey): Pair<List<VertexBindingKey>, List<VertexAttributeKey>> {
         val bindings = mutableListOf<VertexBindingKey>()
         val attributes = mutableListOf<VertexAttributeKey>()
         // attributes are named a_ in vertex buffers and i_ in instance attribute buffers, as in the OpenGL driver
-        (vertexBuffers.map { it to "a" } + instanceAttributes.map { it to "i" }).forEachIndexed { binding, (buffer, prefix) ->
-            bindings += VertexBindingKey(binding, buffer.vertexFormat.size, prefix == "i")
-            for (item in buffer.vertexFormat.items) {
+        (formats.vertexFormats.map { it to "a" } + formats.instanceFormats.map { it to "i" }).forEachIndexed { binding, (format, prefix) ->
+            bindings += VertexBindingKey(binding, format.size, prefix == "i")
+            for (item in format.items) {
                 val location = program.layout.vertexInputs["${prefix}_${item.attribute}"] ?: continue
                 val (columns, columnSize) = vertexColumns(item.type)
                 for (element in 0 until item.arraySize) {
@@ -688,29 +821,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                 }
             }
         }
-        val colorBuffers = target.colorBuffers
-        val depth = target.depthBuffer as DepthBufferVulkan?
-        val mask = style.channelWriteMask
-        return PipelineKey(
-            program = program,
-            bindings = bindings,
-            attributes = attributes,
-            topology = topology(primitive),
-            colorFormats = colorBuffers.map { it.image.format },
-            depthFormat = depth?.image?.format ?: VK_FORMAT_UNDEFINED,
-            hasStencil = depth?.format?.hasStencil == true,
-            blendModes = colorBuffers.indices.map {
-                if (style.alphaToCoverage) BlendMode.REPLACE else style.blendMode ?: target.blendModes[it]
-            },
-            colorWriteMask = (if (mask.red) VK_COLOR_COMPONENT_R_BIT else 0) or (if (mask.green) VK_COLOR_COMPONENT_G_BIT else 0) or
-                    (if (mask.blue) VK_COLOR_COMPONENT_B_BIT else 0) or (if (mask.alpha) VK_COLOR_COMPONENT_A_BIT else 0),
-            depthTestPass = style.depthTestPass,
-            depthWrite = style.depthWrite,
-            cullTestPass = style.cullTestPass,
-            frontStencil = stencilKeys(style).first,
-            backStencil = stencilKeys(style).second,
-            depthRange = style.depthRange
-        )
+        return bindings to attributes
     }
 
     /**

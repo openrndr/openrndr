@@ -95,7 +95,7 @@ class TestFirstPixelsVulkan {
 
         stackPush().use { stack ->
             val poolSizes = VkDescriptorPoolSize.calloc(1, stack)
-            poolSizes[0].type(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(2)
+            poolSizes[0].type(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC).descriptorCount(2)
             val poolInfo = VkDescriptorPoolCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
                 .maxSets(1)
@@ -113,17 +113,18 @@ class TestFirstPixelsVulkan {
             val set = pSet.get(0)
 
             val writes = VkWriteDescriptorSet.calloc(2, stack)
+            // the uniform buffers of programs are dynamic, the offsets are given when the set is bound
             listOf(
-                Triple(ShaderType.VERTEX, 0, vertexValues.block.size),
-                Triple(ShaderType.FRAGMENT, fragmentOffset, fragmentValues.block.size)
-            ).forEachIndexed { i, (type, offset, size) ->
+                ShaderType.VERTEX to vertexValues.block.size,
+                ShaderType.FRAGMENT to fragmentValues.block.size
+            ).forEachIndexed { i, (type, size) ->
                 val bufferInfo = VkDescriptorBufferInfo.calloc(1, stack)
-                bufferInfo[0].buffer(uniforms.buffer).offset(offset.toLong()).range(size.toLong())
+                bufferInfo[0].buffer(uniforms.buffer).offset(0).range(size.toLong())
                 writes[i]
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
                     .dstSet(set)
                     .dstBinding(layout.defaultUniformBlockBinding(type)!!)
-                    .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
+                    .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC)
                     .descriptorCount(1)
                     .pBufferInfo(bufferInfo)
             }
@@ -160,7 +161,8 @@ class TestFirstPixelsVulkan {
                     scissor[0].extent().width(width).height(height)
                     vkCmdSetScissor(cmd, 0, scissor)
                     vkCmdBindVertexBuffers(cmd, 0, s.longs(vertices.buffer), s.longs(0L))
-                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, s.longs(set), null)
+                    val offsets = program.dynamicUniformStages.map { if (it == ShaderType.VERTEX) 0 else fragmentOffset }
+                    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, s.longs(set), s.ints(*offsets.toIntArray()))
                     vkCmdDraw(cmd, 3, 1, 0, 0)
                     vkCmdEndRendering(cmd)
 
