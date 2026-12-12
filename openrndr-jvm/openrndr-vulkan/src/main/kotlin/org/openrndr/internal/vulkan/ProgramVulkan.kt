@@ -1,4 +1,4 @@
-package org.openrndr.internal.vulkan
+    package org.openrndr.internal.vulkan
 
 import org.lwjgl.system.MemoryStack.stackPush
 import org.lwjgl.vulkan.*
@@ -35,10 +35,34 @@ class ProgramVulkan(
     /** the bindings of samplers, in the order of [ProgramLayoutVulkan.bindings] */
     val samplerBindings = layout.bindings.filter { it.kind == DescriptorKind.COMBINED_IMAGE_SAMPLER }
 
-    /** the bindings draws can't fill yet, a draw with them throws */
+    /** the bindings of storage buffers, in the order of [ProgramLayoutVulkan.bindings] */
+    val storageBufferBindings = layout.bindings.filter { it.kind == DescriptorKind.STORAGE_BUFFER }
+
+    /** the bindings draws and dispatches can't fill yet, using them throws */
     val unsupportedBindings = layout.bindings.filter {
-        it.name != DEFAULT_UNIFORM_BLOCK && it.kind != DescriptorKind.COMBINED_IMAGE_SAMPLER
+        it.kind == DescriptorKind.STORAGE_IMAGE || (it.kind == DescriptorKind.UNIFORM_BUFFER && it.name != DEFAULT_UNIFORM_BLOCK)
     }
+
+    /** the pipeline of a compute program, made once */
+    val computePipeline: Long by lazy {
+        val module = modules[ShaderType.COMPUTE] ?: error("'$name' is not a compute program")
+        stackPush().use { stack ->
+            val stage = VkPipelineShaderStageCreateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO)
+                .stage(VK_SHADER_STAGE_COMPUTE_BIT)
+                .module(module)
+                .pName(stack.UTF8("main"))
+            val info = VkComputePipelineCreateInfo.calloc(1, stack)
+                .sType(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO)
+                .stage(stage)
+                .layout(pipelineLayout)
+            val pPipeline = stack.mallocLong(1)
+            check(vkCreateComputePipelines(device.device, VK_NULL_HANDLE, info, null, pPipeline), "vkCreateComputePipelines")
+            computePipelineMade = true
+            pPipeline.get(0)
+        }
+    }
+    private var computePipelineMade = false
 
     /** the stages whose default uniform blocks are bound with dynamic offsets, in the order of their bindings */
     val dynamicUniformStages: List<ShaderType> = layout.bindings
@@ -85,6 +109,7 @@ class ProgramVulkan(
     }
 
     override fun close() {
+        if (computePipelineMade) vkDestroyPipeline(device.device, computePipeline, null)
         vkDestroyPipelineLayout(device.device, pipelineLayout, null)
         vkDestroyDescriptorSetLayout(device.device, descriptorSetLayout, null)
         modules.values.forEach { vkDestroyShaderModule(device.device, it, null) }
@@ -111,6 +136,12 @@ class ProgramVulkan(
                 )
             )
             return ProgramVulkan(device, layout, name, convertsDepth)
+        }
+
+        /** compiles the compute shader [code] with [compiler] and makes a program of it */
+        fun fromComputeCode(device: VulkanDevice, compiler: ShaderCompilerVulkan, code: String, name: String): ProgramVulkan {
+            val layout = ProgramLayoutVulkan(listOf(StageCode(ShaderType.COMPUTE, compiler.compile(code, ShaderType.COMPUTE, name))))
+            return ProgramVulkan(device, layout, name)
         }
     }
 }
