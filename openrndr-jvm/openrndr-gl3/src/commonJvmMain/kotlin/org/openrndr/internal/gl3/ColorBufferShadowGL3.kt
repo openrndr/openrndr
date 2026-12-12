@@ -1,5 +1,7 @@
 package org.openrndr.internal.gl3
 
+import org.openrndr.internal.ByteBufferWriter
+
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.openrndr.color.ColorRGBa
 import org.openrndr.color.Linearity
@@ -141,6 +143,6 @@ class ColorBufferShadowGL3(override val colorBuffer: ColorBufferGL3) : ColorBuff
     }
 
     override fun writer(): BufferWriter {
-        return BufferWriterGL3(buffer, alignment = BufferAlignment.NONE, elementIterator = null)
+        return ByteBufferWriter(buffer, alignment = BufferAlignment.NONE, elementIterator = null)
     }
 }

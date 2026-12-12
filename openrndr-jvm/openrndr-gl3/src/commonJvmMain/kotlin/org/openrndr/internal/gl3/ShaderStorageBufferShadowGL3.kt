@@ -1,5 +1,7 @@
 package org.openrndr.internal.gl3
 
+import org.openrndr.internal.ByteBufferWriter
+
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.openrndr.draw.*
 import java.nio.Buffer
@@ -49,7 +51,7 @@ class ShaderStorageBufferShadowGL3(override val shaderStorageBuffer: ShaderStora
 
     override fun writer(): BufferWriter {
         buffer.rewind()
-        return BufferWriterGL3(buffer, shaderStorageBuffer.format.size, BufferAlignment.STD430, elementIterator())
+        return ByteBufferWriter(buffer, shaderStorageBuffer.format.size, BufferAlignment.STD430, elementIterator())
     }
 
     override fun close() {
