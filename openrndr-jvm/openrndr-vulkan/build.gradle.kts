@@ -55,6 +55,9 @@ variants {
 dependencies {
     implementation(project(":openrndr-application"))
     implementation(project(":openrndr-draw"))
+    implementation(project(":openrndr-gl-common"))
+    testImplementation(project(":openrndr-shape"))
+    testImplementation(project(":openrndr-math"))
     implementation(libs.kotlin.coroutines)
     implementation(libs.lwjgl.core)
     implementation(libs.lwjgl.vulkan)

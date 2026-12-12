@@ -154,8 +154,20 @@ class VulkanDevice(
             maxSamplerAnisotropy = if (supported.samplerAnisotropy()) l.maxSamplerAnisotropy() else 1.0f
             val features = VkPhysicalDeviceFeatures.calloc(stack).samplerAnisotropy(supported.samplerAnisotropy())
 
+            // gl_VertexID and gl_InstanceID of the relaxed Vulkan rules subtract the base vertex and instance
+            val supported11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
+            vkGetPhysicalDeviceFeatures2(
+                physicalDevice,
+                VkPhysicalDeviceFeatures2.calloc(stack).sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2).pNext(supported11.address())
+            )
+            val features11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
+                .shaderDrawParameters(supported11.shaderDrawParameters())
+
             val features13 = VkPhysicalDeviceVulkan13Features.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES)
+                .pNext(features11.address())
                 .dynamicRendering(true)
                 .synchronization2(true)
 
