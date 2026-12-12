@@ -382,6 +382,15 @@ open class RenderTargetVulkan(
     /** the `VK_SAMPLE_COUNT_*_BIT` of the attachments, the device's count closest to [multisample] */
     val samples: Int get() = driver.device.sampleCount(multisample)
 
+    /**
+     * The clears asked for while the target wasn't rendered to, by color attachment, which its rendering applies as the
+     * load operations of its attachments, see [DriverVulkan.clearAttachments]
+     */
+    internal val pendingColors = HashMap<Int, ColorRGBa>()
+    internal var pendingDepth: Double? = null
+    internal var pendingStencil: Int? = null
+    internal val hasPendingClears get() = pendingColors.isNotEmpty() || pendingDepth != null || pendingStencil != null
+
     /** increases when the attachments or blend modes change, pipelines chosen for the target are chosen again */
     var version = 0
         private set
