@@ -4,6 +4,7 @@ import org.lwjgl.system.MemoryStack.stackPush
 import org.lwjgl.vulkan.*
 import org.lwjgl.vulkan.VK10.*
 import org.openrndr.color.ColorRGBa
+import org.openrndr.Program
 import org.openrndr.draw.*
 import org.openrndr.internal.ImageSaveConfiguration
 import org.openrndr.shape.IntRectangle
@@ -242,7 +243,7 @@ class DepthBufferVulkan(
  * A render target of the Vulkan backend. Binding it makes it the target of the draws that follow, the driver begins
  * rendering to it at the first draw or clear.
  */
-class RenderTargetVulkan(
+open class RenderTargetVulkan(
     private val driver: DriverVulkan,
     override val width: Int,
     override val height: Int,
@@ -334,4 +335,48 @@ class RenderTargetVulkan(
     override val hasColorAttachments: Boolean get() = colorAttachments.isNotEmpty()
 
     override fun close() = destroy()
+}
+
+/**
+ * The render target of a window, it follows the size of the program. Its color buffer and depth buffer are made again
+ * when the window changes size, [resize] is called before the window is drawn. The color buffer holds sRGB colors as
+ * the windows of the OpenGL driver do, the depth buffer has depth and stencil.
+ */
+class ProgramRenderTargetVulkan(private val driver: DriverVulkan, override val program: Program) : ProgramRenderTarget,
+    RenderTargetVulkan(driver, 0, 0, 1.0, BufferMultisample.Disabled, Session.root) {
+    private var cachedWidth = 0
+    private var cachedHeight = 0
+    private var cachedContentScale = 1.0
+
+    override val width: Int get() = cachedWidth
+    override val height: Int get() = cachedHeight
+    override val contentScale: Double get() = cachedContentScale
+
+    /** the color buffer that is presented */
+    val colorBuffer: ColorBufferVulkan?
+        get() = colorBuffers.firstOrNull()
+
+    /** makes the buffers again when the size or content scale of the program changed */
+    fun resize() {
+        val width = program.width
+        val height = program.height
+        val contentScale = program.window.contentScale
+        if (width == cachedWidth && height == cachedHeight && contentScale == cachedContentScale && hasColorAttachments) {
+            return
+        }
+        driver.endRendering(this)
+        val oldColor = colorBuffers.firstOrNull()
+        val oldDepth = depthBuffer
+        detachColorAttachments()
+        detachDepthBuffer()
+        oldColor?.destroy()
+        oldDepth?.destroy()
+        cachedWidth = width
+        cachedHeight = height
+        cachedContentScale = contentScale
+        if (width > 0 && height > 0) {
+            attach(driver.createColorBuffer(width, height, contentScale, ColorFormat.RGBa, ColorType.UINT8_SRGB, BufferMultisample.Disabled, 1, null))
+            attach(driver.createDepthBuffer(effectiveWidth, effectiveHeight, DepthFormat.DEPTH24_STENCIL8, BufferMultisample.Disabled, null))
+        }
+    }
 }
