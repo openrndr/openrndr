@@ -121,8 +121,8 @@ internal fun topology(primitive: DrawPrimitive): Int = when (primitive) {
     DrawPrimitive.POINTS -> VK_PRIMITIVE_TOPOLOGY_POINT_LIST
     DrawPrimitive.LINES -> VK_PRIMITIVE_TOPOLOGY_LINE_LIST
     DrawPrimitive.LINE_STRIP -> VK_PRIMITIVE_TOPOLOGY_LINE_STRIP
-    // MoltenVK has no triangle fans and Vulkan no line loops, they are to be converted to lists
-    else -> throw IllegalArgumentException("$primitive is not supported by the Vulkan backend yet")
+    // the driver draws triangle fans and line loops as triangle lists and line strips
+    else -> throw IllegalArgumentException("$primitive has no Vulkan topology")
 }
 
 /** the color and alpha equations and factors of [blendMode] as in the OpenGL driver, null for no blending */

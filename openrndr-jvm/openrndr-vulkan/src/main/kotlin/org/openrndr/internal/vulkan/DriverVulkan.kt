@@ -26,7 +26,8 @@ internal fun notImplemented(what: String): Nothing = TODO("Vulkan backend: $what
  * coordinates and `gl_FragCoord` agree with the OpenGL driver. Presenting to a window flips the image.
  *
  * Implemented so far: shaders with uniforms and textures, color and depth buffers, render targets, vertex and index
- * buffers, plain, indexed and instanced draws with blending, depth testing, culling, color masks and clipping.
+ * buffers, plain, indexed and instanced draws of all primitives with blending, depth testing, culling, color masks and
+ * clipping.
  * Everything else throws.
  */
 class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoCloseable {
@@ -439,6 +440,11 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
         }
     }
 
+    /**
+     * Draws [count] vertices from [first], or [count] indices of [indexBuffer] from [indexOffsetInBytes]. Triangle fans,
+     * which MoltenVK doesn't have, and line loops, which Vulkan doesn't have, are drawn as triangle lists and line
+     * strips of indices made on the CPU.
+     */
     private fun draw(
         shader: Shader,
         vertexBuffers: List<VertexBuffer>,
@@ -458,6 +464,49 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
                 "the index offset of $indexOffsetInBytes bytes is not a multiple of the ${indexBuffer.type.sizeInBytes} bytes of an index"
             }
         }
+        when (primitive) {
+            DrawPrimitive.TRIANGLE_FAN, DrawPrimitive.LINE_LOOP -> {
+                val original = if (indexBuffer == null) IntArray(count) { first + it } else
+                    (indexBuffer as IndexBufferVulkan).readIndices(indexOffsetInBytes, count)
+                val converted = if (primitive == DrawPrimitive.TRIANGLE_FAN) {
+                    if (count < 3) return
+                    IntArray((count - 2) * 3) { i ->
+                        val triangle = i / 3
+                        when (i % 3) {
+                            0 -> original[0]
+                            1 -> original[triangle + 1]
+                            else -> original[triangle + 2]
+                        }
+                    }
+                } else {
+                    if (count < 2) return
+                    original + original[0]
+                }
+                val convertedPrimitive = if (primitive == DrawPrimitive.TRIANGLE_FAN) DrawPrimitive.TRIANGLES else DrawPrimitive.LINE_STRIP
+                record(shader, vertexBuffers, instanceAttributes, convertedPrimitive, 0, converted.size, firstInstance, instanceCount, null, 0, converted)
+            }
+
+            else -> record(shader, vertexBuffers, instanceAttributes, primitive, first, count, firstInstance, instanceCount, indexBuffer as IndexBufferVulkan?, indexOffsetInBytes, null)
+        }
+    }
+
+    /**
+     * Records a draw of [count] vertices from [first], or of [count] indices of [indexBuffer] from
+     * [indexOffsetInBytes], or of the [generatedIndices].
+     */
+    private fun record(
+        shader: Shader,
+        vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        first: Int,
+        count: Int,
+        firstInstance: Int,
+        instanceCount: Int,
+        indexBuffer: IndexBufferVulkan?,
+        indexOffsetInBytes: Int,
+        generatedIndices: IntArray?
+    ) {
         shader as ShaderVulkan
         val program = shader.program
         val target = activeRenderTarget as RenderTargetVulkan
@@ -490,8 +539,13 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
 
         val pipeline = pipelines.pipeline(pipelineKey(program, vertexBuffers, instanceAttributes, primitive, target, style))
 
-        // the uniforms first: running out of uniform memory flushes, which would reset the descriptor sets
+        // what the draw allocates fits after this, a flush would reset the allocations and the descriptor sets
+        recorder.reserve(
+            shader.stageValues.values.sumOf { recorder.uniformSize(it.block.size) },
+            (generatedIndices?.size ?: 0) * 4L
+        )
         val uniformOffsets = shader.stageValues.mapValues { (_, values) -> recorder.uniforms(values.buffer) }
+        val generated = generatedIndices?.let { recorder.indices(it) }
         val set = recorder.descriptorSet(program.descriptorSetLayout)
 
         // textures are put in the layout for sampling outside of rendering
@@ -567,8 +621,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, AutoClos
             handles.flip()
             vkCmdBindVertexBuffers(cmd, 0, handles, stack.callocLong(buffers.size))
             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, program.pipelineLayout, 0, stack.longs(set), null)
-            if (indexBuffer != null) {
-                indexBuffer as IndexBufferVulkan
+            if (generated != null) {
+                vkCmdBindIndexBuffer(cmd, generated.first, generated.second, VK_INDEX_TYPE_UINT32)
+                vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
+            } else if (indexBuffer != null) {
                 indexBuffer.usedIn = recorder.submission
                 vkCmdBindIndexBuffer(cmd, indexBuffer.buffer.buffer, indexOffsetInBytes.toLong(), indexBuffer.indexType)
                 vkCmdDrawIndexed(cmd, count, instanceCount, 0, 0, firstInstance)
