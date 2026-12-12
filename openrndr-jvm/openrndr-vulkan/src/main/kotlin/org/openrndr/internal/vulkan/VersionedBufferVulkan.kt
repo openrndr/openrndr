@@ -28,6 +28,10 @@ class BufferBinding(val buffer: Long, val offset: Long)
  * The mirror is made at the first write, buffers that are never written, like the large buffers of the Drawer that
  * only large shapes need, take no memory on the CPU. It is allocated outside of the Java heap and freed when the
  * buffer is closed.
+ *
+ * A buffer that shaders may write, bound as a storage buffer, is [gpuOwned]: its contents stay in its own memory and
+ * the mirror is dropped, it would not stay true. Writes are then copied to the memory in the order of the recorded
+ * work and reads copy it back, as for shader storage buffers.
  */
 class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, private val usage: Int) : AutoCloseable {
     private var mirrorBuffer: ByteBuffer? = null
@@ -60,6 +64,34 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     private val free = ArrayDeque<VulkanBuffer>()
     private var closed = false
 
+    /** do shaders write the buffer? Then [own] holds its contents, see [makeGpuOwned] */
+    var gpuOwned = false
+        private set
+
+    /**
+     * Makes the buffer one that shaders may write: its contents are put in its own memory, which doesn't move after
+     * this, and the copy on the CPU is dropped.
+     * @return the memory of the buffer
+     */
+    fun makeGpuOwned(): VulkanBuffer {
+        if (gpuOwned) return own
+        val mirrorBuffer = mirrorBuffer
+        if (mirrorBuffer != null) {
+            // the own memory is written from the mirror once the GPU no longer reads it
+            if (ownInUse) driver.flush()
+            if (ownStale) {
+                ownValid.clear()
+                ownStale = false
+            }
+            fill(own, ownValid, 0, size)
+            memFree(mirrorBuffer)
+            this.mirrorBuffer = null
+        }
+        stream = null
+        gpuOwned = true
+        return own
+    }
+
     /** how often the buffer was written elsewhere than its own memory, for tests */
     var moves = 0
         private set
@@ -76,6 +108,10 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     fun write(data: ByteBuffer, offset: Int) {
         val length = data.remaining()
         require(offset >= 0 && offset + length <= size) { "writing $length bytes at $offset exceeds the $size bytes of the buffer" }
+        if (gpuOwned) {
+            uploadToBuffer(driver, own, offset.toLong(), data)
+            return
+        }
         mirror.duplicate().position(offset).put(data.duplicate())
         val start = offset.toLong()
         val end = start + length
@@ -127,8 +163,12 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
         ownStale = false
     }
 
-    /** reads the contents from [offset] to [target], from the copy on the CPU */
+    /** reads the contents from [offset] to [target], from the copy on the CPU or from the GPU when it is [gpuOwned] */
     fun read(target: ByteBuffer, offset: Int) {
+        if (gpuOwned) {
+            downloadFromBuffer(driver, own, offset.toLong(), minOf(target.remaining(), (size - offset).toInt()), target)
+            return
+        }
         val source = mirror.duplicate()
         source.position(offset).limit(offset + minOf(target.remaining(), (size - offset).toInt()))
         target.duplicate().put(source)
@@ -141,8 +181,9 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     fun prepare(start: Long = 0, end: Long = size): BufferBinding {
         val s = start.coerceIn(0, size)
         val e = end.coerceIn(0, size)
-        // the contents of a buffer that was never written are undefined, as in OpenGL
-        if (mirrorBuffer == null) {
+        // the contents of a buffer that was never written are undefined, as in OpenGL, those of a buffer that is
+        // owned by the GPU are in its own memory
+        if (mirrorBuffer == null || gpuOwned) {
             ownUsedIn = recorder.submission
             return BufferBinding(own.buffer, 0)
         }
