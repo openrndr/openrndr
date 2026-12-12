@@ -235,6 +235,15 @@ interface StyleImageBindings {
                 "Image3D,${value.volumeTexture.format.name},${value.volumeTexture.type.name}"
             }
 
+            // a single side of a cubemap and a single slice of a volume texture are 2D images
+            is CubemapLayerImageBinding -> {
+                "Image2D,${value.cubemap.format.name},${value.cubemap.type.name}"
+            }
+
+            is VolumeTextureLayerImageBinding -> {
+                "Image2D,${value.volumeTexture.format.name},${value.volumeTexture.type.name}"
+            }
+
             else -> error("unsupported image binding")
         }
     }
