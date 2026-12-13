@@ -111,6 +111,31 @@ class TestIndirectDrawsGL3 : AbstractApplicationTestFixture() {
     }
 
     @Test
+    fun `compute styles bind command buffers next to buffers of structs`() {
+        if (!supported) return
+        // 1 for the quads to draw: read by the compute style through the view of a vertex buffer, a buffer of structs
+        val kept = vertexBuffer(vertexFormat(BufferAlignment.STD430) { attribute("kept", VertexElementType.FLOAT32) }, 4)
+        val view = kept.shaderStorageBufferView()
+        kept.shadow.writer().apply { rewind(); for (value in listOf(0f, 1f, 1f, 0f)) write(value) }
+        kept.shadow.upload()
+        val commands = commandBuffer(4u)
+        computeStyle {
+            workGroupSize = IntVector3(4, 1, 1)
+            computeTransform = """
+                uint i = gl_GlobalInvocationID.x;
+                b_commands.commands[i].vertexCount = 6u;
+                b_commands.commands[i].instanceCount = uint(b_kept.vertex[i].kept);
+                b_commands.commands[i].baseVertex = int(i) * 6;
+                b_commands.commands[i].baseInstance = i;
+            """.trimIndent()
+            buffer("commands", commands)
+            buffer("kept", view)
+        }.execute(1, 1, 1)
+        driver.memoryBarrier(setOf(MemoryBarrier.COMMAND))
+        assertEquals(listOf(0f, 0.5f, 0.75f, 0f), drawn { it.vertexBufferCommands(listOf(quads), listOf(values), DrawPrimitive.TRIANGLES, commands, 4) })
+    }
+
+    @Test
     fun `the drawer draws commands from their offset, and indexed commands`() {
         if (!supported) return
         val commands = commandBuffer(4u)
