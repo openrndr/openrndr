@@ -298,4 +298,32 @@ class TestComputeStyleGL3 : AbstractApplicationTestFixture() {
             assertEquals(side * side, buffer.int)
         }
     }
+
+    /**
+     * An array size of 1 declares an array of one element, so the shader of a buffer with a size known at run time
+     * indexes it whatever the size; elements without an array size are not arrays.
+     */
+    @Test
+    fun testArraysOfOne() {
+        if (Driver.capabilities.compute) {
+            val buffer = shaderStorageBuffer(shaderStorageFormat {
+                primitive("seen", BufferPrimitiveType.FLOAT32, 1)
+                struct("Item", "items", 1) { primitive("value", BufferPrimitiveType.FLOAT32) }
+                primitive("last", BufferPrimitiveType.FLOAT32)
+            })
+            computeStyle {
+                computeTransform = """
+                    b_data.seen[0] = 7.0;
+                    b_data.items[0].value = 2.5;
+                    b_data.last = 3.0;
+                """.trimIndent()
+                buffer("data", buffer)
+            }.execute(1, 1, 1)
+            buffer.shadow.download()
+            buffer.shadow.reader().apply {
+                rewind()
+                assertEquals(listOf(7.0f, 2.5f, 3.0f), List(3) { readFloat() })
+            }
+        }
+    }
 }

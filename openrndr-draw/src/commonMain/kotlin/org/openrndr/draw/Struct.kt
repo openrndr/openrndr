@@ -139,7 +139,7 @@ fun structToShaderStorageFormat(struct: Struct<*>): ShaderStorageFormat {
                 }
             }
 
-            val arraySize = tokens.getOrNull(1)?.toIntOrNull() ?: 1
+            val arraySize = tokens.getOrNull(1)?.toIntOrNull() ?: 0
             if (!isStruct(tokens[0])) {
                 val bmt = structTypeToSsboType(tokens[0])
                 ssf.primitive(name, bmt, arraySize)

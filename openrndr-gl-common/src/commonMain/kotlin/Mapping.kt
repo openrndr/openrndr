@@ -135,7 +135,7 @@ struct $structName {
 
 internal val ShaderStoragePrimitive.glslDefinition: String
     get() {
-        return if (arraySize == 1) {
+        return if (arraySize == 0) {
             "${type.glslType} ${name};"
         } else {
             "${type.glslType}[${arraySize}] ${name};"
@@ -147,7 +147,7 @@ internal val ShaderStorageFormat.glslLayout: String
         when (it) {
             is ShaderStoragePrimitive -> it.glslDefinition
             is ShaderStorageStruct -> {
-                if (it.arraySize == 1) {
+                if (it.arraySize == 0) {
                     "${it.structName} ${it.name};"
                 } else {
                     "${it.structName}[${it.arraySize}] ${it.name};"
@@ -161,7 +161,7 @@ internal val ShaderStorageStruct.glslLayout: String
         when (it) {
             is ShaderStoragePrimitive -> it.glslDefinition
             is ShaderStorageStruct -> {
-                if (it.arraySize == 1) {
+                if (it.arraySize == 0) {
                     "${it.structName} ${it.name};"
                 } else {
                     "${it.structName}[${it.arraySize}] ${it.name};"

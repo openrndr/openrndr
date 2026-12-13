@@ -1,4 +1,6 @@
 import org.openrndr.draw.BufferPrimitiveType
+import org.openrndr.draw.computeStyle
+import org.openrndr.draw.execute
 import org.openrndr.draw.shaderStorageBuffer
 import org.openrndr.draw.shaderStorageFormat
 import org.openrndr.internal.Driver
@@ -129,5 +131,31 @@ class TestShaderStorageBufferVulkan {
         reader.rewind()
         assertEquals(0.5f, reader.readFloat())
         buffer.destroy()
+    }
+
+    /**
+     * An array size of 1 declares an array of one element, so the shader of a buffer with a size known at run time
+     * indexes it whatever the size; elements without an array size are not arrays.
+     */
+    @Test
+    fun `an array size of 1 declares an array of one element`() {
+        val buffer = shaderStorageBuffer(shaderStorageFormat {
+            primitive("seen", BufferPrimitiveType.FLOAT32, 1)
+            struct("Item", "items", 1) { primitive("value", BufferPrimitiveType.FLOAT32) }
+            primitive("last", BufferPrimitiveType.FLOAT32)
+        })
+        computeStyle {
+            computeTransform = """
+                b_data.seen[0] = 7.0;
+                b_data.items[0].value = 2.5;
+                b_data.last = 3.0;
+            """.trimIndent()
+            buffer("data", buffer)
+        }.execute(1, 1, 1)
+        buffer.shadow.download()
+        buffer.shadow.reader().apply {
+            rewind()
+            assertEquals(listOf(7.0f, 2.5f, 3.0f), List(3) { readFloat() })
+        }
     }
 }
