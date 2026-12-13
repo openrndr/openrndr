@@ -398,4 +398,31 @@ class TestDrawPipelineGL3 : AbstractApplicationTestFixture() {
         build(0.5, 2, Vector4(0.5, 0.0, 0.0, 1.0)).execute()
         assertEquals(listOf(0f, 0f, 0.25f, 0.125f), reds(target))
     }
+
+    @Test
+    fun `draws in a row of one style and group keep what their own blocks set`() {
+        val target = target()
+        val style = style()
+        val material = parameterGroup { parameter("color", Vector4(0.5, 0.0, 0.0, 1.0)) }
+        var second = Vector4(0.25, 0.0, 0.0, 1.0)
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels }
+                // the group's values, then a block's color over them, then the group's again, then a block's scale
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(0) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(1); parameter("color", second) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(2) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(3); parameter("scale", 0.5) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.25f, 0.5f, 0.25f), reds(target))
+        // the values of the group and of the block change
+        material.parameter("color", Vector4(1.0, 0.0, 0.0, 1.0))
+        second = Vector4(0.75, 0.0, 0.0, 1.0)
+        pipeline.execute()
+        assertEquals(listOf(1f, 0.75f, 1f, 0.5f), reds(target))
+    }
 }
