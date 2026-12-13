@@ -419,6 +419,9 @@ abstract class ProgramShaderVulkan(
             val level = imageBinding.level
             require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels is bound to '$name'" }
             require(dim == ImageDim.D2) { "'$name' is a $dim image, a side or slice is bound to it" }
+            require(image.kind != ImageKind.TEXTURE_3D || driver.device.has2DImagesOf3DImages) {
+                "the Vulkan device can't bind slices of volume textures as images, a slice is bound to '$name'"
+            }
             return ImageTarget(image, image.subresourceView(level, single.second), image.levelWidth(level), image.levelHeight(level))
         }
         val texture: Any = when (imageBinding) {

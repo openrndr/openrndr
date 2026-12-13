@@ -360,7 +360,6 @@ class DepthBufferVulkan(
         destroyed = true
         session?.untrack(this)
         driver.recorder.afterCompletion {
-            if (sampledViewHandle != VK_NULL_HANDLE) vkDestroyImageView(driver.device.device, sampledViewHandle, null)
             image.close()
         }
     }

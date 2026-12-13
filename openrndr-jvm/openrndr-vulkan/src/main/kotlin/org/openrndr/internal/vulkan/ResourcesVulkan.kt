@@ -59,6 +59,7 @@ class VulkanBuffer(
             allocation = pAllocation.get(0)
             mapped = if (hostAccess == HostAccess.NONE) null else memByteBuffer(info.pMappedData(), size.toInt())
         }
+        device.own(this)
     }
 
     /** makes the CPU's writes to [mapped] visible to the GPU, a no-op on coherent memory */
@@ -67,7 +68,9 @@ class VulkanBuffer(
     /** makes the GPU's writes visible to the CPU in [mapped], a no-op on coherent memory */
     fun invalidate() = vmaInvalidateAllocation(device.allocator, allocation, 0, VK_WHOLE_SIZE)
 
-    override fun close() = vmaDestroyBuffer(device.allocator, buffer, allocation)
+    override fun close() {
+        if (device.disown(this)) vmaDestroyBuffer(device.allocator, buffer, allocation)
+    }
 }
 
 /**
@@ -109,6 +112,9 @@ class VulkanImage(
     private val allocation: Long
     var layout = VK_IMAGE_LAYOUT_UNDEFINED
 
+    /** the views made by [createView] that are not destroyed yet */
+    private val views = HashSet<Long>()
+
     /**
      * Applies the clear of a render target the image is attached to that was deferred to the start of its rendering,
      * set while there is one. Work that uses the image otherwise applies it first, see [prepare].
@@ -120,7 +126,9 @@ class VulkanImage(
             val flags = when (kind) {
                 ImageKind.CUBE, ImageKind.CUBE_ARRAY -> VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT
                 // the slices of 3D images are seen as layers of 2D images to draw to them
-                ImageKind.TEXTURE_3D -> if (device.has2DViewsOf3DImages) VK11.VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT else 0
+                // and as 2D images to bind them as storage images
+                ImageKind.TEXTURE_3D -> (if (device.has2DViewsOf3DImages) VK11.VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT else 0) or
+                        (if (device.has2DImagesOf3DImages) EXTImage2dViewOf3d.VK_IMAGE_CREATE_2D_VIEW_COMPATIBLE_BIT_EXT else 0)
                 else -> 0
             }
             val imageInfo = VkImageCreateInfo.calloc(stack)
@@ -145,6 +153,7 @@ class VulkanImage(
 
         }
         view = createView(aspect)
+        device.own(this)
     }
 
     /** the width of [level] */
@@ -158,7 +167,7 @@ class VulkanImage(
 
     /**
      * Makes a view of the [aspect] of [levelCount] levels from [baseLevel] and [layerCount] layers from [baseLayer],
-     * all of them by default, seen as [viewType]. The caller destroys it.
+     * all of them by default, seen as [viewType]. It is destroyed with the image, or before with [destroyView].
      */
     fun createView(
         aspect: Int,
@@ -180,8 +189,13 @@ class VulkanImage(
                 }
             val pView = stack.mallocLong(1)
             check(vkCreateImageView(device.device, viewInfo, null, pView), "vkCreateImageView")
-            return pView.get(0)
+            return pView.get(0).also { views.add(it) }
         }
+    }
+
+    /** destroys [view], which [createView] made, before the image is closed */
+    fun destroyView(view: Long) {
+        if (views.remove(view)) vkDestroyImageView(device.device, view, null)
     }
 
     /** the views of single levels and layers made by [subresourceView], destroyed with the image */
@@ -255,8 +269,10 @@ class VulkanImage(
                 .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                 .image(image)
                 .subresourceRange {
+                    // all slices of 3D images, whose slices can be seen as layers: what a count of layers is differs
+                    // between versions of Vulkan
                     it.aspectMask(aspect).baseMipLevel(baseLevel).levelCount(levelCount)
-                        .baseArrayLayer(0).layerCount(layers)
+                        .baseArrayLayer(0).layerCount(if (kind == ImageKind.TEXTURE_3D) VK_REMAINING_ARRAY_LAYERS else layers)
                 }
             val dependency = VkDependencyInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_DEPENDENCY_INFO)
@@ -266,9 +282,10 @@ class VulkanImage(
     }
 
     override fun close() {
-        subresourceViews.values.forEach { vkDestroyImageView(device.device, it, null) }
+        if (!device.disown(this)) return
+        views.forEach { vkDestroyImageView(device.device, it, null) }
+        views.clear()
         subresourceViews.clear()
-        vkDestroyImageView(device.device, view, null)
         vmaDestroyImage(device.allocator, image, allocation)
     }
 }
