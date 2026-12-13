@@ -9,6 +9,7 @@ import org.openrndr.draw.*
 import org.openrndr.internal.ImageData
 import org.openrndr.internal.ImageDriver
 import org.openrndr.internal.ImageSaveConfiguration
+import org.openrndr.internal.OverwrittenTarget
 import org.openrndr.internal.glcommon.ColorBufferShadowGLCommon
 import org.openrndr.internal.glcommon.defaultCopyRectangles
 import org.openrndr.shape.IntRectangle
@@ -379,7 +380,7 @@ open class RenderTargetVulkan(
     override val contentScale: Double,
     override val multisample: BufferMultisample,
     override val session: Session?
-) : RenderTarget {
+) : RenderTarget, OverwrittenTarget {
     override val colorAttachments: MutableList<ColorAttachment> = mutableListOf()
     override val blendModes: MutableList<BlendMode> = mutableListOf()
     private val owned = mutableListOf<AutoCloseable>()
@@ -398,6 +399,11 @@ open class RenderTargetVulkan(
     internal var pendingDepth: Double? = null
     internal var pendingStencil: Int? = null
     internal val hasPendingClears get() = pendingColors.isNotEmpty() || pendingDepth != null || pendingStencil != null
+
+    /** are the color attachments overwritten as a whole by the rendering that starts next? Then they are not loaded */
+    internal var pendingOverwrite = false
+
+    override fun contentsOverwritten() = driver.contentsOverwritten(this)
 
     /** increases when the attachments or blend modes change, pipelines chosen for the target are chosen again */
     var version = 0
@@ -528,6 +534,7 @@ open class RenderTargetVulkan(
         attachTexture(volumeTexture, level, true) { LayeredVolumeTextureAttachment(it, name, volumeTexture, level) }
 
     override fun detachColorAttachments() {
+        pendingOverwrite = false
         driver.endRendering(this)
         colorAttachments.clear()
         blendModes.clear()
