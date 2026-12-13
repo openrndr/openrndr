@@ -503,4 +503,60 @@ class TestDrawPipelineVulkan {
         pipeline.execute()
         assertEquals(listOf(1f, 0.75f, 1f, 0.5f), reds(target))
     }
+
+    @Test
+    fun `indexed draws of the drawer and of pipelines start at an index, with indices of 16 and of 32 bits`() {
+        // two quads, over the pixels at x = 0 and x = 1
+        val quads = vertexBuffer(vertexFormat { position(3) }, 12).apply {
+            put {
+                for (x in 0 until 2) {
+                    val x0 = x.toDouble(); val x1 = x0 + 1.0
+                    write(Vector3(x0, 0.0, 0.0)); write(Vector3(x1, 0.0, 0.0)); write(Vector3(x1, 1.0, 0.0))
+                    write(Vector3(x0, 0.0, 0.0)); write(Vector3(x1, 1.0, 0.0)); write(Vector3(x0, 1.0, 0.0))
+                }
+            }
+        }
+        for (type in IndexType.entries) {
+            val indices = indexBuffer(12, type)
+            val data = ByteBuffer.allocateDirect(12 * type.sizeInBytes).order(ByteOrder.nativeOrder())
+            repeat(12) { if (type == IndexType.INT16) data.putShort(it.toShort()) else data.putInt(it) }
+            indices.write(data.flip() as ByteBuffer)
+            val style = style()
+
+            // the second quad only: 6 indices from index 6
+            val target = target()
+            drawPipeline {
+                pass(target) {
+                    clear(color = ColorRGBa.BLACK)
+                    each { projection = pixels }
+                    draw(quads, DrawPrimitive.TRIANGLES, style = style, indexBuffer = indices, first = 6, count = 6)
+                }
+            }.execute()
+            assertEquals(listOf(0f, 1f, 0f, 0f), reds(target), "$type, pipeline")
+
+            // the block of a draw chooses the first index, and instances start there as well
+            val chosen = target()
+            drawPipeline {
+                pass(chosen) {
+                    clear(color = ColorRGBa.BLACK)
+                    each { projection = pixels }
+                    draw(quads, DrawPrimitive.TRIANGLES, style = style, indexBuffer = indices) { first = 6; count = 6 }
+                    draw(quads, DrawPrimitive.TRIANGLES, style = style, indexBuffer = indices, instanceCount = 1, first = 6, count = 6) { model = at(2) }
+                }
+            }.execute()
+            assertEquals(listOf(0f, 1f, 0f, 1f), reds(chosen), "$type, pipeline blocks and instances")
+
+            val drawn = target()
+            Drawer(driver).isolatedWithTarget(drawn) {
+                clear(ColorRGBa.BLACK)
+                view = org.openrndr.math.Matrix44.IDENTITY
+                projection = pixels
+                shadeStyle = style
+                vertexBuffer(indices, listOf(quads), DrawPrimitive.TRIANGLES, 6, 6)
+                model = at(2)
+                vertexBufferInstances(indices, listOf(quads), emptyList(), DrawPrimitive.TRIANGLES, 1, 6, 6)
+            }
+            assertEquals(listOf(0f, 1f, 0f, 1f), reds(drawn), "$type, drawer")
+        }
+    }
 }

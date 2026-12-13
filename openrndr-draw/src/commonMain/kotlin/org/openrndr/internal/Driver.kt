@@ -394,7 +394,7 @@ expect interface Driver {
      * @param indexBuffer The index buffer that specifies the order of vertices for drawing.
      * @param vertexBuffers A list of vertex buffers containing vertex data used for rendering.
      * @param drawPrimitive The type of primitive (e.g., triangles, lines) to render.
-     * @param indexOffset The starting index in the index buffer for rendering.
+     * @param indexOffset The first index to draw, counted in indices of the index buffer, not in bytes.
      * @param indexCount The number of indices to be rendered.
      * @param verticesPerPatch The number of vertices in each patch when rendering with tessellation. Defaults to 0.
      */
@@ -432,7 +432,7 @@ expect interface Driver {
      * @param vertexBuffers A list of vertex buffers providing vertex attributes for the geometry.
      * @param instanceAttributes A list of vertex buffers providing attributes specific to each instance.
      * @param drawPrimitive The type of primitive to be drawn (e.g., triangles, lines, or patches).
-     * @param indexOffset The starting offset in the index buffer for drawing.
+     * @param indexOffset The first index to draw, counted in indices of the index buffer, not in bytes.
      * @param indexCount The number of indices to be read from the index buffer for drawing.
      * @param instanceOffset The starting offset for the instance data.
      * @param instanceCount The number of instances to be drawn.

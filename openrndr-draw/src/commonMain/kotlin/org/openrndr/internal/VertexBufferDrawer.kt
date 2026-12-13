@@ -125,7 +125,7 @@ class VertexBufferDrawer {
      *   texture coordinates.
      * @param instanceAttributes The list of vertex buffers containing per-instance attribute data
      *   (e.g., transformations or instance-specific properties).
-     * @param offset The starting offset in the index buffer for rendering.
+     * @param offset The first index to draw, counted in indices of the index buffer, not in bytes.
      * @param indexCount The number of indices from the index buffer to be used for rendering.
      * @param instanceCount The number of instances of the specified primitive to render.
      */

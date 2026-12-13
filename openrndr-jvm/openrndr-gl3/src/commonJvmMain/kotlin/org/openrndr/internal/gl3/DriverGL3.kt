@@ -1298,7 +1298,8 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExe
 
 
         val profiled = beginProfiled(shader.profileCounters, shader.name, dispatch = false)
-        glDrawElements(drawPrimitive.glType(), indexCount, indexBuffer.type.glType(), indexOffset.toLong())
+        // the offset is in indices, OpenGL takes it in bytes
+        glDrawElements(drawPrimitive.glType(), indexCount, indexBuffer.type.glType(), indexOffset.toLong() * indexBuffer.type.sizeInBytes)
         endProfiled(profiled)
 
 
@@ -1413,7 +1414,8 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExe
                 drawPrimitive.glType(),
                 indexCount,
                 indexBuffer.type.glType(),
-                indexOffset.toLong(),
+                // the offset is in indices, OpenGL takes it in bytes
+                indexOffset.toLong() * indexBuffer.type.sizeInBytes,
                 instanceCount
             )
         } else {
@@ -1421,7 +1423,8 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExe
                 drawPrimitive.glType(),
                 indexCount,
                 indexBuffer.type.glType(),
-                indexOffset.toLong(),
+                // the offset is in indices, OpenGL takes it in bytes
+                indexOffset.toLong() * indexBuffer.type.sizeInBytes,
                 instanceCount,
                 instanceOffset
             )

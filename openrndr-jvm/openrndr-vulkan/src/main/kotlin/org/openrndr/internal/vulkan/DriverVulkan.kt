@@ -352,7 +352,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         indexOffset: Int,
         indexCount: Int,
         verticesPerPatch: Int
-    ): Unit = draw(shader, vertexBuffers, emptyList(), drawPrimitive, 0, indexCount, 0, 1, indexBuffer, indexOffset)
+    ): Unit = draw(
+        shader, vertexBuffers, emptyList(), drawPrimitive, 0, indexCount, 0, 1,
+        indexBuffer, indexOffset * indexBuffer.type.sizeInBytes
+    )
 
     override fun drawInstances(
         shader: Shader,
@@ -379,7 +382,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         verticesPerPatch: Int
     ): Unit = draw(
         shader, vertexBuffers, instanceAttributes, drawPrimitive, 0, indexCount, instanceOffset, instanceCount,
-        indexBuffer, indexOffset
+        indexBuffer, indexOffset * indexBuffer.type.sizeInBytes
     )
 
     override fun setState(drawStyle: DrawStyle) {
