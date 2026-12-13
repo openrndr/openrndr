@@ -153,6 +153,66 @@ void main() { o_color = int(gl_FragCoord.x) == 0 ? texture(p_t0, vec4(1.0, 0.0, 
         assertColor(layerColor(4), first(), "+Z of the cubemap")
     }
 
+    /**
+     * Textures get the usage images need when they are first bound as one, their image is replaced then: what was
+     * written to their layers before is kept, and a render target a layer is attached to draws to the new image
+     */
+    @Test
+    fun `textures that were written keep their layers when they are first bound as images`() {
+        val array = arrayTexture(2, 2, 2, ColorFormat.RGBa, ColorType.FLOAT32, 1)
+        val volume = volumeTexture(2, 2, 2, ColorFormat.RGBa, ColorType.FLOAT32, 1)
+        val cube = cubemap(2, ColorFormat.RGBa, ColorType.FLOAT32, 1, session = null)
+        for (layer in 0 until 2) {
+            array.write(layer, solid(2, layerColor(layer)), ColorFormat.RGBa, ColorType.FLOAT32, 0)
+            volume.write(layer, solid(2, layerColor(layer + 2)), ColorFormat.RGBa, ColorType.FLOAT32, 0)
+        }
+        for (side in CubemapSide.entries) cube.write(side, solid(2, layerColor(side.ordinal + 4)), ColorFormat.RGBa, ColorType.FLOAT32, 0)
+        val target = renderTarget(2, 2, 1.0) { arrayTexture(array, 0) }
+
+        // halves the blue of all layers
+        computeStyle {
+            workGroupSize = IntVector3(2, 2, 1)
+            computeTransform = """
+                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                for (int z = 0; z < 2; z++) {
+                    imageStore(p_array, ivec3(p, z), imageLoad(p_array, ivec3(p, z)) * vec4(1.0, 1.0, 0.5, 1.0));
+                    imageStore(p_volume, ivec3(p, z), imageLoad(p_volume, ivec3(p, z)) * vec4(1.0, 1.0, 0.5, 1.0));
+                }
+                for (int z = 0; z < 6; z++) {
+                    imageStore(p_cube, ivec3(p, z), imageLoad(p_cube, ivec3(p, z)) * vec4(1.0, 1.0, 0.5, 1.0));
+                }
+            """.trimIndent()
+            image("array", array.imageBinding(0, ImageAccess.READ_WRITE))
+            image("volume", volume.imageBinding(0, ImageAccess.READ_WRITE))
+            image("cube", cube.imageBinding(0, ImageAccess.READ_WRITE))
+        }.execute(1, 1, 1)
+
+        val read = colorBuffer(2, 2, type = ColorType.FLOAT32)
+        fun first(): ColorRGBa {
+            val data = ByteBuffer.allocateDirect(2 * 2 * 16).order(ByteOrder.nativeOrder())
+            read.read(data, ColorFormat.RGBa, ColorType.FLOAT32)
+            return ColorRGBa(data.getFloat(0).toDouble(), data.getFloat(4).toDouble(), data.getFloat(8).toDouble(), data.getFloat(12).toDouble())
+        }
+        fun halved(layer: Int) = layerColor(layer).copy(b = 0.5)
+        array.copyTo(1, read)
+        assertColor(halved(1), first(), "layer 1 of the array texture")
+        volume.copyTo(read, 1)
+        assertColor(halved(3), first(), "slice 1 of the volume texture")
+        cube.copyTo(read, CubemapSide.NEGATIVE_Z)
+        assertColor(halved(4 + CubemapSide.NEGATIVE_Z.ordinal), first(), "-Z of the cubemap")
+
+        // the render target draws to layer 0 of the new image
+        val red = Shader.createFromCode(
+            vsCode = "#version 450\nin vec3 a_position;\nvoid main() { gl_Position = vec4(a_position, 1.0); }",
+            fsCode = "#version 450\nout vec4 o_color;\nvoid main() { o_color = vec4(1.0, 0.0, 0.0, 1.0); }", name = "red"
+        )
+        draw(target, red)
+        array.copyTo(0, read)
+        assertColor(ColorRGBa(1.0, 0.0, 0.0, 1.0), first(), "layer 0 of the array texture, drawn to")
+        array.copyTo(1, read)
+        assertColor(halved(1), first(), "layer 1 of the array texture, after the draw")
+    }
+
     @Test
     fun `samplers of all kinds sample black when nothing is bound`() {
         val samplers = listOf("sampler2DArray" to "vec3(0.5)", "samplerCube" to "vec3(1.0, 0.0, 0.0)", "sampler3D" to "vec3(0.5)", "samplerCubeArray" to "vec4(1.0, 0.0, 0.0, 0.0)")

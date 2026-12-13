@@ -18,10 +18,10 @@ internal fun sameBytes(format: ColorFormat, type: ColorType, otherFormat: ColorF
     return otherFormat == format && otherType.bytes() == type.bytes()
 }
 
-/** the usage of images of textures of [format], with storage when the device can write the format from shaders */
-internal fun textureUsage(device: VulkanDevice, format: Int): Int =
+/** the usage of images of textures, with storage for those that are bound as images, see [StorageOnDemandImage] */
+internal fun textureUsage(storageUsage: Boolean): Int =
     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT or VK_IMAGE_USAGE_SAMPLED_BIT or VK_IMAGE_USAGE_TRANSFER_SRC_BIT or
-            VK_IMAGE_USAGE_TRANSFER_DST_BIT or (if (device.supportsStorageImage(format)) VK_IMAGE_USAGE_STORAGE_BIT else 0)
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT or (if (storageUsage) VK_IMAGE_USAGE_STORAGE_BIT else 0)
 
 /** the layers of [image] from [layer], or the slices from [layer] of 3D images, of [level] */
 private fun subresource(image: VulkanImage, level: Int, layer: Int, layerCount: Int, set: VkImageSubresourceLayers) {
@@ -186,11 +186,14 @@ internal interface ImageTexture : SampledTexture {
  */
 internal class LayeredImage(
     private val driver: DriverVulkan,
-    val image: VulkanImage,
     private val format: ColorFormat,
     private val type: ColorType,
-    private val untrack: () -> Unit
+    private val untrack: () -> Unit,
+    /** makes the image of the texture, with storage usage or without */
+    make: (storageUsage: Boolean) -> VulkanImage
 ) {
+    val onDemand = StorageOnDemandImage(driver, make)
+    val image: VulkanImage get() = onDemand.image
     private val stored = storedFormat(format, type)
     val bytesPerPixel = stored.componentCount * type.componentSize
     private var destroyed = false
@@ -230,6 +233,7 @@ internal class LayeredImage(
         if (destroyed) return
         destroyed = true
         untrack()
+        val image = image
         driver.recorder.afterCompletion { image.close() }
     }
 }
@@ -250,10 +254,12 @@ class CubemapVulkan(
     override val session: Session?
 ) : Cubemap, ImageTexture {
     override val levels = levelCount(levels, width)
-    override val image = colorFormat(format, type).let {
-        VulkanImage(driver.device, width, width, it, textureUsage(driver.device, it), levels = this.levels, kind = ImageKind.CUBE, layers = 6)
+    private val layered = LayeredImage(driver, format, type, { session?.untrack(this) }) { storageUsage ->
+        VulkanImage(driver.device, width, width, colorFormat(format, type), textureUsage(storageUsage), levels = this.levels, kind = ImageKind.CUBE, layers = 6)
     }
-    private val layered = LayeredImage(driver, image, format, type) { session?.untrack(this) }
+    override val image: VulkanImage get() = layered.image
+    override fun attachedTo(target: RenderTargetVulkan) = layered.onDemand.attachedTo(target)
+    override fun useAsStorageImage() = layered.onDemand.useAsStorageImage()
     override val textureFormat get() = format
     override val textureType get() = type
 
@@ -312,10 +318,12 @@ class ArrayTextureVulkan(
     override val session: Session?
 ) : ArrayTexture(), ImageTexture {
     override val levels = levelCount(levels, maxOf(width, height))
-    override val image = colorFormat(format, type).let {
-        VulkanImage(driver.device, width, height, it, textureUsage(driver.device, it), levels = this.levels, kind = ImageKind.TEXTURE_2D_ARRAY, layers = layers)
+    private val layered = LayeredImage(driver, format, type, { session?.untrack(this) }) { storageUsage ->
+        VulkanImage(driver.device, width, height, colorFormat(format, type), textureUsage(storageUsage), levels = this.levels, kind = ImageKind.TEXTURE_2D_ARRAY, layers = layers)
     }
-    private val layered = LayeredImage(driver, image, format, type) { session?.untrack(this) }
+    override val image: VulkanImage get() = layered.image
+    override fun attachedTo(target: RenderTargetVulkan) = layered.onDemand.attachedTo(target)
+    override fun useAsStorageImage() = layered.onDemand.useAsStorageImage()
     override val textureFormat get() = format
     override val textureType get() = type
 
@@ -378,10 +386,12 @@ class ArrayCubemapVulkan(
     }
 
     override val levels = levelCount(levels, width)
-    override val image = colorFormat(format, type).let {
-        VulkanImage(driver.device, width, width, it, textureUsage(driver.device, it), levels = this.levels, kind = ImageKind.CUBE_ARRAY, layers = layers * 6)
+    private val layered = LayeredImage(driver, format, type, { session?.untrack(this) }) { storageUsage ->
+        VulkanImage(driver.device, width, width, colorFormat(format, type), textureUsage(storageUsage), levels = this.levels, kind = ImageKind.CUBE_ARRAY, layers = layers * 6)
     }
-    private val layered = LayeredImage(driver, image, format, type) { session?.untrack(this) }
+    override val image: VulkanImage get() = layered.image
+    override fun attachedTo(target: RenderTargetVulkan) = layered.onDemand.attachedTo(target)
+    override fun useAsStorageImage() = layered.onDemand.useAsStorageImage()
     override val textureFormat get() = format
     override val textureType get() = type
 
@@ -435,10 +445,12 @@ class VolumeTextureVulkan(
     override val session: Session?
 ) : VolumeTexture, ImageTexture {
     override val levels = levelCount(levels, maxOf(width, height, depth))
-    override val image = colorFormat(format, type).let {
-        VulkanImage(driver.device, width, height, it, textureUsage(driver.device, it), levels = this.levels, kind = ImageKind.TEXTURE_3D, depth = depth)
+    private val layered = LayeredImage(driver, format, type, { session?.untrack(this) }) { storageUsage ->
+        VulkanImage(driver.device, width, height, colorFormat(format, type), textureUsage(storageUsage), levels = this.levels, kind = ImageKind.TEXTURE_3D, depth = depth)
     }
-    private val layered = LayeredImage(driver, image, format, type) { session?.untrack(this) }
+    override val image: VulkanImage get() = layered.image
+    override fun attachedTo(target: RenderTargetVulkan) = layered.onDemand.attachedTo(target)
+    override fun useAsStorageImage() = layered.onDemand.useAsStorageImage()
     override val textureFormat get() = format
     override val textureType get() = type
 
