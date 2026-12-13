@@ -74,6 +74,8 @@ class CommandBufferVulkan<T : CommandBase>(
         } as List<T>
     }
 
+    override fun shaderStorageBufferView(): ShaderStorageBuffer = storage
+
     override fun close() {
         session?.untrack(this)
         storage.destroy()

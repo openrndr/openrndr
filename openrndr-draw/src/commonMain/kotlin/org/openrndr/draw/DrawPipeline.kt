@@ -131,6 +131,10 @@ class DrawValues : BlockParameters() {
  * One draw of a [DrawPass]: [vertexBuffers] drawn as [primitive] with [style], indexed by [indexBuffer] when it is
  * given, instanced with [instanceAttributes] when [instanceCount] is more than 0. The values of [group] and those
  * [block] sets are used instead of those of the style.
+ *
+ * A draw of [commands] draws [count] commands of the buffer from [first], with the instance attributes; the commands
+ * say how many vertices and instances each draws. They are commands of [IndexedCommand] when [indexBuffer] is given,
+ * of [Command] otherwise.
  * @since 0.5.1
  */
 class PipelineDraw(
@@ -144,11 +148,15 @@ class PipelineDraw(
     val first: Int,
     val count: Int,
     val group: ParameterGroup?,
-    val block: (DrawValues.() -> Unit)?
+    val block: (DrawValues.() -> Unit)?,
+    val commands: CommandBuffer<*>? = null
 ) {
     init {
         require(style != null || (group == null)) { "draws with parameter groups have a shade style" }
     }
+
+    /** are the instance attributes used, by instances or by the commands? */
+    val instanced: Boolean get() = instanceCount > 0 || commands != null
 
     /** the values the block set when the pipeline was executed last, reused from one execution to the next */
     val values = DrawValues()
@@ -276,7 +284,19 @@ class DrawPipeline(val passes: List<DrawPass>) {
                         val instances = values.instanceCount ?: draw.instanceCount
                         val instanceAttributes = values.instanceAttributes ?: draw.instanceAttributes
                         val indexBuffer = draw.indexBuffer
+                        val commands = draw.commands
+                        @Suppress("UNCHECKED_CAST")
                         when {
+                            commands != null && indexBuffer != null -> vertexBufferDrawer.drawVertexBufferCommands(
+                                context, style, draw.primitive, indexBuffer, draw.vertexBuffers, instanceAttributes,
+                                commands as CommandBuffer<IndexedCommand>, count, first
+                            )
+
+                            commands != null -> vertexBufferDrawer.drawVertexBufferCommands(
+                                context, style, draw.primitive, draw.vertexBuffers, instanceAttributes,
+                                commands as CommandBuffer<Command>, count, first
+                            )
+
                             instances > 0 && indexBuffer != null -> vertexBufferDrawer.drawVertexBufferInstances(
                                 context, style, draw.primitive, indexBuffer, draw.vertexBuffers, instanceAttributes, first, count, instances
                             )
@@ -410,6 +430,59 @@ class DrawPassBuilder(private val target: RenderTarget) {
         draws += PipelineDraw(
             vertexBuffers, primitive, style, state.copy(shadeStyle = style), indexBuffer, instanceAttributes,
             instanceCount, first, count, group, block
+        )
+        return draws.size - 1
+    }
+
+    /**
+     * Adds a draw of [commandCount] commands of [commands] from [commandOffset], which draw [vertexBuffers] as
+     * [primitive] with [style] and [instanceAttributes]. The commands can be written by compute styles, which bind the
+     * buffer with `buffer(name, commands)`: a culling pass that sets the instance count of the commands of what is not
+     * seen to 0 leaves the CPU out. A command finds its own data through its base instance, which offsets the instance
+     * attributes. [block] runs each time the pipeline is executed, its first and count are the command offset and
+     * count. Returns the index of the draw in the pass.
+     */
+    fun drawCommands(
+        vertexBuffers: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        commands: CommandBuffer<Command>,
+        commandCount: Int = commands.size.toInt(),
+        commandOffset: Int = 0,
+        style: ShadeStyle? = null,
+        instanceAttributes: List<VertexBuffer> = emptyList(),
+        group: ParameterGroup? = null,
+        block: (DrawValues.() -> Unit)? = null
+    ): Int = addCommands(vertexBuffers, primitive, null, commands, commandCount, commandOffset, style, instanceAttributes, group, block)
+
+    /** adds a draw of indexed [commands], which draw indices of [indexBuffer], see [drawCommands] */
+    fun drawCommands(
+        vertexBuffers: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        indexBuffer: IndexBuffer,
+        commands: CommandBuffer<IndexedCommand>,
+        commandCount: Int = commands.size.toInt(),
+        commandOffset: Int = 0,
+        style: ShadeStyle? = null,
+        instanceAttributes: List<VertexBuffer> = emptyList(),
+        group: ParameterGroup? = null,
+        block: (DrawValues.() -> Unit)? = null
+    ): Int = addCommands(vertexBuffers, primitive, indexBuffer, commands, commandCount, commandOffset, style, instanceAttributes, group, block)
+
+    private fun addCommands(
+        vertexBuffers: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        indexBuffer: IndexBuffer?,
+        commands: CommandBuffer<*>,
+        commandCount: Int,
+        commandOffset: Int,
+        style: ShadeStyle?,
+        instanceAttributes: List<VertexBuffer>,
+        group: ParameterGroup?,
+        block: (DrawValues.() -> Unit)?
+    ): Int {
+        draws += PipelineDraw(
+            vertexBuffers, primitive, style, state.copy(shadeStyle = style), indexBuffer, instanceAttributes,
+            0, commandOffset, commandCount, group, block, commands
         )
         return draws.size - 1
     }
