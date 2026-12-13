@@ -8,6 +8,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 private const val UNIFORM_RING_SIZE = 4L shl 20
+
+/** the most buffers of uniform memory a submission takes before it is submitted for more, see [CommandRecorderVulkan.reserve] */
+private const val MAX_UNIFORM_CHUNKS = 8
 private const val INDEX_RING_SIZE = 4L shl 20
 private const val STREAM_SIZE = 16L shl 20
 
@@ -50,8 +53,31 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
                 return commandBuffers[part]
             }
         val fence: Long
-        val uniforms = VulkanBuffer(device, UNIFORM_RING_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+        /**
+         * the buffers of uniform memory of the submission, the first [uniformChunk] are full and [uniforms] is the one
+         * that is written; a submission of many draws takes more, which stay with the slot
+         */
+        private val uniformChunks = mutableListOf(newUniformChunk())
+        var uniformChunk = 0
+        val uniforms: VulkanBuffer get() = uniformChunks[uniformChunk]
         var uniformOffset = 0L
+
+        private fun newUniformChunk() =
+            VulkanBuffer(device, UNIFORM_RING_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+
+        /** goes on in the next buffer of uniform memory, false when the submission has [MAX_UNIFORM_CHUNKS] already */
+        fun nextUniformChunk(): Boolean {
+            if (uniformChunk + 1 >= MAX_UNIFORM_CHUNKS) return false
+            uniforms.flush()
+            uniformChunk++
+            if (uniformChunk == uniformChunks.size) uniformChunks += newUniformChunk()
+            uniformOffset = 0
+            // sets hold the buffer of the uniforms, those made so far are of the buffer before
+            descriptorSets.clear()
+            return true
+        }
+
+        fun closeUniforms() = uniformChunks.forEach { it.close() }
         val indices = VulkanBuffer(device, INDEX_RING_SIZE, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
         var indexOffset = 0L
         val stream = VulkanBuffer(
@@ -104,6 +130,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
             pools.forEach { vkResetDescriptorPool(device.device, it, 0) }
             poolIndex = 0
             descriptorSets.clear()
+            uniformChunk = 0
             uniformOffset = 0
             indexOffset = 0
             streamOffset = 0
@@ -117,7 +144,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
             vkDestroyFence(device.device, fence, null)
             commandBuffers.forEach { vkFreeCommandBuffers(device.device, device.commandPool, it) }
             pools.forEach { vkDestroyDescriptorPool(device.device, it, null) }
-            uniforms.close()
+            closeUniforms()
             indices.close()
             stream.close()
         }
@@ -127,6 +154,13 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
 
     /** the number of the submission that is being recorded */
     var submission = 0L
+        private set
+
+    /**
+     * Changes when descriptor sets made before can't be used again: with each submission, and when a submission goes
+     * on in another buffer of uniform memory, see [reserve]
+     */
+    var setsEpoch = 0L
         private set
 
     /** the number of the last submission the GPU has finished, -1 before any */
@@ -201,14 +235,19 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
     fun uniformSize(size: Int): Long = (size + uniformAlignment - 1) / uniformAlignment * uniformAlignment
 
     /**
-     * Submits when [uniformBytes] of uniforms and [indexBytes] of indices don't fit in what is left of the memory of
-     * this submission, so that allocating them after this doesn't submit. Indices that don't fit at all get memory of
-     * their own.
+     * Makes room for [uniformBytes] of uniforms and [indexBytes] of indices in the memory of this submission, so that
+     * allocating them after this doesn't submit. Uniforms that don't fit in what is left go to another buffer of uniform
+     * memory, without ending the rendering: only after [MAX_UNIFORM_CHUNKS] of them, or when the indices don't fit,
+     * the submission is submitted. Indices that don't fit at all get memory of their own.
      */
     fun reserve(uniformBytes: Long, indexBytes: Long) {
         if (!recording) begin()
         val slot = slot
         val indicesFit = indexBytes > INDEX_RING_SIZE || slot.indexOffset + indexBytes <= INDEX_RING_SIZE
+        if (indicesFit && slot.uniformOffset + uniformBytes > UNIFORM_RING_SIZE && slot.nextUniformChunk()) {
+            setsEpoch++
+            return
+        }
         if (slot.uniformOffset + uniformBytes > UNIFORM_RING_SIZE || !indicesFit) {
             submitsForMemory++
             submit()
@@ -371,6 +410,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         }
         slot.pending = submission
         submission++
+        setsEpoch++
     }
 
     /**

@@ -135,4 +135,27 @@ class TestDrawerVulkan {
         assertEquals(listOf(255, 0, 0, 255), pixel(16, 16), "inside")
         assertEquals(listOf(0, 0, 0, 255), pixel(1, 1), "outside")
     }
+
+    @Test
+    fun `many draws stay in one rendering, with the uniforms of each`() {
+        val target = target()
+        val renderings = driver.counts.renderings
+        val submissions = driver.recorder.submission
+        draw(target) {
+            stroke = null
+            // more uniforms than one buffer of uniform memory of a submission holds
+            for (i in 0 until 6000) {
+                fill = if (i % 2 == 0) ColorRGBa.RED else ColorRGBa.BLUE
+                rectangle(0.0, 0.0, 8.0, 8.0)
+            }
+            fill = ColorRGBa.GREEN
+            rectangle(8.0, 0.0, 8.0, 8.0)
+        }
+        assertEquals(1, driver.counts.renderings - renderings)
+        assertEquals(submissions, driver.recorder.submission)
+        val pixel = pixels(target)
+        assertEquals(listOf(0, 0, 255, 255), pixel(4, 4))
+        assertEquals(listOf(0, 255, 0, 255), pixel(12, 4))
+        assertEquals(listOf(0, 0, 0, 255), pixel(20, 4))
+    }
 }
