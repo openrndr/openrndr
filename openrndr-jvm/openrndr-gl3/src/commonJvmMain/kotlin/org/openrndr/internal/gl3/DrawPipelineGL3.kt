@@ -33,7 +33,30 @@ internal class ProgramStateGL3 {
     var state: DrawStyle? = null
     var contextVersion = -1L
     var model: Matrix44? = null
+
+    /**
+     * the baked values the uniforms of the program have, of the draw that wrote them last, and the names of the
+     * parameters the blocks of its pass and of the draw wrote over them: a draw of the same baked values whose blocks
+     * write the same parameters doesn't write the baked values again, see [DrawPipelineGL3.writeValues]
+     */
+    var baked: BakedValuesGL3? = null
+    val overrides = ArrayList<String>()
+
+    /** the baked values of the styles and groups of the draws of the program, shared by the draws that have them */
+    val bakes = HashMap<BakeKeyGL3, BakedValuesGL3>()
 }
+
+/** a style and a group, by identity */
+internal class BakeKeyGL3(val style: ShadeStyle, val group: ParameterGroup?) {
+    override fun hashCode() = System.identityHashCode(style) * 31 + System.identityHashCode(group)
+    override fun equals(other: Any?) = other is BakeKeyGL3 && style === other.style && group === other.group
+}
+
+/**
+ * The values of a style with those of a group over them as they were at [styleVersion] and [groupVersion], one object
+ * for all draws of a program that have them: draws in a row compare it by identity
+ */
+internal class BakedValuesGL3(val styleVersion: Long, val groupVersion: Long)
 
 /**
  * The drawer's context of the draws of a pass, as it was the last time the pass was executed. [version] changes when
@@ -105,9 +128,13 @@ internal class PreparedDrawGL3(
     val units = HashMap<String, Int>()
     var nextUnit = 0
 
-    /** the values of the style with those of the group over them, written before each draw */
+    /**
+     * the values of the style with those of the group over them, written before the draw unless the draw before
+     * wrote the same, and what tells that they are the same, see [ProgramStateGL3.baked]
+     */
     var baked = emptyArray<ResolvedParameterGL3>()
     var bakedValues = emptyArray<Any>()
+    var bakedShared: BakedValuesGL3? = null
 
     /** the parameters the blocks of the pass and of the draw set the last time, by position: mostly the same each time */
     val passParameters = ArrayList<ResolvedParameterGL3>()
@@ -339,6 +366,7 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
         val shader = shaderManager.shader(style, vertexFormats, instanceFormats) as ShaderGL3
         val program = programs.getOrPut(shader) { ProgramStateGL3() }
         // the shade style manager set the values of the style, the draw state and context are written again
+        program.baked = null
         program.state = null
         program.contextVersion = -1L
         program.model = null
@@ -428,18 +456,45 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
         prepared.baked = entries.toTypedArray()
         prepared.bakedValues = bakedValues.toTypedArray()
         prepared.groupVersion = group?.version ?: 0L
+        val key = BakeKeyGL3(style, group)
+        val shared = prepared.program.bakes[key]
+        prepared.bakedShared = if (shared != null && shared.styleVersion == style.valuesVersion && shared.groupVersion == prepared.groupVersion) {
+            shared
+        } else {
+            // styles and groups that are gone are let go of with all others, draws then write their values once more
+            if (prepared.program.bakes.size >= MAX_BAKES) prepared.program.bakes.clear()
+            BakedValuesGL3(style.valuesVersion, prepared.groupVersion).also { prepared.program.bakes[key] = it }
+        }
     }
 
     /**
      * Writes the values of the draw at their locations: the baked values of the style and group, then those of the
-     * blocks of the pass and the draw over them
+     * blocks of the pass and the draw over them. The baked values are left out when the draw before of the program
+     * wrote the same and the blocks write the same parameters over them as then, as draws in a row of one material do.
      */
     private fun writeValues(prepared: PreparedDrawGL3, draw: PipelineDraw, pass: DrawPassValues, values: DrawValues) {
         val style = draw.style ?: return
         val shader = prepared.shader
-        val baked = prepared.baked
-        val bakedValues = prepared.bakedValues
-        for (i in baked.indices) write(shader, baked[i], bakedValues[i])
+        val program = prepared.program
+        val overrides = program.overrides
+        val passCount = pass.parameterCount
+        val blockCount = values.parameterCount
+        var same = program.baked === prepared.bakedShared && prepared.bakedShared != null && overrides.size == passCount + blockCount
+        if (same) {
+            for (i in 0 until passCount) if (overrides[i] != pass.parameterName(i)) { same = false; break }
+        }
+        if (same) {
+            for (i in 0 until blockCount) if (overrides[passCount + i] != values.parameterName(i)) { same = false; break }
+        }
+        if (!same) {
+            val baked = prepared.baked
+            val bakedValues = prepared.bakedValues
+            for (i in baked.indices) write(shader, baked[i], bakedValues[i])
+            program.baked = prepared.bakedShared
+            overrides.clear()
+            for (i in 0 until passCount) overrides += pass.parameterName(i)
+            for (i in 0 until blockCount) overrides += values.parameterName(i)
+        }
         for (i in 0 until pass.parameterCount) {
             val parameter = positional(prepared, prepared.passParameters, i, style, pass.parameterName(i), pass.parameterType(i))
             write(shader, parameter, pass.parameterValue(i))
@@ -482,7 +537,7 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
         val name = parameter.uniformName
         when (value) {
             is Texture -> {
-                shader.textureBindings[parameter.unit] = value
+                if (shader.textureBindings.binding[parameter.unit] !== value) shader.textureBindings[parameter.unit] = value
                 shader.uniformAt(location, name, parameter.unit)
             }
 
@@ -513,3 +568,6 @@ private const val MAX_PREPARED = 16384
 
 /** the most prepared draws a new draw looks at to reuse one, see [DrawPipelineGL3.reuse] */
 private const val REUSE_LOOKS = 4
+
+/** the most styles and groups a program keeps shared baked values of, see [ProgramStateGL3.bakes] */
+private const val MAX_BAKES = 4096
