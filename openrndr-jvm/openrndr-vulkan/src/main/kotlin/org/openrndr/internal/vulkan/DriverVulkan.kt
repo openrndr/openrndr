@@ -79,6 +79,12 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     /** the target rendering was begun to, null when no rendering is going on */
     private var renderingTarget: RenderTargetVulkan? = null
 
+    /**
+     * Is the depth buffer of the rendering that is going on only read? Then draws that don't write depth or stencil
+     * sample it while they test against it, see [beginRendering]
+     */
+    private var renderingReadsDepth = false
+
     private var drawStyle = DrawStyle()
 
     init {
@@ -486,7 +492,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         endRendering(target)
         val depth = target.depthBuffer as DepthBufferVulkan?
         val images = target.attachmentViews.map { it.image } + listOfNotNull(depth?.image)
-        if (images.any { it.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && it.layout != VK_IMAGE_LAYOUT_UNDEFINED }) {
+        if (images.any { it.layout != it.sampledLayout && it.layout != VK_IMAGE_LAYOUT_UNDEFINED }) {
             transfer { cmd -> images.forEach { if (it.layout != VK_IMAGE_LAYOUT_UNDEFINED) it.prepare(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) } }
         }
     }
@@ -517,10 +523,21 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         endRendering()
     }
 
-    /** begins rendering to [target] unless that is going on already, the contents of its attachments are kept */
-    private fun beginRendering(target: RenderTargetVulkan): VkCommandBuffer {
-        if (renderingTarget === target) return recorder.commandBuffer
+    /**
+     * Begins rendering to [target] unless that is going on already, the contents of its attachments are kept.
+     *
+     * The depth buffer is written by the rendering unless a draw samples it, [samplesDepth]: then the rendering only
+     * reads it, in the layout it is sampled in, until a draw that writes depth or stencil, [writesDepth], comes. Draws
+     * that do neither go on in the rendering there is.
+     */
+    private fun beginRendering(target: RenderTargetVulkan, samplesDepth: Boolean = false, writesDepth: Boolean = true): VkCommandBuffer {
+        if (renderingTarget === target && !(samplesDepth && !renderingReadsDepth) && !(writesDepth && renderingReadsDepth)) {
+            return recorder.commandBuffer
+        }
         endRendering()
+        val readsDepth = samplesDepth
+        // clears of the depth buffer are written by a rendering of their own
+        if (readsDepth && (target.pendingDepth != null || target.pendingStencil != null)) applyPendingClears(target)
         counts.renderings++
         val cmd = recorder.commandBuffer
         val attachments = target.attachmentViews
@@ -535,7 +552,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         attachments.forEach { it.image.pendingClear = null }
         depth?.image?.pendingClear = null
         attachments.forEach { it.image.prepare(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) }
-        depth?.image?.prepare(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+        val depthLayout = if (readsDepth) VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL else VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+        depth?.image?.prepare(cmd, depthLayout)
         stackPush().use { stack ->
             val colors = VkRenderingAttachmentInfo.calloc(attachments.size, stack)
             attachments.forEachIndexed { i, attachment ->
@@ -555,9 +573,9 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             fun depthAttachment(clear: Boolean) = VkRenderingAttachmentInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
                 .imageView(depth!!.image.view)
-                .imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+                .imageLayout(depthLayout)
                 .loadOp(if (clear) VK_ATTACHMENT_LOAD_OP_CLEAR else VK_ATTACHMENT_LOAD_OP_LOAD)
-                .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                .storeOp(if (readsDepth) VK13.VK_ATTACHMENT_STORE_OP_NONE else VK_ATTACHMENT_STORE_OP_STORE)
                 .also { it.clearValue().depthStencil().depth((clearDepth ?: 1.0).toFloat()).stencil(clearStencil ?: 0) }
 
             val info = VkRenderingInfo.calloc(stack)
@@ -570,6 +588,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             vkCmdBeginRendering(cmd, info)
         }
         renderingTarget = target
+        renderingReadsDepth = readsDepth
         return cmd
     }
 
@@ -615,6 +634,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                     (if (stencil != null && depthBuffer.format.hasStencil) VK_IMAGE_ASPECT_STENCIL_BIT else 0)
         val count = colorIndices.size + if (depthAspects != 0) 1 else 0
         if (count == 0) return
+        // a rendering that only reads the depth buffer can't clear it
+        if (renderingTarget === target && renderingReadsDepth && depthAspects != 0) endRendering()
         if (renderingTarget !== target) {
             // the clear waits for the rendering of the target, whose attachments it clears as they are loaded
             counts.clearsDeferred++
@@ -759,12 +780,23 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         val textures = textures(shader)
         val storageBuffers = storageBuffers(shader)
         val storageImages = storageImages(shader)
+        // draws that write depth or stencil need a depth buffer that is written, the others take it as it is
+        val writesDepth = style.depthWrite || style.stencil.stencilTest != StencilTest.DISABLED ||
+                style.backStencil.stencilTest != StencilTest.DISABLED
+        var samplesDepth = false
         if (textures.isNotEmpty()) {
             val depthImage = (target.depthBuffer as DepthBufferVulkan?)?.image
             textures.forEach { (binding, sampled) ->
                 sampled.forEach { texture ->
-                    require(texture.image !== depthImage && target.attachmentViews.none { it.image === texture.image }) {
+                    require(target.attachmentViews.none { it.image === texture.image }) {
                         "'${binding.name}' samples a buffer that is attached to the render target that is drawn to"
+                    }
+                    if (texture.image === depthImage) {
+                        // the depth buffer is tested against and sampled by draws that don't write it
+                        require(!writesDepth) {
+                            "'${binding.name}' samples the depth buffer of the render target that is drawn to, by a draw that writes depth or stencil"
+                        }
+                        samplesDepth = true
                     }
                 }
             }
@@ -778,7 +810,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
 
         val set = descriptorSet(shader, textures, storageBuffers, storageImages)
 
-        val cmd = beginRendering(target)
+        val cmd = beginRendering(target, samplesDepth, writesDepth)
         stackPush().use { stack ->
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline)
             val dynamicOffsets = stack.mallocInt(uniformOffsets.size)
@@ -892,7 +924,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             val sampled = textures[t].second
             for (e in sampled.indices) {
                 val image = sampled[e].image
-                if (image.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL || image.pendingClear != null) texturesToPrepare = true
+                if (image.layout != image.sampledLayout || image.pendingClear != null) texturesToPrepare = true
             }
         }
         if (texturesToPrepare || storageImages.isNotEmpty()) {
@@ -1139,7 +1171,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                     imageInfo[element]
                         .sampler(samplers.sampler(texture.samplerKey))
                         .imageView(texture.sampledView)
-                        .imageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                        .imageLayout(texture.image.sampledLayout)
                 }
                 writes[uniformStages.size + i]
                     .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)

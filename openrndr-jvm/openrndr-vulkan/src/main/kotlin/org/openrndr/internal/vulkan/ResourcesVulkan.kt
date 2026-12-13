@@ -112,6 +112,14 @@ class VulkanImage(
     private val allocation: Long
     var layout = VK_IMAGE_LAYOUT_UNDEFINED
 
+    /**
+     * The layout the image is sampled in. Depth images are sampled in the layout in which they are also read as the
+     * depth attachment of a rendering, so draws that don't write depth can test against a depth buffer and sample it.
+     */
+    val sampledLayout: Int =
+        if (aspect and (VK_IMAGE_ASPECT_DEPTH_BIT or VK_IMAGE_ASPECT_STENCIL_BIT) != 0) VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+        else VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+
     /** the views made by [createView] that are not destroyed yet */
     private val views = HashSet<Long>()
 

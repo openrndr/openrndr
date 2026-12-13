@@ -216,4 +216,82 @@ class TestTexturesVulkan {
         assertFailsWith<IllegalArgumentException> { draw(target, shader) }
         target.unbind()
     }
+
+    /** a quad over x from [x0] to [x1] of clip space at [z], all of y */
+    private fun quad(x0: Double, x1: Double, z: Double) = vertexBuffer(vertexFormat { position(3) }, 6).apply {
+        put {
+            write(Vector3(x0, -1.0, z)); write(Vector3(x1, -1.0, z)); write(Vector3(x1, 1.0, z))
+            write(Vector3(x0, -1.0, z)); write(Vector3(x1, 1.0, z)); write(Vector3(x0, 1.0, z))
+        }
+    }
+
+    /**
+     * Draws that don't write depth test against the depth buffer of their target and sample it, as OpenGL allows:
+     * the rendering reads the depth buffer then, and writes it again for the draws that write depth
+     */
+    @Test
+    fun `draws that don't write depth test against the depth buffer they sample`() {
+        for (format in listOf(DepthFormat.DEPTH32F, DepthFormat.DEPTH32F_STENCIL8)) {
+            val target = renderTarget(size, size, 1.0) { colorBuffer(type = ColorType.FLOAT32); depthBuffer(format) }
+            val depth = target.depthBuffer!!
+            val drawer = Drawer(driver)
+            val writes = shadeStyle { fragmentTransform = "x_fill = vec4(0.0, 1.0, 0.0, 1.0);" }
+            // red is the depth the draw tests against, sampled where the test passes
+            val samples = shadeStyle {
+                fragmentTransform = "x_fill = vec4(texelFetch(p_depth, ivec2(gl_FragCoord.xy), 0).r, 0.0, 1.0, 1.0);"
+                parameter("depth", depth)
+            }
+            fun draw(style: ShadeStyle, vertices: VertexBuffer, depthWrite: Boolean, test: DepthTestPass) {
+                drawer.view = org.openrndr.math.Matrix44.IDENTITY
+                drawer.projection = org.openrndr.math.Matrix44.IDENTITY
+                drawer.drawStyle.blendMode = BlendMode.REPLACE
+                drawer.drawStyle.depthWrite = depthWrite
+                drawer.drawStyle.depthTestPass = test
+                drawer.shadeStyle = style
+                drawer.vertexBuffer(vertices, DrawPrimitive.TRIANGLES)
+            }
+            drawer.isolatedWithTarget(target) {
+                drawer.clear(ColorRGBa.BLACK)
+                // the left half at clip z 0.25, a depth of 0.625, the right half stays at the cleared 1
+                draw(writes, quad(-1.0, 0.0, 0.25), true, DepthTestPass.ALWAYS)
+                // behind the left half, before the right
+                draw(samples, quad(-1.0, 1.0, 0.75), false, DepthTestPass.LESS_OR_EQUAL)
+            }
+            assertColor(ColorRGBa(0.0, 1.0, 0.0, 1.0), pixels(target.colorBuffer(0))(4, 16), "$format: the left half fails the test")
+            assertColor(ColorRGBa(1.0, 0.0, 1.0, 1.0), pixels(target.colorBuffer(0))(28, 16), "$format: the right half samples the cleared depth")
+
+            drawer.isolatedWithTarget(target) {
+                // depth is written again, the right half at clip z 0, a depth of 0.5, then sampled by a draw before both
+                draw(writes, quad(0.0, 1.0, 0.0), true, DepthTestPass.ALWAYS)
+                draw(samples, quad(-1.0, 1.0, -0.5), false, DepthTestPass.LESS_OR_EQUAL)
+            }
+            assertColor(ColorRGBa(0.625, 0.0, 1.0, 1.0), pixels(target.colorBuffer(0))(4, 16), "$format: the left half")
+            assertColor(ColorRGBa(0.5, 0.0, 1.0, 1.0), pixels(target.colorBuffer(0))(28, 16), "$format: the right half, written again")
+
+            drawer.isolatedWithTarget(target) {
+                draw(samples, quad(-1.0, 1.0, -0.5), false, DepthTestPass.LESS_OR_EQUAL)
+                // a clear between draws that sample
+                target.clearDepth(1.0, 0)
+                draw(samples, quad(-1.0, 1.0, -0.5), false, DepthTestPass.LESS_OR_EQUAL)
+            }
+            assertColor(ColorRGBa(1.0, 0.0, 1.0, 1.0), pixels(target.colorBuffer(0))(4, 16), "$format: the depth after the clear")
+        }
+    }
+
+    @Test
+    fun `a draw that writes depth can't sample the depth buffer it writes`() {
+        val target = renderTarget(size, size, 1.0) { colorBuffer(type = ColorType.FLOAT32); depthBuffer(DepthFormat.DEPTH32F) }
+        val drawer = Drawer(driver)
+        assertFailsWith<IllegalArgumentException> {
+            drawer.isolatedWithTarget(target) {
+                drawer.drawStyle.depthWrite = true
+                drawer.drawStyle.depthTestPass = DepthTestPass.LESS_OR_EQUAL
+                drawer.shadeStyle = shadeStyle {
+                    fragmentTransform = "x_fill = vec4(texelFetch(p_depth, ivec2(gl_FragCoord.xy), 0).r);"
+                    parameter("depth", target.depthBuffer!!)
+                }
+                drawer.vertexBuffer(quad(-1.0, 1.0, 0.0), DrawPrimitive.TRIANGLES)
+            }
+        }
+    }
 }

@@ -496,6 +496,9 @@ private fun layoutAccess(layout: Int): Pair<Long, Long> = when (layout) {
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT) to
                 (VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT or VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT or
                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
+    // sampled, and read by the depth and stencil tests of renderings that don't write them
+    VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL -> VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT or VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT to
+            (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT or VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT)
     VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL -> VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT or VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT to
             VK_ACCESS_2_SHADER_SAMPLED_READ_BIT
     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL -> VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT to VK_ACCESS_2_TRANSFER_READ_BIT
@@ -506,14 +509,15 @@ private fun layoutAccess(layout: Int): Pair<Long, Long> = when (layout) {
 /**
  * Records the barrier that puts the image in [layout] for the work that follows, after the work that used it in its
  * current layout. Images that are only read stay as they are, images that are written are put behind a barrier even
- * when their layout doesn't change.
+ * when their layout doesn't change. The layout for sampling is the image's own, see [VulkanImage.sampledLayout].
  */
 fun VulkanImage.prepare(commandBuffer: VkCommandBuffer, layout: Int) {
     pendingClear?.let {
         pendingClear = null
         it()
     }
-    if (this.layout == layout && layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) return
+    @Suppress("NAME_SHADOWING") val layout = if (layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) sampledLayout else layout
+    if (this.layout == layout && layout == sampledLayout) return
     val (srcStage, srcAccess) = layoutAccess(this.layout)
     val (dstStage, dstAccess) = layoutAccess(layout)
     transition(commandBuffer, layout, srcStage, srcAccess, dstStage, dstAccess)
