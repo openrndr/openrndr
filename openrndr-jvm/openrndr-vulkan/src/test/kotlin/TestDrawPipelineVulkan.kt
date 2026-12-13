@@ -450,4 +450,30 @@ class TestDrawPipelineVulkan {
         build(0.5, 2, Vector4(0.5, 0.0, 0.0, 1.0)).execute()
         assertEquals(listOf(0f, 0f, 0.25f, 0.125f), reds(target))
     }
+
+    @Test
+    fun `kept pipelines executed in turn keep their prepared draws`() {
+        val target = target()
+        val style = style()
+        fun build(x: Int) = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                each { projection = pixels }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(x) }
+            }
+        }
+        val a = build(0)
+        a.execute(); driver.recorder.submit()
+        // b's draw takes a's prepared draw, a's draw is prepared again once
+        val b = build(1)
+        repeat(2) { b.execute(); driver.recorder.submit(); a.execute(); driver.recorder.submit() }
+        val new = driver.counts.drawsPreparedNew
+        repeat(4) {
+            b.execute(); driver.recorder.submit()
+            assertEquals(listOf(0f, 1f, 0f, 0f), reds(target))
+            a.execute(); driver.recorder.submit()
+            assertEquals(listOf(1f, 0f, 0f, 0f), reds(target))
+        }
+        assertEquals(new, driver.counts.drawsPreparedNew)
+    }
 }

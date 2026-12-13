@@ -306,8 +306,10 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
         val style = draw.style
         val group = draw.group
         var prepared = draw.driverState as? PreparedDrawGL3
-        // a new draw of another pipeline took it, see reuse
-        if (prepared != null && prepared.owner?.get() !== draw) prepared = null
+        // a new draw of another pipeline took it, see reuse: the draw is prepared again and doesn't take another's,
+        // or pipelines that are executed in turn would take each other's each time
+        val taken = prepared != null && prepared.owner?.get() !== draw
+        if (taken) prepared = null
         if (prepared != null && isCurrent(prepared, style)) {
             if (group != null && style != null && group.version != prepared.groupVersion) bake(prepared, style, group)
             prepared.usedIn = executions
@@ -321,7 +323,7 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
         val vertexFormats = draw.vertexBuffers.map { it.vertexFormat }
         val instanceFormats = if (instanced) instanceAttributes.map { it.vertexFormat } else emptyList()
         val key = PreparedKeyGL3(style, style?.structureVersion ?: 0L, vertexFormats, instanceFormats, draw.state, group)
-        if (prepared == null) {
+        if (prepared == null && !taken) {
             val reused = reuse(key, style)
             if (reused != null) {
                 if (group != null && style != null && group.version != reused.groupVersion) bake(reused, style, group)
@@ -382,8 +384,8 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
      * A prepared draw of [key] with the values of [style] for a new draw: one that was not used in this execution, one
      * of a collected draw first, otherwise the one used longest ago. Null when there is none. Those of collected draws
      * that have older values of the style are let go. Prepared draws keep no values of their own, the values of the
-     * context, the pass and the blocks are written for each draw. Its draw, if it is still executed, takes another or
-     * is prepared again.
+     * context, the pass and the blocks are written for each draw. Its draw, if it is still executed, is prepared
+     * again.
      */
     private fun reuse(key: PreparedKeyGL3, style: ShadeStyle?): PreparedDrawGL3? {
         val list = preparedDraws[key] ?: return null
