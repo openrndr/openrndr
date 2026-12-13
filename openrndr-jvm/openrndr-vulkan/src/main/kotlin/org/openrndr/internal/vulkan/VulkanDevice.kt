@@ -121,6 +121,9 @@ class VulkanDevice(
     /** can a slice of a 3D image be seen as a 2D image, to draw to it? */
     val has2DViewsOf3DImages: Boolean
 
+    /** can a slice of a 3D image be bound as a 2D storage image? With VK_EXT_image_2d_view_of_3d */
+    val has2DImagesOf3DImages: Boolean
+
     /**
      * can pipelines map clip space depth from -1 to 1, as OpenGL does, with VK_EXT_depth_clip_control? Without it
      * vertex shaders convert the depth themselves
@@ -276,7 +279,21 @@ class VulkanDevice(
             }
             hasDepthClipControl = useDepthClipControl && supportedDepthClipControl.depthClipControl()
 
+            val supported2DViewOf3D = VkPhysicalDeviceImage2DViewOf3DFeaturesEXT.calloc(stack)
+                .sType(EXTImage2dViewOf3d.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_2D_VIEW_OF_3D_FEATURES_EXT)
+            if (EXTImage2dViewOf3d.VK_EXT_IMAGE_2D_VIEW_OF_3D_EXTENSION_NAME in availableDeviceExtensions) {
+                vkGetPhysicalDeviceFeatures2(
+                    physicalDevice,
+                    VkPhysicalDeviceFeatures2.calloc(stack).sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+                        .pNext(supported2DViewOf3D.address())
+                )
+            }
+            has2DImagesOf3DImages = supported2DViewOf3D.image2DViewOf3D()
+
             enabledExtensions = buildSet {
+                if (has2DImagesOf3DImages) {
+                    add(EXTImage2dViewOf3d.VK_EXT_IMAGE_2D_VIEW_OF_3D_EXTENSION_NAME)
+                }
                 if (VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME in availableDeviceExtensions) {
                     add(VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME)
                 }
@@ -307,6 +324,9 @@ class VulkanDevice(
                 .multiDrawIndirect(supported.multiDrawIndirect())
                 // the base instance of commands of command buffers
                 .drawIndirectFirstInstance(supported.drawIndirectFirstInstance())
+                // vertex and fragment shaders that write storage buffers and images, as the shade styles of draws may
+                .vertexPipelineStoresAndAtomics(supported.vertexPipelineStoresAndAtomics())
+                .fragmentStoresAndAtomics(supported.fragmentStoresAndAtomics())
 
             // gl_VertexID and gl_InstanceID of the relaxed Vulkan rules subtract the base vertex and instance
             val portability = VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME in enabledExtensions
@@ -329,7 +349,11 @@ class VulkanDevice(
             // the portability subset lists what MoltenVK lacks, the features it has are enabled as they are reported
             val enabledPortability = VkPhysicalDevicePortabilitySubsetFeaturesKHR.calloc(stack)
                 .set(supportedPortability).pNext(0L)
-            val depthClipControlNext = if (portability) enabledPortability.address() else 0L
+            val enabled2DViewOf3D = VkPhysicalDeviceImage2DViewOf3DFeaturesEXT.calloc(stack)
+                .sType(EXTImage2dViewOf3d.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_2D_VIEW_OF_3D_FEATURES_EXT)
+                .pNext(if (portability) enabledPortability.address() else 0L)
+                .image2DViewOf3D(true)
+            val depthClipControlNext = if (has2DImagesOf3DImages) enabled2DViewOf3D.address() else enabled2DViewOf3D.pNext()
             val depthClipControl = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack)
                 .sType(EXTDepthClipControl.VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_CONTROL_FEATURES_EXT)
                 .pNext(depthClipControlNext)
@@ -598,8 +622,21 @@ class VulkanDevice(
         }
     }
 
+    /** the buffers, images and programs made on the device that are not closed yet */
+    private val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AutoCloseable, Boolean>())
+
+    /** keeps [resource], which was made on the device, to close it with the device when it isn't closed before */
+    internal fun own(resource: AutoCloseable) {
+        synchronized(owned) { owned.add(resource) }
+    }
+
+    /** forgets [resource] as it is closed, false when it was closed before: by itself or with the device */
+    internal fun disown(resource: AutoCloseable): Boolean = synchronized(owned) { owned.remove(resource) }
+
     override fun close() {
         vkDeviceWaitIdle(device)
+        // what was not destroyed, with the session it was made in or by hand, is destroyed with the device
+        synchronized(owned) { owned.toList() }.forEach { it.close() }
         keepPipelineCache()
         vkDestroyPipelineCache(device, pipelineCache, null)
         vkDestroyCommandPool(device, commandPool, null)

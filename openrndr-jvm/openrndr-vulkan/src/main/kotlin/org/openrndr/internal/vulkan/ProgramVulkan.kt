@@ -123,9 +123,11 @@ class ProgramVulkan(
             check(vkCreatePipelineLayout(device.device, pipelineLayoutInfo, null, pPipelineLayout), "vkCreatePipelineLayout")
             pipelineLayout = pPipelineLayout.get(0)
         }
+        device.own(this)
     }
 
     override fun close() {
+        if (!device.disown(this)) return
         if (computePipelineMade) vkDestroyPipeline(device.device, computePipeline, null)
         vkDestroyPipelineLayout(device.device, pipelineLayout, null)
         vkDestroyDescriptorSetLayout(device.device, descriptorSetLayout, null)
