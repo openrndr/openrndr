@@ -62,7 +62,8 @@ class ProgramVulkan(
                 .stage(stage)
                 .layout(pipelineLayout)
             val pPipeline = stack.mallocLong(1)
-            check(vkCreateComputePipelines(device.device, VK_NULL_HANDLE, info, null, pPipeline), "vkCreateComputePipelines")
+            check(vkCreateComputePipelines(device.device, device.pipelineCache, info, null, pPipeline), "vkCreateComputePipelines")
+            device.pipelineMade()
             computePipelineMade = true
             pPipeline.get(0)
         }
