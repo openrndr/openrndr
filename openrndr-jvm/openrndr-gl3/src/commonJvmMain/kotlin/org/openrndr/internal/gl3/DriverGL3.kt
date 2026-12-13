@@ -377,6 +377,8 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExe
         // -- find or create a VAO for our shader + vertex buffers combination
         val context = contextID
         val state = contextState(context)
+        // the textures of the shader, as the other draws bind them, or those of the draw before are sampled
+        applyTextureBindings(shader.textureBindings, state, shader.profileCounters)
         val vao = getVao(context, state, vertexBuffers, instanceAttributes, shader)
 
         glBindVertexArray(vao)
@@ -430,6 +432,8 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExe
         // -- find or create a VAO for our shader + vertex buffers combination
         val context = contextID
         val state = contextState(context)
+        // the textures of the shader, as the other draws bind them, or those of the draw before are sampled
+        applyTextureBindings(shader.textureBindings, state, shader.profileCounters)
         val vao = getVao(context, state, vertexBuffers, instanceAttributes, shader)
 
         glBindVertexArray(vao)
