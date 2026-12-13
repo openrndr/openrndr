@@ -362,4 +362,40 @@ class TestDrawPipelineGL3 : AbstractApplicationTestFixture() {
         pipeline.execute()
         assertEquals(listOf(0.75f, 0.75f, 0.0f, 0.0f), reds(target))
     }
+
+    @Test
+    fun `new pipelines reuse the prepared draws of pipelines built before, with their own values`() {
+        val target = target()
+        val style = style()
+        val material = parameterGroup { parameter("color", Vector4(0.25, 0.0, 0.0, 1.0)) }
+        // a pipeline of the same draws, each time with other values of the pass, the blocks and the models
+        fun build(passScale: Double, x: Int, blockColor: Vector4?) = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels; parameter("scale", passScale) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) {
+                    model = at(x)
+                    if (blockColor != null) parameter("color", blockColor)
+                }
+                // a second draw of the same style, group and state does not share the first's
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, group = material) { model = at(3) }
+            }
+        }
+        val first = build(1.0, 0, Vector4(1.0, 0.0, 0.0, 1.0))
+        first.execute()
+        assertEquals(listOf(1f, 0f, 0f, 0.25f), reds(target))
+
+        // the block's color of the first is not set now: the group's comes back, the pass's scale is its own
+        build(2.0, 1, null).execute()
+        assertEquals(listOf(0f, 0.5f, 0f, 0.5f), reds(target))
+
+        // the first pipeline, whose draws were taken, still draws with its own values
+        first.execute()
+        assertEquals(listOf(1f, 0f, 0f, 0.25f), reds(target))
+
+        // and again with other values
+        build(0.5, 2, Vector4(0.5, 0.0, 0.0, 1.0)).execute()
+        assertEquals(listOf(0f, 0f, 0.25f, 0.125f), reds(target))
+    }
 }

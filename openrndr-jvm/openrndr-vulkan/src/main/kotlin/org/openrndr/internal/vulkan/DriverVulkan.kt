@@ -439,13 +439,21 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
          */
         var drawsPreparedAgain = 0L
 
+        /**
+         * draws of draw pipelines prepared for the first time, and those of them that took the prepared draw of a draw
+         * of a pipeline that is gone, see [DrawPipelineVulkan]
+         */
+        var drawsPreparedNew = 0L
+        var drawsPreparedReused = 0L
+
         /** the counts since [before], per frame of [frames] frames */
         fun perFrame(before: Counts, frames: Int): String {
             fun f(now: Long, then: Long) = "%.1f".format((now - then) / frames.toDouble())
             return "renderings=${f(renderings, before.renderings)} broken=${f(renderingsBrokenByTransfers, before.renderingsBrokenByTransfers)} " +
                     "clears=${f(clearsInRendering, before.clearsInRendering)} deferred=${f(clearsDeferred, before.clearsDeferred)} " +
                     "draws=${f(draws, before.draws)} dispatches=${f(dispatches, before.dispatches)} flushes=${f(flushes, before.flushes)} " +
-                    "prepared=${f(drawsPreparedAgain, before.drawsPreparedAgain)}"
+                    "prepared=${f(drawsPreparedAgain, before.drawsPreparedAgain)} new=${f(drawsPreparedNew, before.drawsPreparedNew)} " +
+                    "reused=${f(drawsPreparedReused, before.drawsPreparedReused)}"
         }
 
         fun copy() = Counts().also {
@@ -453,9 +461,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             it.clearsInRendering = clearsInRendering; it.clearsDeferred = clearsDeferred
             it.draws = draws; it.dispatches = dispatches; it.flushes = flushes
             it.drawsPreparedAgain = drawsPreparedAgain
+            it.drawsPreparedNew = drawsPreparedNew; it.drawsPreparedReused = drawsPreparedReused
         }
 
-        override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes sets=$descriptorSetsWritten transitions=$resourceTransitions prepared=$drawsPreparedAgain"
+        override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes sets=$descriptorSetsWritten transitions=$resourceTransitions prepared=$drawsPreparedAgain new=$drawsPreparedNew reused=$drawsPreparedReused"
     }
 
     val counts = Counts()

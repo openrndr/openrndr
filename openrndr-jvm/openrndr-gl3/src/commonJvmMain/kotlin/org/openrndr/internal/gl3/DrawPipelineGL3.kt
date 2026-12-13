@@ -10,6 +10,7 @@ import org.openrndr.internal.glcommon.StyleManagerDispatchUniform
 import org.openrndr.internal.glcommon.UniformNames
 import org.openrndr.math.*
 import org.openrndr.math.transforms.normalMatrix
+import java.lang.ref.WeakReference
 import java.util.IdentityHashMap
 
 /**
@@ -46,6 +47,29 @@ internal class PassContextGL3 {
     var height = -1
     var contentScale = 0.0
     var version = 0L
+}
+
+/**
+ * What a prepared draw can be reused for by draws of other pipelines: draws of the same style and structure, of vertex
+ * buffers and instance attributes of the same formats, with the same state and group. Styles and groups are compared
+ * by identity.
+ */
+internal class PreparedKeyGL3(
+    val style: ShadeStyle?,
+    val structureVersion: Long,
+    val vertexFormats: List<VertexFormat>,
+    val instanceFormats: List<VertexFormat>,
+    val state: DrawStyle,
+    val group: ParameterGroup?
+) {
+    private val hash = (((System.identityHashCode(style) * 31 + structureVersion.hashCode()) * 31 + vertexFormats.hashCode()) * 31 +
+            instanceFormats.hashCode()) * 31 + state.hashCode() * 31 + System.identityHashCode(group)
+
+    override fun hashCode() = hash
+
+    override fun equals(other: Any?) = other is PreparedKeyGL3 && hash == other.hash && style === other.style &&
+            structureVersion == other.structureVersion && group === other.group && vertexFormats == other.vertexFormats &&
+            instanceFormats == other.instanceFormats && state == other.state
 }
 
 /**
@@ -88,6 +112,14 @@ internal class PreparedDrawGL3(
     /** the parameters the blocks of the pass and of the draw set the last time, by position: mostly the same each time */
     val passParameters = ArrayList<ResolvedParameterGL3>()
     val blockParameters = ArrayList<ResolvedParameterGL3>()
+
+    /**
+     * what the prepared draw can be reused for, its draw, which doesn't keep it from being collected, and the
+     * execution it was last used in, see [DrawPipelineGL3.reuse]
+     */
+    var key: PreparedKeyGL3? = null
+    var owner: WeakReference<PipelineDraw>? = null
+    var usedIn = -1L
 }
 
 /**
@@ -96,6 +128,10 @@ internal class PreparedDrawGL3(
  * locations, without resolving the style, putting values on it or looking up names, and writes the draw state and the
  * context only when they changed for the program. Uploads of values a uniform already has are skipped by the
  * shader. Draws have the results they have when drawn one by one, see [DrawPipeline].
+ *
+ * New draws take the prepared draws of draws of the same [PreparedKeyGL3] that were not used in the execution, those
+ * of collected draws first: programs that build their pipelines again keep the uniforms looked up and the values
+ * baked. Pipelines that are kept make no new draws, their prepared draws stay theirs.
  */
 internal class DrawPipelineGL3(private val driver: DriverGL3) {
     /** the shade style manager of draws of vertex buffers, as the drawer's, its programs are used by pipelines only */
@@ -123,7 +159,18 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
     /** counts the changes of the contexts of passes, see [PassContextGL3.version] */
     private var contextVersions = 0L
 
+    /** the prepared draws by what they can be reused for, see [reuse] */
+    private val preparedDraws = HashMap<PreparedKeyGL3, ArrayList<PreparedDrawGL3>>()
+    private var preparedCount = 0
+
+    /** the number of prepared draws at which those of collected draws are let go, see [add] */
+    private var pruneAt = MAX_PREPARED
+
+    /** counts the executions of pipelines, see [PreparedDrawGL3.usedIn] */
+    private var executions = 0L
+
     fun execute(pipeline: DrawPipeline, drawer: Drawer?) {
+        executions++
         for (pass in pipeline.passes) {
             val passValues = pass.runEach()
             if (!passValues.enabled) continue
@@ -258,11 +305,12 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
     private fun prepare(draw: PipelineDraw): PreparedDrawGL3 {
         val style = draw.style
         val group = draw.group
-        val prepared = draw.driverState as? PreparedDrawGL3
-        if (prepared != null && (style == null ||
-                    (prepared.structureVersion == style.structureVersion && prepared.styleVersion == style.valuesVersion))
-        ) {
+        var prepared = draw.driverState as? PreparedDrawGL3
+        // a new draw of another pipeline took it, see reuse
+        if (prepared != null && prepared.owner?.get() !== draw) prepared = null
+        if (prepared != null && isCurrent(prepared, style)) {
             if (group != null && style != null && group.version != prepared.groupVersion) bake(prepared, style, group)
+            prepared.usedIn = executions
             return prepared
         }
         val instanced = draw.instanced
@@ -270,10 +318,19 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
             val styleAttributes = style?.attributes
             if (styleAttributes.isNullOrEmpty()) draw.instanceAttributes else draw.instanceAttributes + styleAttributes
         } else emptyList()
-        val shader = shaderManager.shader(
-            style, draw.vertexBuffers.map { it.vertexFormat },
-            if (instanced) instanceAttributes.map { it.vertexFormat } else emptyList()
-        ) as ShaderGL3
+        val vertexFormats = draw.vertexBuffers.map { it.vertexFormat }
+        val instanceFormats = if (instanced) instanceAttributes.map { it.vertexFormat } else emptyList()
+        val key = PreparedKeyGL3(style, style?.structureVersion ?: 0L, vertexFormats, instanceFormats, draw.state, group)
+        if (prepared == null) {
+            val reused = reuse(key, style)
+            if (reused != null) {
+                if (group != null && style != null && group.version != reused.groupVersion) bake(reused, style, group)
+                own(draw, reused, key)
+                return reused
+            }
+        }
+        if (prepared != null) preparedDraws[prepared.key]?.remove(prepared)?.let { if (it) preparedCount-- }
+        val shader = shaderManager.shader(style, vertexFormats, instanceFormats) as ShaderGL3
         val program = programs.getOrPut(shader) { ProgramStateGL3() }
         // the shade style manager set the values of the style, the draw state and context are written again
         program.state = null
@@ -288,8 +345,68 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
             }
             bake(next, style, group)
         }
-        draw.driverState = next
+        own(draw, next, key)
+        add(next)
         return next
+    }
+
+    /** does [prepared] have the structure and the values of [style]? */
+    private fun isCurrent(prepared: PreparedDrawGL3, style: ShadeStyle?) =
+        style == null || (prepared.structureVersion == style.structureVersion && prepared.styleVersion == style.valuesVersion)
+
+    /** makes [prepared] the prepared draw of [draw], used in this execution */
+    private fun own(draw: PipelineDraw, prepared: PreparedDrawGL3, key: PreparedKeyGL3) {
+        prepared.key = key
+        prepared.owner = WeakReference(draw)
+        prepared.usedIn = executions
+        draw.driverState = prepared
+    }
+
+    /** keeps [prepared] to be reused, see [reuse], letting go of those of collected draws when there are too many */
+    private fun add(prepared: PreparedDrawGL3) {
+        preparedDraws.getOrPut(prepared.key!!) { ArrayList(1) }.add(prepared)
+        if (++preparedCount > pruneAt) {
+            val keys = preparedDraws.entries.iterator()
+            while (keys.hasNext()) {
+                val list = keys.next().value
+                list.removeAll { it.owner?.get() == null }
+                if (list.isEmpty()) keys.remove()
+            }
+            preparedCount = preparedDraws.values.sumOf { it.size }
+            // when most draws are alive, letting go is tried again only after as many more
+            pruneAt = maxOf(MAX_PREPARED, preparedCount * 2)
+        }
+    }
+
+    /**
+     * A prepared draw of [key] with the values of [style] for a new draw: one that was not used in this execution, one
+     * of a collected draw first, otherwise the one used longest ago. Null when there is none. Those of collected draws
+     * that have older values of the style are let go. Prepared draws keep no values of their own, the values of the
+     * context, the pass and the blocks are written for each draw. Its draw, if it is still executed, takes another or
+     * is prepared again.
+     */
+    private fun reuse(key: PreparedKeyGL3, style: ShadeStyle?): PreparedDrawGL3? {
+        val list = preparedDraws[key] ?: return null
+        var reused: PreparedDrawGL3? = null
+        val candidates = list.listIterator()
+        while (candidates.hasNext()) {
+            val candidate = candidates.next()
+            val collected = candidate.owner?.get() == null
+            if (!isCurrent(candidate, style)) {
+                if (collected) {
+                    candidates.remove()
+                    preparedCount--
+                }
+                continue
+            }
+            if (candidate.usedIn == executions) continue
+            if (collected) {
+                reused = candidate
+                break
+            }
+            if (reused == null || candidate.usedIn < reused.usedIn) reused = candidate
+        }
+        return reused
     }
 
     /** bakes the values of [style] with those of [group] over them */
@@ -391,3 +508,6 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
         }
     }
 }
+
+/** the number of prepared draws kept to be reused above which those of collected draws are let go */
+private const val MAX_PREPARED = 16384

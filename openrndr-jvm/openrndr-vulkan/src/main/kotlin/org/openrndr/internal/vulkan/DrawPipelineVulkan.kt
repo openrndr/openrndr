@@ -7,6 +7,7 @@ import org.openrndr.internal.glcommon.UniformNames
 import org.openrndr.math.Matrix44
 import org.openrndr.math.Vector2
 import org.openrndr.math.transforms.normalMatrix
+import java.lang.ref.WeakReference
 
 private val logger = KotlinLogging.logger {}
 
@@ -50,6 +51,29 @@ internal class PassContext {
 }
 
 /**
+ * What a prepared draw can be reused for by draws of other pipelines: draws of the same style and structure, of vertex
+ * buffers and instance attributes of the same formats, with the same state and group. Styles and groups are compared
+ * by identity.
+ */
+internal class PreparedKey(
+    val style: ShadeStyle?,
+    val structureVersion: Long,
+    val vertexFormats: List<VertexFormat>,
+    val instanceFormats: List<VertexFormat>,
+    val state: DrawStyle,
+    val group: ParameterGroup?
+) {
+    private val hash = (((System.identityHashCode(style) * 31 + structureVersion.hashCode()) * 31 + vertexFormats.hashCode()) * 31 +
+            instanceFormats.hashCode()) * 31 + state.hashCode() * 31 + System.identityHashCode(group)
+
+    override fun hashCode() = hash
+
+    override fun equals(other: Any?) = other is PreparedKey && hash == other.hash && style === other.style &&
+            structureVersion == other.structureVersion && group === other.group && vertexFormats == other.vertexFormats &&
+            instanceFormats == other.instanceFormats && state == other.state
+}
+
+/**
  * What the Vulkan driver keeps of a draw of a [DrawPipeline]: a shader of its own, of the program of its style, which
  * holds the values of its uniforms, its textures and buffers from one execution to the next. Only the values that
  * changed are written again: those of the style when its [ShadeStyle.valuesVersion] changed, those of the group when
@@ -62,6 +86,14 @@ internal class PreparedDraw(
     var styleVersion: Long,
     var groupVersion: Long
 ) {
+    /**
+     * what the prepared draw can be reused for, its draw, which doesn't keep it from being collected, and the
+     * submission it was last used in, see [DrawPipelineVulkan.reuse]
+     */
+    var key: PreparedKey? = null
+    var owner: WeakReference<PipelineDraw>? = null
+    var usedIn = -1L
+
     /** the [PassContext.version] the draw's shader has the context uniforms of, see [DrawPipelineVulkan.writeContext] */
     var contextVersion = -1L
 
@@ -103,6 +135,10 @@ internal class PreparedDraw(
  * its style and sets its values, and the draw keeps a shader of its own with a copy of them. Each execution then only
  * writes what changed and records the draw, without resolving the style and setting all of its parameters again.
  * Draws have the results they have when drawn one by one, see [DrawPipeline].
+ *
+ * New draws take the prepared draws of draws of the same [PreparedKey] that were not used in the submission, those of
+ * collected draws first: programs that build their pipelines again keep their shaders and the uniforms looked up.
+ * Pipelines that are kept make no new draws, their prepared draws stay theirs.
  */
 internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
     /** the shade style manager of draws of vertex buffers, as the drawer's */
@@ -128,6 +164,13 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
 
     /** the number of draws prepared again that were logged, the first [MAX_LOGGED_PREPARES] are */
     private var loggedPrepares = 0
+
+    /** the prepared draws by what they can be reused for, see [reuse] */
+    private val preparedDraws = HashMap<PreparedKey, ArrayList<PreparedDraw>>()
+    private var preparedCount = 0
+
+    /** the number of prepared draws at which those of collected draws are let go, see [add] */
+    private var pruneAt = MAX_PREPARED
 
     fun execute(pipeline: DrawPipeline, drawer: Drawer?) {
         for (pass in pipeline.passes) {
@@ -277,27 +320,39 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
      */
     private fun prepare(draw: PipelineDraw): PreparedDraw {
         val style = draw.style
-        val prepared = draw.driverState as? PreparedDraw
-        if (prepared != null && (style == null ||
-                    (prepared.structureVersion == style.structureVersion && prepared.styleVersion == style.valuesVersion))
-        ) return prepared
-
-        if (prepared != null) {
-            driver.counts.drawsPreparedAgain++
-            if (logPrepares) logPrepare(prepared, style!!)
+        var prepared = draw.driverState as? PreparedDraw
+        // a new draw of another pipeline took it, see reuse
+        if (prepared != null && prepared.owner?.get() !== draw) prepared = null
+        if (prepared != null && isCurrent(prepared, style)) {
+            prepared.usedIn = driver.recorder.submission
+            return prepared
         }
+
         val group = draw.group
         val instanced = draw.instanced
         val instanceAttributes = if (instanced) {
             val styleAttributes = style?.attributes
             if (styleAttributes.isNullOrEmpty()) draw.instanceAttributes else draw.instanceAttributes + styleAttributes
         } else emptyList()
+        val vertexFormats = draw.vertexBuffers.map { it.vertexFormat }
+        val instanceFormats = if (instanced) instanceAttributes.map { it.vertexFormat } else emptyList()
+        val key = PreparedKey(style, style?.structureVersion ?: 0L, vertexFormats, instanceFormats, draw.state, group)
+
+        if (prepared == null) {
+            driver.counts.drawsPreparedNew++
+            prepared = reuse(key, style)
+            if (prepared != null) {
+                driver.counts.drawsPreparedReused++
+                own(draw, prepared, key)
+                if (isCurrent(prepared, style)) return prepared
+            }
+        } else {
+            driver.counts.drawsPreparedAgain++
+            if (logPrepares) logPrepare(prepared, style!!)
+        }
         // the style has all parameters of the group, its textures get units from the style's: the group's values are
         // written to the draw's shader after, the style itself is not changed
-        val shared = shaderManager.shader(
-            style, draw.vertexBuffers.map { it.vertexFormat },
-            if (instanced) instanceAttributes.map { it.vertexFormat } else emptyList()
-        ) as ShaderVulkan
+        val shared = shaderManager.shader(style, vertexFormats, instanceFormats) as ShaderVulkan
         val own = (prepared?.shader?.takeIf { it.program === shared.program } ?: ShaderVulkan(driver, shared.program, null))
         own.copyStateFrom(shared)
         // the state of a draw is fixed, its uniforms, such as the fill and stroke, are written once
@@ -305,8 +360,69 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         val next = PreparedDraw(own, style?.structureVersion ?: 0L, style?.valuesVersion ?: 0L, group?.version ?: 0L)
         if (logPrepares && style != null) next.preparedValues = style.parameterValues.toMap() + style.bufferValues.mapKeys { "buffer ${it.key}" }
         if (style != null && group != null) writeGroup(next, style, group)
-        draw.driverState = next
+        // the prepared draw it replaces may share its shader, it is not reused
+        if (prepared != null) preparedDraws[prepared.key]?.remove(prepared)?.let { if (it) preparedCount-- }
+        own(draw, next, key)
+        add(next)
         return next
+    }
+
+    /** does [prepared] have the structure and the values of [style]? */
+    private fun isCurrent(prepared: PreparedDraw, style: ShadeStyle?) =
+        style == null || (prepared.structureVersion == style.structureVersion && prepared.styleVersion == style.valuesVersion)
+
+    /** makes [prepared] the prepared draw of [draw], used in this submission */
+    private fun own(draw: PipelineDraw, prepared: PreparedDraw, key: PreparedKey) {
+        prepared.key = key
+        prepared.owner = WeakReference(draw)
+        prepared.usedIn = driver.recorder.submission
+        draw.driverState = prepared
+    }
+
+    /** keeps [prepared] to be reused, see [reuse], letting go of those of collected draws when there are too many */
+    private fun add(prepared: PreparedDraw) {
+        preparedDraws.getOrPut(prepared.key!!) { ArrayList(1) }.add(prepared)
+        if (++preparedCount > pruneAt) {
+            val keys = preparedDraws.entries.iterator()
+            while (keys.hasNext()) {
+                val list = keys.next().value
+                list.removeAll { it.owner?.get() == null }
+                if (list.isEmpty()) keys.remove()
+            }
+            preparedCount = preparedDraws.values.sumOf { it.size }
+            // when most draws are alive, letting go is tried again only after as many more
+            pruneAt = maxOf(MAX_PREPARED, preparedCount * 2)
+        }
+    }
+
+    /**
+     * A prepared draw of [key] for a new draw: one that was not used in this submission, one with the values of
+     * [style] first, then one of a collected draw, then the one used longest ago. Null when there is none. One with
+     * older values keeps its shader when it is prepared again. What it remembers of the values it
+     * wrote is forgotten, its new draw writes its context and the values of its pass again. The values the blocks of
+     * its draw set are still known, those the blocks of the new draw don't set get their values back. Its draw, if it
+     * is still executed, takes another or is prepared again.
+     */
+    private fun reuse(key: PreparedKey, style: ShadeStyle?): PreparedDraw? {
+        val list = preparedDraws[key] ?: return null
+        val submission = driver.recorder.submission
+        var reused: PreparedDraw? = null
+        var reusedRank = Int.MAX_VALUE
+        for (candidate in list) {
+            if (candidate.usedIn == submission) continue
+            // current and collected, current, older values and collected, older values
+            val rank = (if (isCurrent(candidate, style)) 0 else 2) + (if (candidate.owner?.get() == null) 0 else 1)
+            if (rank < reusedRank || (rank == reusedRank && candidate.usedIn < reused!!.usedIn)) {
+                reused = candidate
+                reusedRank = rank
+                if (rank == 0) break
+            }
+        }
+        if (reused == null) return null
+        reused.contextVersion = -1L
+        reused.passVersion = -1L
+        reused.model = null
+        return reused
     }
 
     /**
@@ -458,6 +574,9 @@ private fun isSingleValue(value: Any): Boolean = when (value) {
 
 /** the number of draws prepared again that are logged */
 private const val MAX_LOGGED_PREPARES = 50
+
+/** the number of prepared draws kept to be reused above which those of collected draws are let go */
+private const val MAX_PREPARED = 16384
 
 /** no version of the parameters of a pass: draws never have it, see [PassContext.previousParametersVersion] */
 private const val NO_VERSION = Long.MIN_VALUE
