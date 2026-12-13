@@ -446,6 +446,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         var drawsPreparedNew = 0L
         var drawsPreparedReused = 0L
 
+        /** color attachments not loaded and depth buffers not stored by renderings, see [beginRendering] */
+        var loadsDiscarded = 0L
+        var depthStoresDiscarded = 0L
+
         /** the counts since [before], per frame of [frames] frames */
         fun perFrame(before: Counts, frames: Int): String {
             fun f(now: Long, then: Long) = "%.1f".format((now - then) / frames.toDouble())
@@ -453,7 +457,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                     "clears=${f(clearsInRendering, before.clearsInRendering)} deferred=${f(clearsDeferred, before.clearsDeferred)} " +
                     "draws=${f(draws, before.draws)} dispatches=${f(dispatches, before.dispatches)} flushes=${f(flushes, before.flushes)} " +
                     "prepared=${f(drawsPreparedAgain, before.drawsPreparedAgain)} new=${f(drawsPreparedNew, before.drawsPreparedNew)} " +
-                    "reused=${f(drawsPreparedReused, before.drawsPreparedReused)}"
+                    "reused=${f(drawsPreparedReused, before.drawsPreparedReused)} loadsDiscarded=${f(loadsDiscarded, before.loadsDiscarded)} " +
+                    "depthStoresDiscarded=${f(depthStoresDiscarded, before.depthStoresDiscarded)}"
         }
 
         fun copy() = Counts().also {
@@ -462,9 +467,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             it.draws = draws; it.dispatches = dispatches; it.flushes = flushes
             it.drawsPreparedAgain = drawsPreparedAgain
             it.drawsPreparedNew = drawsPreparedNew; it.drawsPreparedReused = drawsPreparedReused
+            it.loadsDiscarded = loadsDiscarded; it.depthStoresDiscarded = depthStoresDiscarded
         }
 
-        override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes sets=$descriptorSetsWritten transitions=$resourceTransitions prepared=$drawsPreparedAgain new=$drawsPreparedNew reused=$drawsPreparedReused"
+        override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes sets=$descriptorSetsWritten transitions=$resourceTransitions prepared=$drawsPreparedAgain new=$drawsPreparedNew reused=$drawsPreparedReused loadsDiscarded=$loadsDiscarded depthStoresDiscarded=$depthStoresDiscarded"
     }
 
     val counts = Counts()
@@ -514,6 +520,34 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         endRendering()
     }
 
+    /**
+     * to measure what load and store operations are worth, both are off by default:
+     * `-Dorg.openrndr.vulkan.discard_loads=true` doesn't load the color attachments of renderings that overwrite them
+     * as a whole, those of filters, see [contentsOverwritten]. `-Dorg.openrndr.vulkan.discard_depth_stores=true`
+     * doesn't store depth buffers whose contents are not read after their renderings, see [storesDepth].
+     */
+    private val discardLoads = System.getProperty("org.openrndr.vulkan.discard_loads") == "true"
+    private val discardDepthStores = System.getProperty("org.openrndr.vulkan.discard_depth_stores") == "true"
+
+    /** tells that the rendering to [target] that starts next overwrites its color attachments as a whole */
+    internal fun contentsOverwritten(target: RenderTargetVulkan) {
+        if (discardLoads && renderingTarget !== target) target.pendingOverwrite = true
+    }
+
+    /**
+     * Is [depth] stored by a rendering that loads it when [loaded]? It is unless its contents were never read after
+     * its last [DEPTH_STORE_WARMUP] renderings and before: not sampled, copied or resolved, and cleared by each
+     * rendering. A depth buffer that is read later, after it was not stored, has undefined contents that once and is
+     * stored from then on.
+     */
+    private fun storesDepth(depth: DepthBufferVulkan, loaded: Boolean): Boolean {
+        if (!discardDepthStores) return true
+        val image = depth.image
+        if (loaded) image.contentsRead = true
+        if (image.contentsRead) return true
+        return ++image.renderingsNotRead <= DEPTH_STORE_WARMUP
+    }
+
     /** begins rendering to [target] unless that is going on already, the contents of its attachments are kept */
     private fun beginRendering(target: RenderTargetVulkan): VkCommandBuffer {
         if (renderingTarget === target) return recorder.commandBuffer
@@ -526,6 +560,14 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         val clearColors = HashMap(target.pendingColors)
         val clearDepth = target.pendingDepth
         val clearStencil = target.pendingStencil
+        val overwritten = target.pendingOverwrite
+        target.pendingOverwrite = false
+        val depthLoaded = depth != null &&
+                ((depth.format.hasDepth && clearDepth == null) || (depth.format.hasStencil && clearStencil == null))
+        val depthStore = if (depth == null || storesDepth(depth, depthLoaded)) VK_ATTACHMENT_STORE_OP_STORE else {
+            counts.depthStoresDiscarded++
+            VK_ATTACHMENT_STORE_OP_DONT_CARE
+        }
         target.pendingColors.clear()
         target.pendingDepth = null
         target.pendingStencil = null
@@ -541,7 +583,13 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                     .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
                     .imageView(attachment.view)
                     .imageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-                    .loadOp(if (clear != null) VK_ATTACHMENT_LOAD_OP_CLEAR else VK_ATTACHMENT_LOAD_OP_LOAD)
+                    .loadOp(
+                        when {
+                            clear != null -> VK_ATTACHMENT_LOAD_OP_CLEAR
+                            overwritten -> VK_ATTACHMENT_LOAD_OP_DONT_CARE.also { counts.loadsDiscarded++ }
+                            else -> VK_ATTACHMENT_LOAD_OP_LOAD
+                        }
+                    )
                     .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
                 if (clear != null) {
                     colors[i].clearValue().color()
@@ -554,7 +602,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
                 .imageView(depth!!.image.view)
                 .imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
                 .loadOp(if (clear) VK_ATTACHMENT_LOAD_OP_CLEAR else VK_ATTACHMENT_LOAD_OP_LOAD)
-                .storeOp(VK_ATTACHMENT_STORE_OP_STORE)
+                .storeOp(depthStore)
                 .also { it.clearValue().depthStencil().depth((clearDepth ?: 1.0).toFloat()).stencil(clearStencil ?: 0) }
 
             val info = VkRenderingInfo.calloc(stack)
@@ -579,6 +627,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         val cmd = recorder.commandBuffer
         source.image.prepare(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
         target.image.prepare(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
+        source.image.contentsRead = true
         stackPush().use { stack ->
             fun attachment() = VkRenderingAttachmentInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO)
@@ -845,7 +894,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     private fun texture(shader: ProgramShaderVulkan, bindingIndex: Int, binding: DescriptorBinding, element: Int): SampledTexture =
         when (val texture = shader.textureBindings.binding[shader.samplerUnit(bindingIndex, element)]) {
             null -> unboundTexture(binding.imageDim ?: ImageDim.D2)
-            is SampledTexture -> texture
+            is SampledTexture -> texture.also { it.image.contentsRead = true }
             else -> notImplemented("sampling ${texture::class.simpleName}")
         }
 
@@ -1486,3 +1535,6 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     override fun internalShaderResource(resourceId: String): String =
         javaClass.getResource("shaders/$resourceId")?.readText() ?: throw RuntimeException("could not find internal shader resource $resourceId")
 }
+
+/** the renderings a depth buffer is stored by before it is found that nothing reads it, see [DriverVulkan.storesDepth] */
+private const val DEPTH_STORE_WARMUP = 8

@@ -4,6 +4,7 @@ package org.openrndr.draw
 
 import org.openrndr.color.ColorRGBa
 import org.openrndr.internal.Driver
+import org.openrndr.internal.OverwrittenTarget
 import org.openrndr.internal.shareGroupID
 import org.openrndr.math.*
 import org.openrndr.math.transforms.ortho
@@ -228,6 +229,8 @@ void main() {
             renderTarget.setBlendMode(i, BlendMode.REPLACE)
         }
 
+        // the quad covers the target and replaces what it holds, which then need not be loaded
+        if (clip == null) (renderTarget as? OverwrittenTarget)?.contentsOverwritten()
         applyToTarget(shader, source, renderTarget, clip, dispatchParameters)
         depthBufferOut?.let {
             renderTarget.attach(it, false)
