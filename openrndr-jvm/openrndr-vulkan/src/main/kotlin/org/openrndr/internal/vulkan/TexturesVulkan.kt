@@ -62,63 +62,17 @@ class ColorBufferVulkan(
         samples = samples
     )
 
+    private val onDemand = StorageOnDemandImage(driver) { makeImage(it) }
+
     /**
      * The image of the color buffer. It is made without storage usage and replaced by one with it when the color buffer
-     * is first bound as an image, see [useAsStorageImage]
+     * is first bound as an image, see [StorageOnDemandImage]
      */
-    override var image = makeImage(false)
-        private set
+    override val image: VulkanImage get() = onDemand.image
 
-    /** has [image] storage usage? */
-    private var storageUsage = false
+    override fun attachedTo(target: RenderTargetVulkan) = onDemand.attachedTo(target)
 
-    /** the render targets the color buffer was attached to, they are told when [image] is replaced */
-    private val attachedTo = ArrayList<java.lang.ref.WeakReference<RenderTargetVulkan>>()
-
-    internal fun attachedTo(target: RenderTargetVulkan) {
-        attachedTo.removeAll { it.get() == null }
-        if (attachedTo.none { it.get() === target }) attachedTo.add(java.lang.ref.WeakReference(target))
-    }
-
-    /**
-     * Gives the image storage usage, which it needs to be bound as an image; the color buffer must be one that can be,
-     * see [storage]. The image is replaced by one with the usage and the contents of all levels are copied to it.
-     *
-     * Images are made without the usage because of what it costs: on Apple GPUs, through MoltenVK, sampling a texture
-     * that shaders can write took 2 to 3 times as long as sampling one they can't. Most color buffers are never bound
-     * as images.
-     */
-    internal fun useAsStorageImage() {
-        if (storageUsage) return
-        storageUsage = true
-        val old = image
-        val new = makeImage(true)
-        // a color buffer that was never written has nothing to copy
-        if (old.layout != VK_IMAGE_LAYOUT_UNDEFINED || old.pendingClear != null) {
-            driver.transfer { cmd ->
-                old.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
-            }
-            // the clear of a render target that was deferred was applied by a rendering
-            driver.transfer { cmd ->
-                new.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-                stackPush().use { stack ->
-                    val regions = VkImageCopy.calloc(levels, stack)
-                    for (level in 0 until levels) {
-                        regions[level]
-                            .srcSubresource { it.aspectMask(old.aspect).mipLevel(level).layerCount(1) }
-                            .dstSubresource { it.aspectMask(new.aspect).mipLevel(level).layerCount(1) }
-                            .extent { it.width(old.levelWidth(level)).height(old.levelHeight(level)).depth(1) }
-                    }
-                    vkCmdCopyImage(cmd, old.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, new.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions)
-                }
-            }
-        } else {
-            driver.endRendering()
-        }
-        image = new
-        attachedTo.forEach { it.get()?.attachmentReplaced() }
-        driver.recorder.afterCompletion { old.close() }
-    }
+    override fun useAsStorageImage() = onDemand.useAsStorageImage()
 
     /** the format the pixels are stored in, three components are stored as four */
     private val stored = storedFormat(format, type)
@@ -503,6 +457,7 @@ open class RenderTargetVulkan(
     /** attaches the [level] of [texture] by [attachment], when its size is the size of the render target */
     private fun attachTexture(texture: Any, level: Int, layered: Boolean, attachment: (Int) -> ColorAttachment) {
         require(texture is ImageTexture) { "only textures of the Vulkan backend can be attached" }
+        texture.attachedTo(this)
         val image = texture.image
         require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels" }
         require(image.levelWidth(level) == effectiveWidth && image.levelHeight(level) == effectiveHeight) {

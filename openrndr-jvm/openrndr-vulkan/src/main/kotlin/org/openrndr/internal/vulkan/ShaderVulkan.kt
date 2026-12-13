@@ -415,7 +415,13 @@ abstract class ProgramShaderVulkan(
             else -> null
         }
         if (single != null) {
-            val image = (single.first as SampledTexture).image
+            val texture = single.first as SampledTexture
+            require(driver.device.supportsStorageImage(texture.image.format)) {
+                "the texture bound to '$name' can't be an image, its format can't be written by shaders"
+            }
+            // textures get the usage images need when they are first bound as one
+            texture.useAsStorageImage()
+            val image = texture.image
             val level = imageBinding.level
             require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels is bound to '$name'" }
             require(dim == ImageDim.D2) { "'$name' is a $dim image, a side or slice is bound to it" }
@@ -437,8 +443,8 @@ abstract class ProgramShaderVulkan(
                 "the texture bound to '$name' can't be an image, its format can't be written by shaders"
             }
         }
-        // color buffers get the usage images need when they are first bound as one
-        (texture as? ColorBufferVulkan)?.useAsStorageImage()
+        // textures get the usage images need when they are first bound as one
+        texture.useAsStorageImage()
         val image = texture.image
         val level = imageBinding.level
         require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels is bound to '$name'" }
