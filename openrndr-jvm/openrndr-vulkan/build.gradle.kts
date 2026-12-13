@@ -90,16 +90,21 @@ sourceSets {
     }
 }
 
-tasks.register<JavaExec>("runDemoVulkanWindow01") {
-    group = "demo"
-    description = "Runs DemoVulkanWindow01, an SDL window drawn with the Vulkan backend"
-    mainClass.set("DemoVulkanWindow01Kt")
-    classpath = sourceSets.getByName("demo").runtimeClasspath
+// the demos run with the SDL application and the Vulkan backend: the tasks below and the ones an IDE makes to run a
+// main function of src/demo
+tasks.withType<JavaExec>().configureEach {
     systemProperty("org.openrndr.sdl.graphics", "vulkan")
     systemProperty("org.openrndr.application", "SDL")
     if (System.getProperty("os.name").lowercase().contains("mac")) {
         jvmArgs("-XstartOnFirstThread")
     }
+}
+
+tasks.register<JavaExec>("runDemoVulkanWindow01") {
+    group = "demo"
+    description = "Runs DemoVulkanWindow01, an SDL window drawn with the Vulkan backend"
+    mainClass.set("DemoVulkanWindow01Kt")
+    classpath = sourceSets.getByName("demo").runtimeClasspath
 }
 
 tasks.test {

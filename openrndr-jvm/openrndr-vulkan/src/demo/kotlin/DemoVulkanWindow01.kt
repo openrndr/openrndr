@@ -9,7 +9,8 @@ import kotlin.math.sin
 
 /**
  * An SDL window and a child window drawn with the Vulkan backend. Run it with `./gradlew
- * :openrndr-jvm:openrndr-vulkan:runDemoVulkanWindow01`, which sets `-Dorg.openrndr.sdl.graphics=vulkan`.
+ * :openrndr-jvm:openrndr-vulkan:runDemoVulkanWindow01` or from the IDE: the build sets
+ * `-Dorg.openrndr.sdl.graphics=vulkan` for everything this module runs.
  *
  * The top right quarter is green and the red square sits in the top left corner when the image is upright.
  */
