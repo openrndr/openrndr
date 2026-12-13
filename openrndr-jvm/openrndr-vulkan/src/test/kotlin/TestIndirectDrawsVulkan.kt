@@ -141,4 +141,30 @@ class TestIndirectDrawsVulkan {
         pipeline.execute()
         assertEquals(listOf(0f, 0.5f, 0f, 1f), reds(target))
     }
+
+    @Test
+    fun `command draws of pipelines sample the textures of their own groups`() {
+        val textured = shadeStyle {
+            fragmentTransform = "x_fill = vec4(texture(p_image, vec2(0.5)).r, 0.0, 0.0, 1.0);"
+            parameter("image", colorBuffer(1, 1, 1.0))
+        }
+        fun image(red: Double) = colorBuffer(1, 1, 1.0, type = ColorType.FLOAT32).apply { fill(ColorRGBa(red, 0.0, 0.0, 1.0)) }
+        val first = parameterGroup { parameter("image", image(0.25)) }
+        val second = parameterGroup { parameter("image", image(0.75)) }
+        val commands = indexedCommandBuffer(1u)
+        commands.write(listOf(indexedCommand(6u, 1u, 0, 6u)))
+        val target = target()
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                each { view = org.openrndr.math.Matrix44.IDENTITY; projection = pixels }
+                // an ordinary draw of the first quad binds the first group's texture
+                draw(quads, DrawPrimitive.TRIANGLES, style = textured, group = first, count = 6)
+                // the command draw of the second quad samples the second group's
+                drawCommands(listOf(quads), DrawPrimitive.TRIANGLES, indices, commands, style = textured, group = second)
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.75f, 0f, 0f), reds(target))
+    }
 }
