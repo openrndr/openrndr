@@ -471,7 +471,6 @@ fun VulkanImage.prepare(commandBuffer: VkCommandBuffer, layout: Int) {
         it()
     }
     if (this.layout == layout && layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) return
-    if (layout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) contentsRead = true
     val (srcStage, srcAccess) = layoutAccess(this.layout)
     val (dstStage, dstAccess) = layoutAccess(layout)
     transition(commandBuffer, layout, srcStage, srcAccess, dstStage, dstAccess)

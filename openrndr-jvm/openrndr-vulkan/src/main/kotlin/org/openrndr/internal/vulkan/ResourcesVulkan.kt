@@ -115,14 +115,6 @@ class VulkanImage(
      */
     var pendingClear: (() -> Unit)? = null
 
-    /**
-     * Were the contents read other than by rendering to the image: sampled, copied, resolved or loaded by a rendering?
-     * And the number of renderings that cleared it before that. Depth buffers that are only cleared and rendered to
-     * need not be stored, see [DriverVulkan.beginRendering].
-     */
-    var contentsRead = false
-    var renderingsNotRead = 0
-
     init {
         stackPush().use { stack ->
             val flags = when (kind) {
