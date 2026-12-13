@@ -908,7 +908,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             }
         }
         // the set of the program's last draw, used again in the same submission when it holds the same resources
-        if (program.lastSetSubmission == recorder.submission &&
+        if (program.lastSetSubmission == recorder.setsEpoch &&
             sameResources(program.lastSetResources, textures, storageBuffers, storageImages)
         ) return program.lastSet
         // the key of the shader's last set, used again in later submissions: draws of pipelines are drawn once a frame
@@ -935,7 +935,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             writeDescriptorSet(set, shader, textures, storageBuffers, storageImages)
         }
         program.lastSet = set
-        program.lastSetSubmission = recorder.submission
+        program.lastSetSubmission = recorder.setsEpoch
         program.lastSetResources = resources
         return set
     }
