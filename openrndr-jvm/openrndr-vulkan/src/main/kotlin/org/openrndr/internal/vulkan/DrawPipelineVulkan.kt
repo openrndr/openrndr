@@ -321,8 +321,10 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
     private fun prepare(draw: PipelineDraw): PreparedDraw {
         val style = draw.style
         var prepared = draw.driverState as? PreparedDraw
-        // a new draw of another pipeline took it, see reuse
-        if (prepared != null && prepared.owner?.get() !== draw) prepared = null
+        // a new draw of another pipeline took it, see reuse: the draw is prepared again and doesn't take another's,
+        // or pipelines that are executed in turn would take each other's each time
+        val taken = prepared != null && prepared.owner?.get() !== draw
+        if (taken) prepared = null
         if (prepared != null && isCurrent(prepared, style)) {
             prepared.usedIn = driver.recorder.submission
             return prepared
@@ -340,7 +342,7 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
 
         if (prepared == null) {
             driver.counts.drawsPreparedNew++
-            prepared = reuse(key, style)
+            prepared = if (taken) null else reuse(key, style)
             if (prepared != null) {
                 driver.counts.drawsPreparedReused++
                 own(draw, prepared, key)
@@ -401,7 +403,7 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
      * older values keeps its shader when it is prepared again. What it remembers of the values it
      * wrote is forgotten, its new draw writes its context and the values of its pass again. The values the blocks of
      * its draw set are still known, those the blocks of the new draw don't set get their values back. Its draw, if it
-     * is still executed, takes another or is prepared again.
+     * is still executed, is prepared again.
      */
     private fun reuse(key: PreparedKey, style: ShadeStyle?): PreparedDraw? {
         val list = preparedDraws[key] ?: return null
