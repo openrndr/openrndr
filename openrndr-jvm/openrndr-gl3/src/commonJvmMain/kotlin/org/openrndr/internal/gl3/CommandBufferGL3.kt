@@ -79,6 +79,8 @@ class CommandBufferGL3<T : CommandBase>(
         } as List<T>
     }
 
+    override fun shaderStorageBufferView(): ShaderStorageBuffer = ssbo
+
     override fun close() {
         session?.untrack(this)
         ssbo.close()

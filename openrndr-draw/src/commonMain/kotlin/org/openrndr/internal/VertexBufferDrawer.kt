@@ -187,7 +187,7 @@ class VertexBufferDrawer {
             withShadeStyleAttributes(drawStyle, instanceAttributes),
             primitive,
             commandCount,
-            0,
+            commandOffset,
         )
         shader.end()
     }
@@ -219,7 +219,7 @@ class VertexBufferDrawer {
             withShadeStyleAttributes(drawStyle, instanceAttributes),
             primitive,
             commandCount,
-            0,
+            commandOffset,
         )
         shader.end()
     }

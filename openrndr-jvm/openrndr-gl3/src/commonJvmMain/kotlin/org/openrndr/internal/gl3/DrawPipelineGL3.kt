@@ -221,7 +221,20 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
         val count = values.count ?: draw.count
         val instances = values.instanceCount ?: draw.instanceCount
         val indexBuffer = draw.indexBuffer
-        if (instances > 0) {
+        val commands = draw.commands
+        if (commands != null) {
+            val attributes = values.instanceAttributes ?: draw.instanceAttributes
+            val styleAttributes = state.shadeStyle?.attributes
+            val instanceAttributes = if (styleAttributes.isNullOrEmpty()) attributes else attributes + styleAttributes
+            @Suppress("UNCHECKED_CAST")
+            if (indexBuffer != null) {
+                driver.drawIndexedCommandBuffer(
+                    shader, indexBuffer, commands as CommandBuffer<IndexedCommand>, draw.vertexBuffers, instanceAttributes, draw.primitive, count, first
+                )
+            } else {
+                driver.drawCommandBuffer(shader, commands as CommandBuffer<Command>, draw.vertexBuffers, instanceAttributes, draw.primitive, count, first)
+            }
+        } else if (instances > 0) {
             val attributes = values.instanceAttributes ?: draw.instanceAttributes
             val styleAttributes = state.shadeStyle?.attributes
             val instanceAttributes = if (styleAttributes.isNullOrEmpty()) attributes else attributes + styleAttributes
@@ -252,7 +265,7 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
             if (group != null && style != null && group.version != prepared.groupVersion) bake(prepared, style, group)
             return prepared
         }
-        val instanced = draw.instanceCount > 0
+        val instanced = draw.instanced
         val instanceAttributes = if (instanced) {
             val styleAttributes = style?.attributes
             if (styleAttributes.isNullOrEmpty()) draw.instanceAttributes else draw.instanceAttributes + styleAttributes

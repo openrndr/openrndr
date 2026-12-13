@@ -99,14 +99,7 @@ fun StyleBufferBindings.buffers(): String {
             is ShaderStorageBuffer -> "layout(std430, binding = $bufferIndex) buffer B_${it.key} { ${v.format.glslLayout} } b_${it.key};"
             is AtomicCounterBuffer -> "layout(binding = $bufferIndex, offset = 0) uniform atomic_uint b_${it.key}[${(it.value as AtomicCounterBuffer).size}];"
             is IndexBuffer -> "layout(std430, binding = $bufferIndex) buffer B_${it.key} { int indices[${v.indexCount}]; } b_${it.key};"
-            is CommandBuffer<*> ->  {
-
-                    "layout(std430, binding = $bufferIndex) buffer B_${it.key} { ${v.glslLayout()} } b_${it.key};"
-
-
-
-
-            }
+            is CommandBuffer<*> -> "layout(std430, binding = $bufferIndex) buffer B_${it.key} { ${v.glslLayout()} } b_${it.key};"
 
             else -> error("unsupported buffer type: $v")
         }
@@ -115,10 +108,14 @@ fun StyleBufferBindings.buffers(): String {
     }.joinToString("\n")
 }
 
+/**
+ * The commands of the buffer in GLSL, an array without a size: the structure of a style names command buffers without
+ * their sizes, buffers of all sizes share its shader
+ */
 fun CommandBuffer<*>.glslLayout(): String {
     return when (type) {
-        Command::class -> "Command commands[${size}];"
-        IndexedCommand::class -> "IndexedCommand commands[${size}];"
-        else -> error("unknown command type ${type::class}")
+        Command::class -> "Command commands[];"
+        IndexedCommand::class -> "IndexedCommand commands[];"
+        else -> error("unknown command type $type")
     }
 }

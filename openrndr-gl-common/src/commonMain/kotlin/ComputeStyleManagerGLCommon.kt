@@ -60,7 +60,8 @@ private class BufferLayout(val type: Any, val size: Int) {
         is ShaderStorageBuffer -> type == value.format
         is AtomicCounterBuffer -> type === AtomicCounterBuffer::class && size == value.size.toInt()
         is IndexBuffer -> type === IndexBuffer::class && size == value.indexCount
-        is CommandBuffer<*> -> type == value.type && size == value.size.toInt()
+        // command buffers are declared without their sizes
+        is CommandBuffer<*> -> type == value.type
         else -> type === value::class
     }
 }
@@ -70,7 +71,7 @@ private fun bufferLayout(value: Any): BufferLayout = when (value) {
     is ShaderStorageBuffer -> BufferLayout(value.format, 0)
     is AtomicCounterBuffer -> BufferLayout(AtomicCounterBuffer::class, value.size.toInt())
     is IndexBuffer -> BufferLayout(IndexBuffer::class, value.indexCount)
-    is CommandBuffer<*> -> BufferLayout(value.type, value.size.toInt())
+    is CommandBuffer<*> -> BufferLayout(value.type, 0)
     else -> BufferLayout(value::class, 0)
 }
 

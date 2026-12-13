@@ -1977,6 +1977,32 @@ class Drawer(val driver: Driver) {
         )
     }
 
+    /**
+     * Executes indexed drawing commands, which draw indices of [indexBuffer], see the other [vertexBufferCommands]
+     * @since 0.5.1
+     */
+    fun vertexBufferCommands(
+        indexBuffer: IndexBuffer,
+        vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>,
+        primitive: DrawPrimitive,
+        commandBuffer: CommandBuffer<IndexedCommand>,
+        commandCount: Int,
+        commandOffset: Int = 0
+    ) {
+        vertexBufferDrawer.drawVertexBufferCommands(
+            context,
+            drawStyle,
+            primitive,
+            indexBuffer,
+            vertexBuffers,
+            instanceAttributes,
+            commandBuffer,
+            commandCount,
+            commandOffset
+        )
+    }
+
     /** the matrix of [transform]: the projection, model or view matrix */
     private fun matrix(transform: TransformTarget): Matrix44 = when (transform) {
         TransformTarget.PROJECTION -> projection

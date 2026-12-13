@@ -25,6 +25,9 @@ interface StyleManagerDispatchBufferBindings {
                 is IndexBuffer -> {
                     shader.buffer(uniformNames.shaderStorageBlock(it.key), value)
                 }
+                is CommandBuffer<*> -> {
+                    shader.buffer(uniformNames.shaderStorageBlock(it.key), value.shaderStorageBufferView())
+                }
             }
         }
     }

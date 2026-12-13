@@ -97,6 +97,14 @@ interface CommandBuffer<T: CommandBase>: AutoCloseable {
     fun read(): List<T>
     val session: Session?
     val type: KClass<T>
+
+    /**
+     * The commands as a shader storage buffer, of 4 32-bit integers a command, 5 for an [IndexedCommand]. Styles bind
+     * it with `buffer(name, commandBuffer)` and see it as `b_name.commands[i]`, compute styles can write the commands.
+     * @since 0.5.1
+     */
+    fun shaderStorageBufferView(): ShaderStorageBuffer =
+        throw UnsupportedOperationException("command buffers of this driver can't be bound as shader storage buffers")
 }
 
 /**
