@@ -105,4 +105,18 @@ tasks.register<JavaExec>("runDemoVulkanWindow01") {
 tasks.test {
     // the tests keep their SPIR-V and pipeline caches out of the user's caches
     systemProperty("org.openrndr.vulkan.cache", layout.buildDirectory.dir("vulkan-cache").get().asFile.absolutePath)
+    // -Popenrndr.vulkan.library=<path> runs the tests with that Vulkan library, an installed MoltenVK for one,
+    // instead of the one LWJGL ships
+    providers.gradleProperty("openrndr.vulkan.library").orNull?.let {
+        inputs.property("openrndr.vulkan.library", it)
+        systemProperty("org.lwjgl.vulkan.libname", it)
+    }
+    // -Popenrndr.vulkan.validation=true runs the tests with the Khronos validation layer, which needs the Vulkan
+    // loader as the library; the layer takes its settings, best practices for one, from the environment
+    providers.gradleProperty("openrndr.vulkan.validation").orNull?.let {
+        inputs.property("openrndr.vulkan.validation", it)
+        systemProperty("org.openrndr.vulkan.validation", it)
+        for (name in listOf("VK_ICD_FILENAMES", "VK_LAYER_PATH")) System.getenv(name)?.let { value -> environment(name, value) }
+        System.getenv().filterKeys { key -> key.startsWith("VK_KHRONOS_VALIDATION_") }.forEach { (name, value) -> environment(name, value) }
+    }
 }
