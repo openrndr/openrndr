@@ -53,14 +53,72 @@ class ColorBufferVulkan(
     /** compressed color buffers are written and sampled, not drawn to */
     private val compressed = type.compressed
 
-    override val image = VulkanImage(
+    private fun makeImage(storageUsage: Boolean) = VulkanImage(
         driver.device, effectiveWidth, effectiveHeight, colorFormat(format, type),
         (if (compressed) 0 else VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) or VK_IMAGE_USAGE_SAMPLED_BIT or
                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT or VK_IMAGE_USAGE_TRANSFER_DST_BIT or
-                (if (storage) VK_IMAGE_USAGE_STORAGE_BIT else 0),
+                (if (storageUsage) VK_IMAGE_USAGE_STORAGE_BIT else 0),
         levels = levels,
         samples = samples
     )
+
+    /**
+     * The image of the color buffer. It is made without storage usage and replaced by one with it when the color buffer
+     * is first bound as an image, see [useAsStorageImage]
+     */
+    override var image = makeImage(false)
+        private set
+
+    /** has [image] storage usage? */
+    private var storageUsage = false
+
+    /** the render targets the color buffer was attached to, they are told when [image] is replaced */
+    private val attachedTo = ArrayList<java.lang.ref.WeakReference<RenderTargetVulkan>>()
+
+    internal fun attachedTo(target: RenderTargetVulkan) {
+        attachedTo.removeAll { it.get() == null }
+        if (attachedTo.none { it.get() === target }) attachedTo.add(java.lang.ref.WeakReference(target))
+    }
+
+    /**
+     * Gives the image storage usage, which it needs to be bound as an image; the color buffer must be one that can be,
+     * see [storage]. The image is replaced by one with the usage and the contents of all levels are copied to it.
+     *
+     * Images are made without the usage because of what it costs: on Apple GPUs, through MoltenVK, sampling a texture
+     * that shaders can write took 2 to 3 times as long as sampling one they can't. Most color buffers are never bound
+     * as images.
+     */
+    internal fun useAsStorageImage() {
+        if (storageUsage) return
+        storageUsage = true
+        val old = image
+        val new = makeImage(true)
+        // a color buffer that was never written has nothing to copy
+        if (old.layout != VK_IMAGE_LAYOUT_UNDEFINED || old.pendingClear != null) {
+            driver.transfer { cmd ->
+                old.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+            }
+            // the clear of a render target that was deferred was applied by a rendering
+            driver.transfer { cmd ->
+                new.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                stackPush().use { stack ->
+                    val regions = VkImageCopy.calloc(levels, stack)
+                    for (level in 0 until levels) {
+                        regions[level]
+                            .srcSubresource { it.aspectMask(old.aspect).mipLevel(level).layerCount(1) }
+                            .dstSubresource { it.aspectMask(new.aspect).mipLevel(level).layerCount(1) }
+                            .extent { it.width(old.levelWidth(level)).height(old.levelHeight(level)).depth(1) }
+                    }
+                    vkCmdCopyImage(cmd, old.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, new.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, regions)
+                }
+            }
+        } else {
+            driver.endRendering()
+        }
+        image = new
+        attachedTo.forEach { it.get()?.attachmentReplaced() }
+        driver.recorder.afterCompletion { old.close() }
+    }
 
     /** the format the pixels are stored in, three components are stored as four */
     private val stored = storedFormat(format, type)
@@ -468,6 +526,12 @@ open class RenderTargetVulkan(
         cachedAttachmentViews = null
     }
 
+    /** the image of a color buffer that is attached was replaced, see [ColorBufferVulkan.useAsStorageImage] */
+    internal fun attachmentReplaced() {
+        driver.endRendering(this)
+        changed()
+    }
+
     override fun setBlendMode(index: Int, blendMode: BlendMode) {
         blendModes[index] = blendMode
         changed()
@@ -486,6 +550,7 @@ open class RenderTargetVulkan(
         }
         driver.endRendering(this)
         colorAttachments.add(ColorBufferAttachment(colorAttachments.size, name, colorBuffer, level, ownedByRenderTarget))
+        colorBuffer.attachedTo(this)
         blendModes.add(BlendMode.OVER)
         changed()
         if (ownedByRenderTarget) owned += colorBuffer

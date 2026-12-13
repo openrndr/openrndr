@@ -432,12 +432,16 @@ abstract class ProgramShaderVulkan(
             is VolumeTextureImageBinding -> imageBinding.volumeTexture
             else -> notImplemented("binding ${imageBinding::class.simpleName} to images")
         }
-        val image = (texture as SampledTexture).image
+        (texture as SampledTexture).image.let {
+            require(it.samples == VK_SAMPLE_COUNT_1_BIT && driver.device.supportsStorageImage(it.format)) {
+                "the texture bound to '$name' can't be an image, its format can't be written by shaders"
+            }
+        }
+        // color buffers get the usage images need when they are first bound as one
+        (texture as? ColorBufferVulkan)?.useAsStorageImage()
+        val image = texture.image
         val level = imageBinding.level
         require(level in 0 until image.levels) { "level $level of a texture of ${image.levels} levels is bound to '$name'" }
-        require(image.samples == VK_SAMPLE_COUNT_1_BIT && driver.device.supportsStorageImage(image.format)) {
-            "the texture bound to '$name' can't be an image, its format can't be written by shaders"
-        }
         val view = when {
             dim == ImageDim.D2 && image.kind == ImageKind.TEXTURE_2D -> image.subresourceView(level, 0)
             dim.viewType == image.kind.viewType -> image.levelView(level)

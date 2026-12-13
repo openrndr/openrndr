@@ -102,6 +102,65 @@ class TestImageBindingsVulkan {
         assertTrue(abs(floats(second)(4, 4).r - 0.75) < 1E-6, "second ${floats(second)(4, 4)}")
     }
 
+    /**
+     * Color buffers get the usage images need when they are first bound as one, their image is replaced then: what
+     * was drawn and written to them before is kept, in all levels, and the render targets they are attached to and
+     * the shaders that sampled them go on with the new image
+     */
+    @Test
+    fun `a color buffer that was drawn to and sampled keeps its contents when it is first bound as an image`() {
+        val target = renderTarget(8, 8, 1.0) { colorBuffer(type = ColorType.FLOAT32) }
+        val image = target.colorBuffer(0)
+        val copy = Filter(filterShaderFromCode("uniform sampler2D tex0;\nin vec2 v_texCoord0;\nout vec4 o_color;\nvoid main() { o_color = texture(tex0, v_texCoord0); }", "copy"))
+        val sampled = colorBuffer(8, 8, type = ColorType.FLOAT32)
+        val drawer = Drawer(driver)
+        // a clear that is deferred until the target is used
+        drawer.isolatedWithTarget(target) { drawer.clear(ColorRGBa(0.25, 0.5, 0.0, 1.0)) }
+        copy.apply(image, sampled)
+        assertTrue(abs(floats(sampled)(4, 4).r - 0.25) < 1E-6)
+        drawer.isolatedWithTarget(target) { drawer.clear(ColorRGBa(0.5, 0.5, 0.0, 1.0)) }
+
+        // red is read and doubled into blue by a compute style, the first to bind the color buffer as an image
+        computeStyle {
+            computeTransform = """
+                ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+                vec4 c = imageLoad(p_image, at);
+                imageStore(p_image, at, vec4(c.rg, c.r * 2.0, 1.0));
+            """.trimIndent()
+            image("image", image.imageBinding(0, ImageAccess.READ_WRITE))
+            workGroupSize = IntVector3(8, 8, 1)
+        }.execute(1, 1, 1)
+        assertEquals(ColorRGBa(0.5, 0.5, 1.0, 1.0), floats(image)(4, 4))
+        // the filter samples the new image
+        copy.apply(image, sampled)
+        assertEquals(ColorRGBa(0.5, 0.5, 1.0, 1.0), floats(sampled)(4, 4))
+        // the render target draws to the new image
+        drawer.isolatedWithTarget(target) {
+            drawer.ortho(target)
+            drawer.fill = ColorRGBa(0.0, 0.0, 0.0, 1.0)
+            drawer.stroke = null
+            drawer.rectangle(0.0, 0.0, 4.0, 8.0)
+        }
+        assertEquals(ColorRGBa(0.0, 0.0, 0.0, 1.0), floats(image)(1, 4))
+        assertEquals(ColorRGBa(0.5, 0.5, 1.0, 1.0), floats(image)(6, 4))
+    }
+
+    @Test
+    fun `the levels of a color buffer are kept when it is first bound as an image`() {
+        val image = colorBuffer(8, 8, type = ColorType.FLOAT32, levels = 3)
+        image.fill(ColorRGBa(0.25, 0.0, 0.0, 1.0))
+        image.generateMipmaps()
+        // level 1 is read by a compute style and written to another color buffer
+        val result = colorBuffer(4, 4, type = ColorType.FLOAT32)
+        computeStyle {
+            computeTransform = "imageStore(p_result, ivec2(gl_GlobalInvocationID.xy), imageLoad(p_image, ivec2(gl_GlobalInvocationID.xy)));"
+            image("image", image.imageBinding(1, ImageAccess.READ))
+            image("result", result.imageBinding(0, ImageAccess.WRITE))
+            workGroupSize = IntVector3(4, 4, 1)
+        }.execute(1, 1, 1)
+        assertTrue(abs(floats(result)(2, 2).r - 0.25) < 1E-6, "level 1 ${floats(result)(2, 2)}")
+    }
+
     @Test
     fun `images are added to atomically`() {
         val side = 1000
