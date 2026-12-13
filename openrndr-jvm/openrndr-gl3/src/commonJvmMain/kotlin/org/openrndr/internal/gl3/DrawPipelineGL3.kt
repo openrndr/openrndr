@@ -120,6 +120,9 @@ internal class PreparedDrawGL3(
     var key: PreparedKeyGL3? = null
     var owner: WeakReference<PipelineDraw>? = null
     var usedIn = -1L
+
+    /** was it replaced by another prepared draw of its draw? Then it is not reused */
+    var retired = false
 }
 
 /**
@@ -159,8 +162,8 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
     /** counts the changes of the contexts of passes, see [PassContextGL3.version] */
     private var contextVersions = 0L
 
-    /** the prepared draws by what they can be reused for, see [reuse] */
-    private val preparedDraws = HashMap<PreparedKeyGL3, ArrayList<PreparedDrawGL3>>()
+    /** the prepared draws by what they can be reused for, in the order they were last used or looked at, see [reuse] */
+    private val preparedDraws = HashMap<PreparedKeyGL3, ArrayDeque<PreparedDrawGL3>>()
     private var preparedCount = 0
 
     /** the number of prepared draws at which those of collected draws are let go, see [add] */
@@ -331,7 +334,8 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
                 return reused
             }
         }
-        if (prepared != null) preparedDraws[prepared.key]?.remove(prepared)?.let { if (it) preparedCount-- }
+        // it is let go when reuse comes across it, not looked for now
+        if (prepared != null) prepared.retired = true
         val shader = shaderManager.shader(style, vertexFormats, instanceFormats) as ShaderGL3
         val program = programs.getOrPut(shader) { ProgramStateGL3() }
         // the shade style manager set the values of the style, the draw state and context are written again
@@ -366,12 +370,12 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
 
     /** keeps [prepared] to be reused, see [reuse], letting go of those of collected draws when there are too many */
     private fun add(prepared: PreparedDrawGL3) {
-        preparedDraws.getOrPut(prepared.key!!) { ArrayList(1) }.add(prepared)
+        preparedDraws.getOrPut(prepared.key!!) { ArrayDeque(1) }.addLast(prepared)
         if (++preparedCount > pruneAt) {
             val keys = preparedDraws.entries.iterator()
             while (keys.hasNext()) {
                 val list = keys.next().value
-                list.removeAll { it.owner?.get() == null }
+                list.removeAll { it.retired || it.owner?.get() == null }
                 if (list.isEmpty()) keys.remove()
             }
             preparedCount = preparedDraws.values.sumOf { it.size }
@@ -381,34 +385,27 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
     }
 
     /**
-     * A prepared draw of [key] with the values of [style] for a new draw: one that was not used in this execution, one
-     * of a collected draw first, otherwise the one used longest ago. Null when there is none. Those of collected draws
-     * that have older values of the style are let go. Prepared draws keep no values of their own, the values of the
-     * context, the pass and the blocks are written for each draw. Its draw, if it is still executed, is prepared
+     * A prepared draw of [key] with the values of [style] for a new draw, one that was not used in this execution, null
+     * when there is none. At most [REUSE_LOOKS] are looked at, from the front of those of the key, and put at the
+     * back: those used longest ago come first, and a new draw doesn't look at all those of its key. Those of collected
+     * draws that have older values of the style are let go. Prepared draws keep no values of their own, the values of
+     * the context, the pass and the blocks are written for each draw. Its draw, if it is still executed, is prepared
      * again.
      */
     private fun reuse(key: PreparedKeyGL3, style: ShadeStyle?): PreparedDrawGL3? {
-        val list = preparedDraws[key] ?: return null
-        var reused: PreparedDrawGL3? = null
-        val candidates = list.listIterator()
-        while (candidates.hasNext()) {
-            val candidate = candidates.next()
-            val collected = candidate.owner?.get() == null
-            if (!isCurrent(candidate, style)) {
-                if (collected) {
-                    candidates.remove()
-                    preparedCount--
-                }
+        val queue = preparedDraws[key] ?: return null
+        var looks = minOf(queue.size, REUSE_LOOKS)
+        while (looks-- > 0) {
+            val candidate = queue.removeFirst()
+            val current = isCurrent(candidate, style)
+            if (candidate.retired || (!current && candidate.owner?.get() == null)) {
+                preparedCount--
                 continue
             }
-            if (candidate.usedIn == executions) continue
-            if (collected) {
-                reused = candidate
-                break
-            }
-            if (reused == null || candidate.usedIn < reused.usedIn) reused = candidate
+            queue.addLast(candidate)
+            if (current && candidate.usedIn != executions) return candidate
         }
-        return reused
+        return null
     }
 
     /** bakes the values of [style] with those of [group] over them */
@@ -513,3 +510,6 @@ internal class DrawPipelineGL3(private val driver: DriverGL3) {
 
 /** the number of prepared draws kept to be reused above which those of collected draws are let go */
 private const val MAX_PREPARED = 16384
+
+/** the most prepared draws a new draw looks at to reuse one, see [DrawPipelineGL3.reuse] */
+private const val REUSE_LOOKS = 4

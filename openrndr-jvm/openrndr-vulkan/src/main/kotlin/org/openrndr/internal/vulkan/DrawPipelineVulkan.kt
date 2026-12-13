@@ -94,6 +94,9 @@ internal class PreparedDraw(
     var owner: WeakReference<PipelineDraw>? = null
     var usedIn = -1L
 
+    /** was it replaced by another prepared draw of its draw? Then it is not reused */
+    var retired = false
+
     /** the [PassContext.version] the draw's shader has the context uniforms of, see [DrawPipelineVulkan.writeContext] */
     var contextVersion = -1L
 
@@ -165,8 +168,8 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
     /** the number of draws prepared again that were logged, the first [MAX_LOGGED_PREPARES] are */
     private var loggedPrepares = 0
 
-    /** the prepared draws by what they can be reused for, see [reuse] */
-    private val preparedDraws = HashMap<PreparedKey, ArrayList<PreparedDraw>>()
+    /** the prepared draws by what they can be reused for, in the order they were last used or looked at, see [reuse] */
+    private val preparedDraws = HashMap<PreparedKey, ArrayDeque<PreparedDraw>>()
     private var preparedCount = 0
 
     /** the number of prepared draws at which those of collected draws are let go, see [add] */
@@ -363,7 +366,8 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
         if (logPrepares && style != null) next.preparedValues = style.parameterValues.toMap() + style.bufferValues.mapKeys { "buffer ${it.key}" }
         if (style != null && group != null) writeGroup(next, style, group)
         // the prepared draw it replaces may share its shader, it is not reused
-        if (prepared != null) preparedDraws[prepared.key]?.remove(prepared)?.let { if (it) preparedCount-- }
+        // it is let go when reuse comes across it, not looked for now
+        if (prepared != null) prepared.retired = true
         own(draw, next, key)
         add(next)
         return next
@@ -383,12 +387,12 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
 
     /** keeps [prepared] to be reused, see [reuse], letting go of those of collected draws when there are too many */
     private fun add(prepared: PreparedDraw) {
-        preparedDraws.getOrPut(prepared.key!!) { ArrayList(1) }.add(prepared)
+        preparedDraws.getOrPut(prepared.key!!) { ArrayDeque(1) }.addLast(prepared)
         if (++preparedCount > pruneAt) {
             val keys = preparedDraws.entries.iterator()
             while (keys.hasNext()) {
                 val list = keys.next().value
-                list.removeAll { it.owner?.get() == null }
+                list.removeAll { it.retired || it.owner?.get() == null }
                 if (list.isEmpty()) keys.remove()
             }
             preparedCount = preparedDraws.values.sumOf { it.size }
@@ -398,29 +402,35 @@ internal class DrawPipelineVulkan(private val driver: DriverVulkan) {
     }
 
     /**
-     * A prepared draw of [key] for a new draw: one that was not used in this submission, one with the values of
-     * [style] first, then one of a collected draw, then the one used longest ago. Null when there is none. One with
-     * older values keeps its shader when it is prepared again. What it remembers of the values it
-     * wrote is forgotten, its new draw writes its context and the values of its pass again. The values the blocks of
-     * its draw set are still known, those the blocks of the new draw don't set get their values back. Its draw, if it
-     * is still executed, is prepared again.
+     * A prepared draw of [key] for a new draw, one that was not used in this submission, null when there is none. At
+     * most [REUSE_LOOKS] are looked at, from the front of those of the key, and put at the back: those used longest ago
+     * come first, and a new draw doesn't look at all those of its key. One with the values of [style] is taken first,
+     * one with older values keeps its shader when it is prepared again. What it remembers of the values it wrote is
+     * forgotten, its new draw writes its context and the values of its pass again. The values the blocks of its draw
+     * set are still known, those the blocks of the new draw don't set get their values back. Its draw, if it is still
+     * executed, is prepared again.
      */
     private fun reuse(key: PreparedKey, style: ShadeStyle?): PreparedDraw? {
-        val list = preparedDraws[key] ?: return null
+        val queue = preparedDraws[key] ?: return null
         val submission = driver.recorder.submission
+        var older: PreparedDraw? = null
         var reused: PreparedDraw? = null
-        var reusedRank = Int.MAX_VALUE
-        for (candidate in list) {
-            if (candidate.usedIn == submission) continue
-            // current and collected, current, older values and collected, older values
-            val rank = (if (isCurrent(candidate, style)) 0 else 2) + (if (candidate.owner?.get() == null) 0 else 1)
-            if (rank < reusedRank || (rank == reusedRank && candidate.usedIn < reused!!.usedIn)) {
-                reused = candidate
-                reusedRank = rank
-                if (rank == 0) break
+        var looks = minOf(queue.size, REUSE_LOOKS)
+        while (looks-- > 0) {
+            val candidate = queue.removeFirst()
+            if (candidate.retired) {
+                preparedCount--
+                continue
             }
+            queue.addLast(candidate)
+            if (candidate.usedIn == submission) continue
+            if (isCurrent(candidate, style)) {
+                reused = candidate
+                break
+            }
+            if (older == null) older = candidate
         }
-        if (reused == null) return null
+        reused = reused ?: older ?: return null
         reused.contextVersion = -1L
         reused.passVersion = -1L
         reused.model = null
@@ -582,3 +592,6 @@ private const val MAX_PREPARED = 16384
 
 /** no version of the parameters of a pass: draws never have it, see [PassContext.previousParametersVersion] */
 private const val NO_VERSION = Long.MIN_VALUE
+
+/** the most prepared draws a new draw looks at to reuse one, see [DrawPipelineVulkan.reuse] */
+private const val REUSE_LOOKS = 4
