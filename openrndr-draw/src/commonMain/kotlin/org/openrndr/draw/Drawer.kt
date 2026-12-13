@@ -1862,7 +1862,7 @@ class Drawer(val driver: Driver) {
      * @param indexBuffer The index buffer that contains indices for drawing vertices.
      * @param vertexBuffers A list of vertex buffers containing vertex data.
      * @param primitive The primitive type used for drawing (e.g., triangle, line).
-     * @param offset The starting offset in the index buffer to begin drawing. Defaults to 0.
+     * @param offset The first index to draw, counted in indices of the index buffer, not in bytes. Defaults to 0.
      * @param indexCount The number of indices to use for drawing. Defaults to the total index count in the index buffer.
      */
     fun vertexBuffer(
@@ -1921,7 +1921,7 @@ class Drawer(val driver: Driver) {
      * @param instanceAttributes A list of vertex buffers that define attributes for each instance.
      * @param primitive The primitive type used for rendering (e.g., triangles, lines).
      * @param instanceCount The number of instances to render.
-     * @param offset The starting index in the index buffer for drawing, defaults to 0.
+     * @param offset The first index to draw, counted in indices of the index buffer, not in bytes, defaults to 0.
      * @param indexCount The number of indices to use for drawing, defaults to the total index count in the index buffer.
      */
     fun vertexBufferInstances(

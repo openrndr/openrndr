@@ -398,7 +398,7 @@ class DrawPassBuilder(private val target: RenderTarget) {
     /**
      * Adds a draw of [vertexBuffer] as [primitive] with [style], indexed by [indexBuffer] when it is given and
      * instanced [instanceCount] times with [instanceAttributes] when that is more than 0. [count] vertices or indices
-     * from [first] are drawn, all of them by default. [block] runs each time the pipeline is executed. Returns the
+     * from [first] are drawn, all of them by default: [first] counts vertices, or indices of the index buffer. [block] runs each time the pipeline is executed. Returns the
      * index of the draw in the pass, see [DrawPassValues.drawOnly].
      */
     fun draw(

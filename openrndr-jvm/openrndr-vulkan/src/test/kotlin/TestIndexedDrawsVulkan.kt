@@ -9,7 +9,6 @@ import kotlin.math.abs
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
-import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -81,10 +80,10 @@ class TestIndexedDrawsVulkan {
         it.bind(); driver.clear(ColorRGBa.BLACK); it.unbind()
     }
 
-    private fun drawIndexed(target: RenderTarget, indexBuffer: IndexBuffer, offsetInBytes: Int, count: Int) {
+    private fun drawIndexed(target: RenderTarget, indexBuffer: IndexBuffer, firstIndex: Int, count: Int) {
         target.bind()
         driver.setState(DrawStyle())
-        driver.drawIndexedInstances(shader, indexBuffer, listOf(corners), listOf(noOffset), DrawPrimitive.TRIANGLES, offsetInBytes, count, 0, 1)
+        driver.drawIndexedInstances(shader, indexBuffer, listOf(corners), listOf(noOffset), DrawPrimitive.TRIANGLES, firstIndex, count, 0, 1)
         target.unbind()
     }
 
@@ -106,10 +105,10 @@ class TestIndexedDrawsVulkan {
     }
 
     @Test
-    fun `index offsets are in bytes`() {
+    fun `index offsets are in indices, of 16 and of 32 bits`() {
         for (type in IndexType.entries) {
             val target = target()
-            drawIndexed(target, indices(type), 6 * type.sizeInBytes, 6)
+            drawIndexed(target, indices(type), 6, 6)
             assertTrue(halves(target) == (false to true), "$type: ${halves(target)}")
         }
     }
@@ -143,12 +142,4 @@ class TestIndexedDrawsVulkan {
         indexBuffer.write(data)
         drawIndexed(target, indexBuffer, 0, 6)
         assertTrue(halves(target) == (true to true), "${halves(target)}")
-    }
-
-    @Test
-    fun `offsets that are not a multiple of the index size fail`() {
-        val target = target()
-        assertFailsWith<IllegalArgumentException> { drawIndexed(target, indices(IndexType.INT32), 2, 6) }
-        target.unbind()
-    }
-}
+    }}
