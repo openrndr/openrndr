@@ -263,7 +263,8 @@ class VertexBufferGL3(
                         VertexElementType.MATRIX44_FLOAT32 -> BufferPrimitiveType.MATRIX44_FLOAT32
                         else -> error("Unsupported vertex element type: ${item.type}, it is not compatible with the STD430 layout rules.")
                     }
-                    primitive(item.attribute, bpt, item.arraySize)
+                    // an attribute that is not an array has a size of 1, a primitive that is not has 0
+                    primitive(item.attribute, bpt, if (item.arraySize == 1) 0 else item.arraySize)
                 }
             }
         }

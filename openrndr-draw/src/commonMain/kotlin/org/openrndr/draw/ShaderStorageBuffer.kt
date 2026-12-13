@@ -84,6 +84,8 @@ expect interface ShaderStorageBuffer : AutoCloseable {
  */
 sealed interface ShaderStorageElement {
     val name: String
+
+    /** the number of elements of the array, 0 for an element that is not an array */
     val arraySize: Int
     fun alignmentInBytes(): Int
 }
@@ -130,14 +132,14 @@ enum class BufferPrimitiveType(val componentCount: Int, val sizeInBytes: Int, va
  **
  * @property name The name of the shader storage primitive.
  * @property type The type of the primitive, represented by the `BufferPrimitiveType` enumeration.
- * @property arraySize The number of elements in the array, default value is 1.
+ * @property arraySize The number of elements in the array, 0 (the default) for a primitive that is not an array.
  * @property offset The memory offset of this primitive in the buffer.
  */
 @JvmRecord
 data class ShaderStoragePrimitive(
     override val name: String,
     val type: BufferPrimitiveType,
-    override val arraySize: Int = 1,
+    override val arraySize: Int = 0,
 ) : ShaderStorageElement {
     override fun alignmentInBytes(): Int {
         return type.alignmentInBytes
@@ -152,14 +154,14 @@ data class ShaderStoragePrimitive(
  * @property structName The name of the structure as defined in the shader.
  * @property name The name identifier for this specific instance of the structure.
  * @property elements A list of elements contained within the structure.
- * @property arraySize The size of the structure when represented as an array. Defaults to 1.
+ * @property arraySize The number of structures in the array, 0 (the default) for a structure that is not an array.
  */
 @JvmRecord
 data class ShaderStorageStruct(
     val structName: String,
     override val name: String,
     val elements: List<ShaderStorageElement>,
-    override val arraySize: Int = 1,
+    override val arraySize: Int = 0,
 ) : ShaderStorageElement {
     override fun alignmentInBytes(): Int {
         return elements.maxOf { it.alignmentInBytes() }
@@ -193,9 +195,11 @@ class ShaderStorageFormat {
      *
      * @param name The name of the primitive element to be added.
      * @param type The type of the primitive, represented by the `BufferPrimitiveType` enumeration.
-     * @param arraySize The number of elements in the array for this primitive. Defaults to 1.
+     * @param arraySize The number of elements in the array for this primitive, 0 (the default) for a primitive
+     * that is not an array. A size of 1 declares an array of one element, so shaders can index buffers whose size
+     * is only known at run time.
      */
-    fun primitive(name: String, type: BufferPrimitiveType, arraySize: Int = 1) {
+    fun primitive(name: String, type: BufferPrimitiveType, arraySize: Int = 0) {
         val item = ShaderStoragePrimitive(name, type, arraySize)
         elements.add(item)
     }
@@ -205,10 +209,11 @@ class ShaderStorageFormat {
      *
      * @param structName The name of the struct type as defined in the shader.
      * @param name The name identifier for the struct instance.
-     * @param arraySize The number of elements in the array for this struct. Defaults to 1.
+     * @param arraySize The number of elements in the array for this struct, 0 (the default) for a struct that is
+     * not an array. A size of 1 declares an array of one struct.
      * @param builder A lambda used to define the individual elements of the struct.
      */
-    fun struct(structName: String, name: String, arraySize: Int = 1, builder: ShaderStorageFormat.() -> Unit) {
+    fun struct(structName: String, name: String, arraySize: Int = 0, builder: ShaderStorageFormat.() -> Unit) {
         val structElements = ShaderStorageFormat().let {
             it.builder()
             it.elements
@@ -237,12 +242,12 @@ class ShaderStorageFormat {
         elements.forEach { e ->
             when (e) {
                 is ShaderStoragePrimitive -> {
-                    for (i in 0 until e.arraySize) {
+                    for (i in 0 until max(e.arraySize, 1)) {
                         yield(e)
                     }
                 }
                 is ShaderStorageStruct -> {
-                    for (i in 0 until e.arraySize) {
+                    for (i in 0 until max(e.arraySize, 1)) {
                         yield(e)
                         processElements(e.elements)
                     }
@@ -294,7 +299,7 @@ class ShaderStorageFormat {
                         val start = formatSize
                         updateElements(element.elements)
 
-                        if (element.arraySize > 1) {
+                        if (element.arraySize >= 1) {
                             if (formatSize.mod(element.alignmentInBytes()) != 0) {
                                 formatSize += (element.alignmentInBytes() - formatSize.mod(element.alignmentInBytes()))
                             }
