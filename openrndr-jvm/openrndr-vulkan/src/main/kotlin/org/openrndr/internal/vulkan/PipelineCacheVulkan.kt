@@ -214,7 +214,8 @@ fun createGraphicsPipeline(device: VulkanDevice, key: PipelineKey): Long {
             .pDynamicState(dynamicState)
             .layout(program.pipelineLayout)
         val pPipeline = stack.mallocLong(1)
-        check(vkCreateGraphicsPipelines(device.device, VK_NULL_HANDLE, pipelineInfo, null, pPipeline), "vkCreateGraphicsPipelines")
+        check(vkCreateGraphicsPipelines(device.device, device.pipelineCache, pipelineInfo, null, pPipeline), "vkCreateGraphicsPipelines")
+        device.pipelineMade()
         return pPipeline.get(0)
     }
 }

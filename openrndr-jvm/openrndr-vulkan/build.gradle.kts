@@ -101,3 +101,8 @@ tasks.register<JavaExec>("runDemoVulkanWindow01") {
         jvmArgs("-XstartOnFirstThread")
     }
 }
+
+tasks.test {
+    // the tests keep their SPIR-V and pipeline caches out of the user's caches
+    systemProperty("org.openrndr.vulkan.cache", layout.buildDirectory.dir("vulkan-cache").get().asFile.absolutePath)
+}

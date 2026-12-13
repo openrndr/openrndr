@@ -122,6 +122,7 @@ class WindowSurfaceSDLVulkan(
             countsBefore = driver.counts.copy()
             frames = 0
         }
+        driver.device.keepPipelineCacheWhenQuiet()
         // the frame's rendering to the window ends before the copy to the swapchain, which isn't a break of it
         driver.endRendering(defaultRenderTarget)
         val colorBuffer = defaultRenderTarget.presentedColorBuffer ?: return

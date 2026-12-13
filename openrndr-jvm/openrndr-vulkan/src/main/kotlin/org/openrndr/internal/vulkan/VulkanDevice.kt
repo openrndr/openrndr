@@ -5,6 +5,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import org.lwjgl.PointerBuffer
 import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryStack.stackPush
+import org.lwjgl.system.MemoryUtil
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.lwjgl.vulkan.*
 import org.lwjgl.vulkan.EXTDebugUtils.*
 import org.lwjgl.vulkan.KHRPortabilityEnumeration.VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
@@ -24,6 +27,8 @@ private const val VK_KHR_PORTABILITY_SUBSET_EXTENSION_NAME = "VK_KHR_portability
 
 private const val VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation"
 
+private const val PIPELINE_CACHE_FOLDER = "pipelines"
+
 /**
  * A Vulkan instance, the physical device it picked and a logical device with one queue for graphics, compute and
  * transfers, a VMA allocator for its memory and a command pool for its queue. It has no surface, swapchains are made
@@ -38,6 +43,9 @@ private const val VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation"
  * on the GPU of an M3 Max instead of next to nothing, ANGLE turns them off as well. Without them MoltenVK doesn't
  * order image atomics before the work after them, see [orderedImageAtomics]. They are kept with
  * `-Dorg.openrndr.vulkan.argument_buffers=true`.
+ *
+ * All pipelines are made with [pipelineCache], its data is kept in [CacheVulkan] for the device and its driver and
+ * read again in later runs.
  */
 class VulkanDevice(
     applicationName: String = "openrndr",
@@ -48,7 +56,9 @@ class VulkanDevice(
     /** use VK_EXT_depth_clip_control when the device has it, false to test what happens without it */
     useDepthClipControl: Boolean = true,
     /** keep the Metal argument buffers of MoltenVK, see [VulkanDevice] */
-    metalArgumentBuffers: Boolean = System.getProperty("org.openrndr.vulkan.argument_buffers") == "true"
+    metalArgumentBuffers: Boolean = System.getProperty("org.openrndr.vulkan.argument_buffers") == "true",
+    /** read and keep the data of [pipelineCache] in [CacheVulkan] */
+    private val cachePipelines: Boolean = true
 ) : AutoCloseable {
     val instance: VkInstance
     val physicalDevice: VkPhysicalDevice
@@ -122,6 +132,21 @@ class VulkanDevice(
 
     /** the pool of the command buffers of [submit], for [queue] */
     val commandPool: Long
+
+    /** the pipeline cache all graphics and compute pipelines are made with */
+    val pipelineCache: Long
+
+    /** how many bytes of data of earlier runs [pipelineCache] was made with, 0 when none */
+    val pipelineCacheReadSize: Int
+
+    /** the name of the data of [pipelineCache] in [CacheVulkan], it changes with the device and its driver */
+    private val pipelineCacheName: String
+
+    /** the header the data of [pipelineCache] starts with on this device: vendor, device and the cache's UUID */
+    private val pipelineCacheHeader: ByteArray
+
+    /** when a pipeline was last made with [pipelineCache] after its data was kept, 0 when none was */
+    private var pipelinesMadeAt = 0L
 
     private var debugMessenger = VK_NULL_HANDLE
 
@@ -359,6 +384,26 @@ class VulkanDevice(
             check(vkCreateCommandPool(device, poolInfo, null, pPool), "vkCreateCommandPool")
             commandPool = pPool.get(0)
 
+            val uuid = ByteArray(VK_UUID_SIZE).also { properties.pipelineCacheUUID().get(it) }
+            pipelineCacheHeader = ByteBuffer.allocate(8 + VK_UUID_SIZE).order(ByteOrder.nativeOrder())
+                .putInt(properties.vendorID()).putInt(properties.deviceID()).put(uuid).array()
+            pipelineCacheName = "pipelines-" + CacheVulkan.hash(
+                properties.vendorID().toString(), properties.deviceID().toString(),
+                properties.driverVersion().toString(), uuid.joinToString("") { "%02x".format(it) }
+            ).take(32) + ".bin"
+            val initialData = if (cachePipelines) {
+                CacheVulkan.read(PIPELINE_CACHE_FOLDER, pipelineCacheName)?.takeIf { matchesPipelineCacheHeader(it) }
+            } else null
+            val initial = initialData?.let { ByteBuffer.allocateDirect(it.size).put(it).flip() }
+            val cacheInfo = VkPipelineCacheCreateInfo.calloc(stack)
+                .sType(VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO)
+            if (initial != null) cacheInfo.pInitialData(initial)
+            val pCache = stack.mallocLong(1)
+            check(vkCreatePipelineCache(device, cacheInfo, null, pCache), "vkCreatePipelineCache")
+            pipelineCache = pCache.get(0)
+            pipelineCacheReadSize = initialData?.size ?: 0
+            logger.debug { "pipeline cache ${if (initialData != null) "read, ${initialData.size} bytes" else "is new"}" }
+
             logger.info {
                 "Vulkan ${VK_API_VERSION_MAJOR(apiVersion)}.${VK_API_VERSION_MINOR(apiVersion)} on $deviceName" +
                         if (useValidation) " with validation" else ""
@@ -502,8 +547,61 @@ class VulkanDevice(
         return pMessenger.get(0)
     }
 
+    /**
+     * Does [data] start with the header of the data of a pipeline cache of this device? Some drivers don't check data
+     * they are given that well, it is checked before it is.
+     */
+    private fun matchesPipelineCacheHeader(data: ByteArray): Boolean {
+        if (data.size < 16 + VK_UUID_SIZE) return false
+        val buffer = ByteBuffer.wrap(data).order(ByteOrder.nativeOrder())
+        val headerSize = buffer.getInt(0)
+        val headerVersion = buffer.getInt(4)
+        return headerSize >= 16 + VK_UUID_SIZE && headerSize <= data.size &&
+                headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
+                pipelineCacheHeader.indices.all { data[8 + it] == pipelineCacheHeader[it] }
+    }
+
+    /** tells that a pipeline was made with [pipelineCache], so its data has changed */
+    fun pipelineMade() {
+        if (cachePipelines) pipelinesMadeAt = System.nanoTime()
+    }
+
+    /**
+     * Keeps the data of [pipelineCache] when pipelines were made since it was last kept and none for [quietSeconds], so
+     * it is written once after the first frames made their pipelines and not while they are being made.
+     */
+    fun keepPipelineCacheWhenQuiet(quietSeconds: Double = 5.0) {
+        if (pipelinesMadeAt != 0L && System.nanoTime() - pipelinesMadeAt > (quietSeconds * 1e9).toLong()) {
+            keepPipelineCache()
+        }
+    }
+
+    /** writes the data of [pipelineCache] to [CacheVulkan] when pipelines were made since it was last written */
+    fun keepPipelineCache() {
+        if (pipelinesMadeAt == 0L) return
+        pipelinesMadeAt = 0L
+        stackPush().use { stack ->
+            val pSize = stack.mallocPointer(1)
+            check(vkGetPipelineCacheData(device, pipelineCache, pSize, null), "vkGetPipelineCacheData")
+            val size = pSize.get(0).toInt()
+            if (size == 0) return
+            val data = MemoryUtil.memAlloc(size)
+            try {
+                check(vkGetPipelineCacheData(device, pipelineCache, pSize, data), "vkGetPipelineCacheData")
+                val bytes = ByteArray(pSize.get(0).toInt())
+                data.get(bytes)
+                CacheVulkan.write(PIPELINE_CACHE_FOLDER, pipelineCacheName, bytes)
+                logger.debug { "pipeline cache kept, ${bytes.size} bytes" }
+            } finally {
+                MemoryUtil.memFree(data)
+            }
+        }
+    }
+
     override fun close() {
         vkDeviceWaitIdle(device)
+        keepPipelineCache()
+        vkDestroyPipelineCache(device, pipelineCache, null)
         vkDestroyCommandPool(device, commandPool, null)
         vmaDestroyAllocator(allocator)
         vkDestroyDevice(device, null)
