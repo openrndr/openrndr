@@ -157,7 +157,7 @@ class TestComputeVulkan {
     @Test
     fun `draws read what compute styles wrote`() {
         // a compute style writes the color a fragment shader reads from the buffer, a single vec4 is not an array
-        val colors = shaderStorageBuffer(shaderStorageFormat { primitive("color", BufferPrimitiveType.VECTOR4_FLOAT32, 1) })
+        val colors = shaderStorageBuffer(shaderStorageFormat { primitive("color", BufferPrimitiveType.VECTOR4_FLOAT32) })
         computeStyle {
             computeTransform = "b_colors.color = vec4(0.0, 1.0, 0.0, 1.0);"
             buffer("colors", colors)
