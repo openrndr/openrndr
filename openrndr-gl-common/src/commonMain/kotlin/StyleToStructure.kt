@@ -33,12 +33,13 @@ fun <T> T.structDefinitions(): String where T : StyleParameters, T : StyleBuffer
     val structProtoValues = structValues.distinctBy {
         it.second::class.simpleName
     }
-    return commandBufferStructs + structProtoValues.joinToString("\n") {
+    // each on lines of its own: the definitions of the structs of buffers begin with a preprocessor directive
+    return listOf(commandBufferStructs, structProtoValues.joinToString("\n") {
         it.second.typeDef(
             (parameterTypes[it.first]
                 ?: bufferTypes[it.first])!!.split(" ")[1].split(",")[0]
         )
-    } + bufferStructs.joinToString("\n") { it.glslDefinition }
+    }, bufferStructs.joinToString("\n") { it.glslDefinition }).filter { it.isNotEmpty() }.joinToString("\n")
 }
 
 fun StyleParameters.uniforms(): String {
