@@ -135,7 +135,7 @@ class DriverNullGL: Driver {
     }
 
     override fun createDynamicIndexBuffer(elementCount: Int, type: IndexType, session: Session?): IndexBuffer {
-        TODO("Not yet implemented")
+        return IndexBufferNullGL(elementCount, type, session)
     }
 
     override fun createShaderStorageBuffer(format: ShaderStorageFormat, session: Session?): ShaderStorageBuffer {
