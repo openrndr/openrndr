@@ -19,6 +19,16 @@ class QualityPolygonDrawer {
     private val scratch = ExpansionScratch()
     private val devicePixels = DevicePixelMapCache()
 
+    /** the expansions of convex polygons that [drawPolygons] draws with a single draw call */
+    private val convexExpansions = ArrayList<Expansion>()
+
+    /**
+     * the expansions of the other polygons that [drawPolygons] draws with the passes of a single stenciled fill, and
+     * their fringes, which follow the fills: the fills are drawn with one draw call, and so are the fringes
+     */
+    private val stenciledExpansions = ArrayList<Expansion>()
+    private val stenciledFringes = ArrayList<Expansion>()
+
     /**
      * Draws a polygon based on the specified parameters including loops, corner settings, and a fringe width for smoothing.
      *
@@ -57,6 +67,83 @@ class QualityPolygonDrawer {
                 expansionDrawer.renderFill(drawContext, drawStyle, fillExpansions, path.convex, fw, bounds)
             }
         }
+    }
+
+    /**
+     * Draws every loop of [loops] as a polygon of its own, in their order, like [drawPolygon] draws them one by one.
+     * Convex polygons that follow each other are drawn with a single draw call: they need no stencil, and a draw call
+     * costs several times as much as expanding a small polygon.
+     *
+     * Shade styles read positions in the bounds of all loops as `c_boundsPosition`, not in those of their polygon.
+     *
+     * @param apart no polygon overlaps another: the order of the polygons doesn't matter then, all convex polygons
+     * are drawn with one draw call and all others share the passes of a stenciled fill, which counts the windings of
+     * polygons that overlap together
+     */
+    fun drawPolygons(
+        drawContext: DrawContext,
+        drawStyle: DrawStyle,
+        loops: List<List<Vector2>>,
+        corners: List<List<Boolean>>,
+        fringeWidth: Double,
+        apart: Boolean = false
+    ) {
+        if (drawStyle.fill == null || loops.isEmpty()) return
+        // as in drawPolygon: in device pixels when possible
+        val pixels = if (drawStyle.smooth) devicePixels.of(drawContext) else null
+        val fw = if (pixels != null || drawStyle.smooth) fringeWidth else 0.0
+        val bounds = expansionBounds(loops)
+        val convex = convexExpansions
+        val stenciled = stenciledExpansions
+        convex.clear()
+        stenciled.clear()
+        stenciledFringes.clear()
+        var pendingVertices = 0
+
+        // draws what is waiting. The expansions lie in the scratch, which is reused once they are drawn
+        fun draw() {
+            if (convex.isNotEmpty()) {
+                expansionDrawer.renderFill(drawContext, drawStyle, convex, true, fw, bounds)
+                convex.clear()
+            }
+            if (stenciled.isNotEmpty()) {
+                stenciled.addAll(stenciledFringes)
+                expansionDrawer.renderFill(drawContext, drawStyle, stenciled, false, fw, bounds)
+                stenciled.clear()
+                stenciledFringes.clear()
+            }
+            pendingVertices = 0
+            scratch.reset()
+        }
+
+        scratch.reset()
+        for (index in loops.indices) {
+            val path = Path.fromLineLoops(listOf(loops[index]), listOf(corners[index]), scratch, pixels)
+            val expansions = if (pixels != null) {
+                path.expandFill(1.0, 1.0, LineJoin.BEVEL, 2.4).also { mapFromDevicePixels(it, pixels) }
+            } else {
+                path.expandFill(fw, fw, LineJoin.BEVEL, 2.4)
+            }
+            for (i in expansions.indices) pendingVertices += expansions[i].vertexCount * 3
+            if (path.convex) {
+                convex.addAll(expansions)
+            } else {
+                for (i in expansions.indices) {
+                    val expansion = expansions[i]
+                    (if (expansion.type == ExpansionType.FRINGE) stenciledFringes else stenciled).add(expansion)
+                }
+            }
+            // a polygon that is stenciled is drawn after the convex polygons before it, unless their order doesn't matter
+            if ((!path.convex && !apart) || pendingVertices >= MAX_BATCH_VERTICES) {
+                draw()
+            }
+        }
+        draw()
+    }
+
+    private companion object {
+        /** convex polygons are drawn when about this many vertices are waiting */
+        const val MAX_BATCH_VERTICES = 1024 * 1024
     }
 
 //    fun drawPolygons(drawContext: DrawContext,

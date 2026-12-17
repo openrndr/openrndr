@@ -20,6 +20,7 @@ import kotlin.contracts.contract
 import kotlin.jvm.JvmName
 import kotlin.math.abs
 import kotlin.math.log2
+import kotlin.math.max
 import kotlin.math.sqrt
 import org.openrndr.math.transforms.lookAt as _lookAt
 import org.openrndr.math.transforms.ortho as _ortho
@@ -1133,6 +1134,17 @@ class Drawer(val driver: Driver) {
      * @see contours
      */
     fun shapes(shapes: List<Shape>) {
+        // shapes of a single contour are drawn like the contour
+        var single = shapes.size > 1
+        for (i in shapes.indices) {
+            if (shapes[i].contours.size != 1) {
+                single = false
+                break
+            }
+        }
+        if (single && contoursBatched(shapes.map { it.contours[0] })) {
+            return
+        }
         shapes.forEach {
             shape(it)
         }
@@ -1211,19 +1223,134 @@ class Drawer(val driver: Driver) {
      * Draws org.openrndr.shape.contours using [fill], [stroke] and [strokeWeight] settings
      */
     fun contours(contours: List<ShapeContour>) {
+        if (contoursBatched(contours)) {
+            return
+        }
         for (contour in contours) {
             contour(contour)
         }
-        /*
-        if (drawStyle.fill != null) {
-            qualityPolygonDrawer.drawPolygons(context, drawStyle, org.openrndr.shape.contours.filter { it.closed }.map { listOf(it.adaptivePositions()) })
-        }
+    }
 
-        if (drawStyle.stroke != null) {
-            qualityLineDrawer.drawLineStrips(context, drawStyle, org.openrndr.shape.contours.map { it.adaptivePositions() })
+    /**
+     * Draws [contours] with fewer draw calls than [contour] takes for each of them, when that draws the same: a draw
+     * call costs several times as much as the geometry of a small contour.
+     *
+     * The fills are drawn in their order, convex fills that follow each other with a single draw call. When no contour
+     * overlaps another, their order doesn't matter: all fills are drawn with the draw calls of a convex fill and of a
+     * stenciled fill, and all strokes with those of one stroke, before or after the fills. Contours that overlap are
+     * drawn one by one when they are stroked. Shade styles read positions in the bounds of the contour that is drawn, which
+     * draws of several contours don't have.
+     *
+     * @return false when nothing was drawn, the contours are to be drawn one by one
+     */
+    private fun contoursBatched(contours: List<ShapeContour>): Boolean {
+        if (contours.size < 2 || drawStyle.shadeStyle != null || !RenderTarget.active.hasStencilBuffer || abs(modelViewScaling) < 1E-6) {
+            return false
         }
-        */
+        val filled = drawStyle.fill != null
+        val stroked = drawStyle.stroke != null && drawStyle.strokeWeight > 1E-4
+        if (stroked && drawStyle.quality != DrawQuality.QUALITY) {
+            return false
+        }
+        val distanceTolerance = 0.5 / (planeScaling * log2(strokeWeight).coerceAtLeast(1.0))
+        val fringeWidth = 1.0 / planeScaling
+        val closedP = ArrayList<List<Vector2>>(contours.size)
+        val closedC = ArrayList<List<Boolean>>(contours.size)
+        val openP = ArrayList<List<Vector2>>()
+        val openC = ArrayList<List<Boolean>>()
+        val all = ArrayList<List<Vector2>>(contours.size)
+        for (i in contours.indices) {
+            val contour = contours[i]
+            if (contour.empty) continue
+            val (p, c) = contour.adaptivePositionsAndCorners(distanceTolerance)
+            all.add(p)
+            if (contour.closed) {
+                closedP.add(p)
+                closedC.add(c)
+            } else {
+                openP.add(p)
+                openC.add(c)
+            }
+        }
+        // how far strokes reach outside of the contour: all of their weight when they are aligned outside, square caps
+        // and miters further
+        val outside = if (!stroked) 0.0 else if (drawStyle.strokeAlignment == StrokeAlignment.CENTER) strokeWeight * 0.5 else strokeWeight
+        val apart = disjoint(all, outside, drawStyle.miterLimit, fringeWidth)
+        if (stroked && !apart) {
+            return false
+        }
+        paintInOrder(fill = {
+            if (filled && closedP.isNotEmpty()) qualityPolygonDrawer.drawPolygons(context, drawStyle, closedP, closedC, fringeWidth, apart)
+        }, stroke = {
+            if (stroked) {
+                if (closedP.isNotEmpty()) qualityLineDrawer.drawLineLoops(context, drawStyle, closedP, closedC, fringeWidth)
+                if (openP.isNotEmpty()) qualityLineDrawer.drawLineStrips(context, drawStyle, openP, openC, fringeWidth)
+            }
+        })
+        return true
+    }
 
+    /**
+     * Do the bounds of no two of [loops] overlap, when they are grown by what strokes reach outside of them: [outside]
+     * times the largest miter of the loop, miters longer than [miterLimit] are beveled, and [fringe]
+     */
+    private fun disjoint(loops: List<List<Vector2>>, outside: Double, miterLimit: Double, fringe: Double): Boolean {
+        val n = loops.size
+        val bounds = DoubleArray(n * 4)
+        // the smallest squared length of the mean of the normals at a point of which the miter is within the limit
+        val limit = 1.0 / (max(1.0, miterLimit) * max(1.0, miterLimit))
+        for (i in 0 until n) {
+            var minX = Double.POSITIVE_INFINITY
+            var minY = Double.POSITIVE_INFINITY
+            var maxX = Double.NEGATIVE_INFINITY
+            var maxY = Double.NEGATIVE_INFINITY
+            val loop = loops[i]
+            // the miter of a point is 1 / |m| long, m the mean of the directions of the segments it joins; square caps
+            // reach as far as a miter of a right angle
+            var smallest = 0.5
+            var px = 0.0
+            var py = 0.0
+            for (j in 0 until loop.size + 2) {
+                val p = loop[j % loop.size]
+                val q = loop[(j + 1) % loop.size]
+                if (j < loop.size) {
+                    if (p.x < minX) minX = p.x
+                    if (p.x > maxX) maxX = p.x
+                    if (p.y < minY) minY = p.y
+                    if (p.y > maxY) maxY = p.y
+                }
+                var dx = q.x - p.x
+                var dy = q.y - p.y
+                val length = sqrt(dx * dx + dy * dy)
+                if (length == 0.0) continue
+                dx /= length
+                dy /= length
+                if (j > 0) {
+                    val mx = (px + dx) * 0.5
+                    val my = (py + dy) * 0.5
+                    val m2 = mx * mx + my * my
+                    if (m2 >= limit && m2 < smallest) smallest = m2
+                }
+                px = dx
+                py = dy
+            }
+            val margin = outside / sqrt(smallest) + fringe
+            bounds[i * 4] = minX - margin
+            bounds[i * 4 + 1] = minY - margin
+            bounds[i * 4 + 2] = maxX + margin
+            bounds[i * 4 + 3] = maxY + margin
+        }
+        // a sweep along x: bounds are compared with those that start before they end
+        val order = (0 until n).sortedBy { bounds[it * 4] }
+        for (a in 0 until n) {
+            val i = order[a]
+            for (b in a + 1 until n) {
+                val j = order[b]
+                if (bounds[j * 4] > bounds[i * 4 + 2]) break
+                if (bounds[j * 4 + 1] <= bounds[i * 4 + 3] && bounds[i * 4 + 1] <= bounds[j * 4 + 3]) return false
+            }
+        }
+        return true
     }
 
     /**
