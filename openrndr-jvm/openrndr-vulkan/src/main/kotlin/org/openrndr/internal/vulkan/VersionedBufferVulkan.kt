@@ -63,6 +63,9 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     private var stream: CommandRecorderVulkan.StreamRegion? = null
     private val streamValid = ByteRanges()
 
+    /** the end of what was ever written, the contents beyond it are undefined */
+    private var writtenEnd = 0L
+
     /** did a recorded draw read [stream]? Then a write needs another region */
     private var streamUsed = false
 
@@ -112,9 +115,16 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
      */
     private var readBeyondHead = false
 
-    /** stream memory for the contents, or for their head until [end] when all of them don't fit */
-    private fun streamUntil(end: Long): CommandRecorderVulkan.StreamRegion? =
-        recorder.stream(size) ?: if (!readBeyondHead && end in 1 until size) recorder.stream(end) else null
+    /**
+     * Stream memory for the head of the contents until [end], or for all of them: the small buffers of the Drawer are
+     * mostly written and drawn in part, the stream memory of a submission lasts for more of their heads
+     */
+    private fun streamUntil(end: Long): CommandRecorderVulkan.StreamRegion? {
+        if (!readBeyondHead && end in 1 until size) {
+            recorder.stream(end)?.let { return it }
+        }
+        return recorder.stream(size)
+    }
 
     private fun allocate() = VulkanBuffer(driver.device, size, usage, HostAccess.SEQUENTIAL_WRITE)
 
@@ -135,6 +145,7 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
         mirror.duplicate().position(offset).put(data.duplicate())
         val start = offset.toLong()
         val end = start + length
+        if (end > writtenEnd) writtenEnd = end
 
         val active = activeStream
         if (active != null && !streamUsed && end <= active.size) {
@@ -201,7 +212,9 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
      */
     fun prepare(start: Long = 0, end: Long = size): BufferBinding {
         val s = start.coerceIn(0, size)
-        val e = end.coerceIn(0, size)
+        // nothing was written beyond the end of what was written: a draw with indices, which may read all of the
+        // buffer, doesn't read there
+        val e = end.coerceIn(0, size).coerceAtMost(maxOf(s, writtenEnd))
         // the contents of a buffer that was never written are undefined, as in OpenGL, those of a buffer that is
         // owned by the GPU are in its own memory
         if (mirrorBuffer == null || gpuOwned) {

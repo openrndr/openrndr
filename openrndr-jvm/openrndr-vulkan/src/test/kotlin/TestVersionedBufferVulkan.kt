@@ -167,6 +167,8 @@ class TestVersionedBufferVulkan {
         val buffer = vertexBuffer(vertexFormat { position(3) }, 6_000_000)
         val indices = indexBuffer(6, IndexType.INT16)
         indices.write(ByteBuffer.allocateDirect(12).order(java.nio.ByteOrder.nativeOrder()).apply { repeat(6) { putShort(it.toShort()) } }.flip())
+        // the buffer was written up to its end, indexed draws may read all of it
+        buffer.write(quadBytes(0, 0), (buffer.vertexCount - 6) * 12)
         val submission = driver.recorder.submission
         target.bind()
         driver.setState(DrawStyle())
@@ -179,6 +181,26 @@ class TestVersionedBufferVulkan {
         target.unbind()
         assertTrue(driver.recorder.submission > submission, "flushed")
         assertEquals(List(size) { it % 4 < 2 }, drawn(target))
+    }
+
+    @Test
+    fun `indexed draws of a large buffer that was only written at its start read what was written`() {
+        val target = target()
+        val buffer = vertexBuffer(vertexFormat { position(3) }, 6_000_000)
+        val indices = indexBuffer(6, IndexType.INT16)
+        indices.write(ByteBuffer.allocateDirect(12).order(java.nio.ByteOrder.nativeOrder()).apply { repeat(6) { putShort(it.toShort()) } }.flip())
+        val submission = driver.recorder.submission
+        target.bind()
+        driver.setState(DrawStyle())
+        // nothing was written beyond the quad, the draws don't need the rest of the buffer: it stays in stream memory
+        for (column in 0 until size step 2) {
+            buffer.put { quad(column, column + 1) }
+            driver.drawIndexedVertexBuffer(shader, indices, listOf(buffer), DrawPrimitive.TRIANGLES, 0, 6)
+        }
+        target.unbind()
+        assertEquals(submission, driver.recorder.submission, "no flushes while drawing")
+        assertEquals(0, (buffer as VertexBufferVulkan).memory.ownMoves, "no new memory of its own")
+        assertEquals(List(size) { it % 2 == 0 }, drawn(target))
     }
 
     @Test
