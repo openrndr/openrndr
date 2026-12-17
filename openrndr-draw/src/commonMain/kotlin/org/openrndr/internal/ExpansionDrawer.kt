@@ -189,6 +189,9 @@ internal class ExpansionDrawer {
         return lastVertexBuffers
     }
 
+    /** the triangles of the fill or fringe that [toCommand] writes */
+    private var triangles = FloatArray(1024)
+
     /** the commands of a draw, the strokes, fills and fringes among them */
     private val commandList = ArrayList<ExpansionCommand>()
     private val strokeCommands = ArrayList<ExpansionCommand>()
@@ -618,33 +621,44 @@ internal class ExpansionDrawer {
                     vertices, expansion.type, vertexOffset, vertexCount,
                     expansion.minx, expansion.miny, expansion.maxx, expansion.maxy
                 )
-                writer.apply {
-                    fun writeVertex(i: Int) {
-                        write(expansion.fb, expansion.bufferStart + i * vertexSize, vertexSize)
+                // the triangles are put together in an array and written at once: writing vertex by vertex took most
+                // of the time of drawing small fills
+                val floats = vertexCount * vertexSize
+                if (triangles.size < floats) {
+                    triangles = FloatArray(maxOf(floats, triangles.size * 2))
+                }
+                val target = triangles
+                val source = expansion.fb
+                val start = expansion.bufferStart
+                var position = 0
+                if (expansion.type == ExpansionType.FILL) {
+                    // a fan around the first vertex
+                    for (i in 1 until expansion.vertexCount - 1) {
+                        for (k in 0 until vertexSize) target[position + k] = source[start + k]
+                        position += vertexSize
+                        // the vertices i and i + 1 follow each other
+                        val from = start + i * vertexSize
+                        for (k in 0 until 2 * vertexSize) target[position + k] = source[from + k]
+                        position += 2 * vertexSize
                     }
-
-                    positionElements = vertexOffset
-                    if (expansion.type == ExpansionType.FILL) {
-                        // a fan around the first vertex
-                        for (i in 1 until expansion.vertexCount - 1) {
-                            writeVertex(0)
-                            writeVertex(i)
-                            writeVertex(i + 1)
-                        }
-                    } else {
-                        // the triangles of a strip, in the orientation they have in the strip
-                        for (i in 0 until expansion.vertexCount - 2) {
-                            if (i % 2 == 0) {
-                                writeVertex(i)
-                                writeVertex(i + 1)
-                            } else {
-                                writeVertex(i + 1)
-                                writeVertex(i)
+                } else {
+                    // the triangles of a strip, in the orientation they have in the strip
+                    for (i in 0 until expansion.vertexCount - 2) {
+                        val from = start + i * vertexSize
+                        if (i % 2 == 0) {
+                            for (k in 0 until 3 * vertexSize) target[position + k] = source[from + k]
+                        } else {
+                            for (k in 0 until vertexSize) {
+                                target[position + k] = source[from + vertexSize + k]
+                                target[position + vertexSize + k] = source[from + k]
+                                target[position + 2 * vertexSize + k] = source[from + 2 * vertexSize + k]
                             }
-                            writeVertex(i + 2)
                         }
+                        position += 3 * vertexSize
                     }
                 }
+                writer.positionElements = vertexOffset
+                writer.write(target, 0, floats)
                 return command
 
             } else {
