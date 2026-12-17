@@ -1,8 +1,10 @@
 import org.openrndr.application
 import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.loadFont
 import org.openrndr.math.Vector2
 import org.openrndr.math.Vector3
 import org.openrndr.math.transforms.buildTransform
+import org.openrndr.resourceUrl
 import org.openrndr.shape.Rectangle
 import org.openrndr.shape.union
 import kotlin.math.cos
@@ -10,6 +12,8 @@ import kotlin.math.cos
 /**
  * A demonstration of complex shape unions.
  * This demonstrates perfect clipping for line based shapes
+ *
+ * The times of a frame, of making the union and of drawing it are shown, averaged over the last 60 frames.
  */
 
 fun main() = application {
@@ -18,7 +22,23 @@ fun main() = application {
         height = 800
     }
     program {
+        val font = loadFont(resourceUrl("/fonts/IBMPlexMono-Regular.ttf"), 16.0)
+
+        // the times of the last frames, in milliseconds
+        val frameTimes = ArrayDeque<Double>()
+        val unionTimes = ArrayDeque<Double>()
+        val drawTimes = ArrayDeque<Double>()
+        fun ArrayDeque<Double>.record(nanoseconds: Long) {
+            addLast(nanoseconds / 1E6)
+            if (size > 60) removeFirst()
+        }
+        var lastFrame = System.nanoTime()
+
         extend {
+            val now = System.nanoTime()
+            frameTimes.record(now - lastFrame)
+            lastFrame = now
+
             drawer.clear(ColorRGBa.GRAY)
             val circles = List(18) { y ->
                 List(18) { x ->
@@ -33,11 +53,25 @@ fun main() = application {
                     })
                 }
             }.flatten()
+            val unionStart = System.nanoTime()
             val result = circles.reduce { a, b -> a.union(b) }
+            unionTimes.record(System.nanoTime() - unionStart)
+
             drawer.fill = ColorRGBa.BLACK
             //drawer.fill = null
             drawer.stroke = ColorRGBa.WHITE
+            val drawStart = System.nanoTime()
             drawer.shape(result)
+            drawTimes.record(System.nanoTime() - drawStart)
+
+            drawer.fill = ColorRGBa.BLACK.opacify(0.8)
+            drawer.stroke = null
+            drawer.rectangle(10.0, 10.0, 300.0, 78.0)
+            drawer.fill = ColorRGBa.WHITE
+            drawer.fontMap = font
+            drawer.text("frame: ${"%6.2f".format(frameTimes.average())} ms", 20.0, 34.0)
+            drawer.text("union: ${"%6.2f".format(unionTimes.average())} ms", 20.0, 56.0)
+            drawer.text("draw:  ${"%6.2f".format(drawTimes.average())} ms", 20.0, 78.0)
         }
     }
 }
