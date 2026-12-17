@@ -25,7 +25,7 @@ fun main() = application {
                     ).shape
                 }
             }.flatten()
-            val result = circles.reduce { a, b -> a.union(b) }
+            val result = circles.union()
             drawer.fill = null
             drawer.stroke = ColorRGBa.WHITE
             drawer.shape(result)
