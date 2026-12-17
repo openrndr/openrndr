@@ -22,7 +22,8 @@ import org.openrndr.internal.Driver
 private val logger = KotlinLogging.logger { }
 
 /**
- * Vulkan for the SDL application, chosen with `-Dorg.openrndr.sdl.graphics=vulkan`. SDL loads the Vulkan library
+ * Vulkan for the SDL application, chosen with `-Dorg.openrndr.sdl.graphics=vulkan`, and without that property when
+ * it can make its driver. SDL loads the Vulkan library
  * LWJGL uses, MoltenVK on macOS, and makes the surfaces of the windows, each window has a swapchain.
  */
 class GraphicsSDLVulkan : GraphicsSDL {
@@ -37,11 +38,17 @@ class GraphicsSDLVulkan : GraphicsSDL {
         val loaded = if (library?.path != null) SDL_Vulkan_LoadLibrary(library.path!!) else SDL_Vulkan_LoadLibrary(null as CharSequence?)
         require(loaded) { "SDL could not load the Vulkan library: ${SDL_GetError()}" }
 
-        val sdlExtensions = SDL_Vulkan_GetInstanceExtensions() ?: error("SDL has no Vulkan instance extensions: ${SDL_GetError()}")
-        val instanceExtensions = (0 until sdlExtensions.remaining()).map { sdlExtensions.getStringUTF8(it) }
-        driver = DriverVulkan(
-            VulkanDevice(instanceExtensions = instanceExtensions, deviceExtensions = listOf(VK_KHR_SWAPCHAIN_EXTENSION_NAME))
-        )
+        try {
+            val sdlExtensions = SDL_Vulkan_GetInstanceExtensions() ?: error("SDL has no Vulkan instance extensions: ${SDL_GetError()}")
+            val instanceExtensions = (0 until sdlExtensions.remaining()).map { sdlExtensions.getStringUTF8(it) }
+            driver = DriverVulkan(
+                VulkanDevice(instanceExtensions = instanceExtensions, deviceExtensions = listOf(VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+            )
+        } catch (e: Throwable) {
+            // the application may go on with another graphics API
+            SDL_Vulkan_UnloadLibrary()
+            throw e
+        }
         Driver.driver = driver
         driver.onMainThreadWork = onMainThreadWork
     }
