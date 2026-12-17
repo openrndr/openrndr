@@ -41,7 +41,7 @@ private val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
  * work on the main thread, between frames: the driver records all work on one thread.
  */
 class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputePipelineExecutor, DrawPipelineExecutor,
-    DmaBufImporterFactory, VulkanImageImporterFactory, AutoCloseable {
+    DmaBufImporterFactory, IOSurfaceImporterFactory, VulkanImageImporterFactory, AutoCloseable {
     val compiler = ShaderCompilerVulkan()
     val recorder = CommandRecorderVulkan(device)
     val pipelines = PipelineCacheVulkan(device)
@@ -298,6 +298,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     override fun createDrawThread(session: Session?): DrawThread = DrawThreadVulkan(this)
 
     override fun createDmaBufImporter(): DmaBufImporter? = DmaBufImporterVulkan.createOrNull(this)
+
+    override fun createIOSurfaceImporter(): IOSurfaceImporter? = IOSurfaceImporterVulkan.createOrNull(this)
 
     override fun createVulkanImageImporter(): VulkanImageImporter = VulkanImageImporterVulkan(this)
 

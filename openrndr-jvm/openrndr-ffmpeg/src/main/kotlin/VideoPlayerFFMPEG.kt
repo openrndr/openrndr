@@ -251,7 +251,8 @@ class VideoPlayerConfiguration {
      *
      * With the Vulkan driver, video is decoded on the driver's own Vulkan device when it decodes the codec, H.264,
      * HEVC, AV1 or VP9, with Vulkan video; other codecs are decoded with VAAPI on Linux, whose frames the driver
-     * imports as DMA-BUFs.
+     * imports as DMA-BUFs. On macOS, where MoltenVK doesn't decode video, the driver imports the frames of
+     * VideoToolbox as Metal textures.
      */
     var useZeroCopyFrames = true
 

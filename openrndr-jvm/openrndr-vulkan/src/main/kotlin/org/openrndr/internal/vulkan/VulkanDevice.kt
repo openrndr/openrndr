@@ -143,6 +143,9 @@ class VulkanDevice(
     /** can a slice of a 3D image be bound as a 2D storage image? With VK_EXT_image_2d_view_of_3d */
     val has2DImagesOf3DImages: Boolean
 
+    /** can Metal textures be imported as images, with VK_EXT_metal_objects? */
+    val hasMetalObjects: Boolean
+
     /**
      * can pipelines map clip space depth from -1 to 1, as OpenGL does, with VK_EXT_depth_clip_control? Without it
      * vertex shaders convert the depth themselves
@@ -277,9 +280,18 @@ class VulkanDevice(
                 .pEngineName(stack.UTF8("openrndr"))
                 .apiVersion(VK_API_VERSION_1_3)
 
+            // the Metal device is asked for to make the Metal textures that are imported, see IOSurfaceImporterVulkan;
+            // through the Vulkan loader MoltenVK is not known by its instance extension
+            val exportMetalDevice = if (System.getProperty("os.name").lowercase().contains("mac")) {
+                VkExportMetalObjectCreateInfoEXT.calloc(stack)
+                    .sType(EXTMetalObjects.VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT)
+                    .pNext(layerSettings?.address() ?: 0L)
+                    .exportObjectType(EXTMetalObjects.VK_EXPORT_METAL_OBJECT_TYPE_METAL_DEVICE_BIT_EXT)
+            } else null
+
             val createInfo = VkInstanceCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO)
-                .pNext(layerSettings?.address() ?: 0L)
+                .pNext(exportMetalDevice?.address() ?: layerSettings?.address() ?: 0L)
                 .flags(flags)
                 .pApplicationInfo(appInfo)
                 .ppEnabledExtensionNames(stack.utf8List(extensions))
@@ -342,6 +354,7 @@ class VulkanDevice(
                 )
             }
             has2DImagesOf3DImages = supported2DViewOf3D.image2DViewOf3D()
+            hasMetalObjects = EXTMetalObjects.VK_EXT_METAL_OBJECTS_EXTENSION_NAME in availableDeviceExtensions
 
             hasDmaBufImport = DMA_BUF_EXTENSIONS.all { it in availableDeviceExtensions }
 
@@ -368,6 +381,9 @@ class VulkanDevice(
                 }
                 if (hasDepthClipControl) {
                     add(EXTDepthClipControl.VK_EXT_DEPTH_CLIP_CONTROL_EXTENSION_NAME)
+                }
+                if (hasMetalObjects) {
+                    add(EXTMetalObjects.VK_EXT_METAL_OBJECTS_EXTENSION_NAME)
                 }
                 for (extension in deviceExtensions) {
                     require(extension in availableDeviceExtensions) { "the Vulkan device has no $extension" }
@@ -737,6 +753,17 @@ class VulkanDevice(
     private val owned = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<AutoCloseable, Boolean>())
 
     /** keeps [resource], which was made on the device, to close it with the device when it isn't closed before */
+    /** the `MTLDevice` of the device, when [hasMetalObjects] */
+    internal fun metalDevice(): Long = stackPush().use { stack ->
+        val deviceInfo = VkExportMetalDeviceInfoEXT.calloc(stack)
+            .sType(EXTMetalObjects.VK_STRUCTURE_TYPE_EXPORT_METAL_DEVICE_INFO_EXT)
+        val info = VkExportMetalObjectsInfoEXT.calloc(stack)
+            .sType(EXTMetalObjects.VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECTS_INFO_EXT)
+            .pNext(deviceInfo.address())
+        EXTMetalObjects.vkExportMetalObjectsEXT(device, info)
+        deviceInfo.mtlDevice()
+    }
+
     internal fun own(resource: AutoCloseable) {
         synchronized(owned) { owned.add(resource) }
     }
