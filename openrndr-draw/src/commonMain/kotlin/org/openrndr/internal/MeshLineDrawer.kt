@@ -5,7 +5,8 @@ import org.openrndr.draw.*
 import org.openrndr.math.Vector3
 
 /**
- * Draws lines in 3D space as screen space meshes, a quad per segment.
+ * Draws lines in 3D space as screen space meshes, a quad per segment. The segments are the instances of a draw of the
+ * corners of the quad, a segment is written once.
  *
  * The vertex shader projects the end points and the neighbours of every segment and expands the segment in
  * device pixels, the fragment shader cuts out the joins ([DrawStyle.lineJoin], [DrawStyle.miterLimit]) and caps
@@ -32,33 +33,43 @@ class MeshLineDrawer {
         fsGenerator = { "#define OR_MESH_LINE_PER_SAMPLE\n" + Driver.instance.shaderGenerators.meshLineFragmentShader(it) }
     )
 
-    /** every vertex holds its whole segment: the start is the position attribute */
-    private val vertexFormat = vertexFormat {
+    /** the corners of the quad of a segment, see [corners] */
+    private val cornerFormat = vertexFormat {
+        attribute("corner", VertexElementType.VECTOR2_FLOAT32)
+    }
+
+    /** an instance holds a segment: the start is the position attribute */
+    private val segmentFormat = vertexFormat {
         attribute("previous", VertexElementType.VECTOR3_FLOAT32)
         position(3)
         attribute("end", VertexElementType.VECTOR3_FLOAT32)
         attribute("next", VertexElementType.VECTOR3_FLOAT32)
-        attribute("corner", VertexElementType.VECTOR2_FLOAT32)
         attribute("width", VertexElementType.FLOAT32)
         textureCoordinate(2)
         attribute("element", VertexElementType.FLOAT32)
         color(4)
     }
 
-    private val manyVertices = vertexBuffer(vertexFormat, 1024 * 1024 - 4, Session.root)
-    private val fewVerticesCount = 1020
-    private val fewVertices = List(DrawerConfiguration.vertexBufferMultiBufferCount) {
-        vertexBuffer(vertexFormat, fewVerticesCount, Session.root)
+    private val cornerVertices = vertexBuffer(cornerFormat, 6, Session.root).apply {
+        put { for (corner in 0 until 6) write(corners[corner * 2], corners[corner * 2 + 1]) }
+    }
+
+    private val manySegments = vertexBuffer(segmentFormat, 256 * 1024, Session.root)
+    private val fewSegmentsCount = 170
+    private val fewSegments = List(DrawerConfiguration.vertexBufferMultiBufferCount) {
+        vertexBuffer(segmentFormat, fewSegmentsCount, Session.root)
     }
     private var counter = 0
 
-    private val vertexFormats = listOf(vertexFormat)
-    private val manyVerticesList = listOf(manyVertices)
-    private val fewVerticesLists = fewVertices.map { listOf(it) }
+    private val vertexFormats = listOf(cornerFormat)
+    private val instanceFormats = listOf(segmentFormat)
+    private val cornerVerticesList = listOf(cornerVertices)
+    private val manySegmentsList = listOf(manySegments)
+    private val fewSegmentsLists = fewSegments.map { listOf(it) }
 
-    /** [vertices] in a list */
-    private fun listOfBuffer(vertices: VertexBuffer): List<VertexBuffer> =
-        if (vertices === manyVertices) manyVerticesList else fewVerticesLists[fewVertices.indexOf(vertices)]
+    /** [segments] in a list */
+    private fun listOfBuffer(segments: VertexBuffer): List<VertexBuffer> =
+        if (segments === manySegments) manySegmentsList else fewSegmentsLists[fewSegments.indexOf(segments)]
 
     /** the style and stencil of the passes of [lineBlendOnce][DrawStyle.lineBlendOnce] draws, reused */
     private val blendOnceStyle = DrawStyle()
@@ -78,25 +89,26 @@ class MeshLineDrawer {
         return lastLinearColor
     }
 
-    private fun vertices(count: Int): VertexBuffer {
-        return if (count <= fewVerticesCount) {
+    /** a buffer for [count] segments, or for as many as fit in a draw */
+    private fun segments(count: Int): VertexBuffer {
+        return if (count <= fewSegmentsCount) {
             counter++
-            fewVertices[counter.mod(fewVertices.size)]
+            fewSegments[counter.mod(fewSegments.size)]
         } else {
-            manyVertices
+            manySegments
         }
     }
 
     /**
-     * Writes the segments of a draw, the vertices are drawn when the buffer is full and when the writing ends
+     * Writes the segments of a draw, the segments are drawn when the buffer is full and when the writing ends
      */
     private inner class SegmentWriter(
         val drawStyle: DrawStyle,
         val shader: Shader,
-        val vertices: VertexBuffer
+        val segments: VertexBuffer
     ) {
-        private val w = vertices.shadow.writer().also { it.rewind() }
-        private var vertexCount = 0
+        private val w = segments.shadow.writer().also { it.rewind() }
+        private var segmentCount = 0
 
         /**
          * Writes the segment from [start] to [end], [previous] equals [start] for a segment without a join at its
@@ -106,30 +118,27 @@ class MeshLineDrawer {
             previous: Vector3, start: Vector3, end: Vector3, next: Vector3,
             width: Float, u0: Double, u1: Double, element: Float, color: ColorRGBa
         ) {
-            if (vertexCount + 6 > vertices.vertexCount) {
+            if (segmentCount == segments.vertexCount) {
                 flush()
             }
-            for (corner in 0 until 6) {
-                w.write(previous)
-                w.write(start)
-                w.write(end)
-                w.write(next)
-                w.write(corners[corner * 2], corners[corner * 2 + 1])
-                w.write(width)
-                w.write(u0.toFloat(), u1.toFloat())
-                w.write(element)
-                w.write(color)
-            }
-            vertexCount += 6
+            w.write(previous)
+            w.write(start)
+            w.write(end)
+            w.write(next)
+            w.write(width)
+            w.write(u0.toFloat(), u1.toFloat())
+            w.write(element)
+            w.write(color)
+            segmentCount++
         }
 
         fun flush() {
-            if (vertexCount > 0) {
-                vertices.shadow.uploadElements(0, vertexCount)
-                drawVertices(drawStyle, shader, vertices, vertexCount)
+            if (segmentCount > 0) {
+                segments.shadow.uploadElements(0, segmentCount)
+                drawSegments(drawStyle, shader, segments, segmentCount)
             }
             w.rewind()
-            vertexCount = 0
+            segmentCount = 0
         }
     }
 
@@ -137,10 +146,10 @@ class MeshLineDrawer {
     private fun widthScale(drawContext: DrawContext, drawStyle: DrawStyle) =
         if (drawStyle.lineWidthMode == LineWidthMode.SCREEN) 1.0f else drawContext.modelViewScalingFactor.toFloat()
 
-    private fun drawVertices(drawStyle: DrawStyle, shader: Shader, vertices: VertexBuffer, vertexCount: Int) {
-        val buffers = listOfBuffer(vertices)
-        fun drawCall() = Driver.instance.drawVertexBuffer(
-            shader, buffers, DrawPrimitive.TRIANGLES, 0, vertexCount, verticesPerPatch = 0
+    private fun drawSegments(drawStyle: DrawStyle, shader: Shader, segments: VertexBuffer, segmentCount: Int) {
+        val buffers = listOfBuffer(segments)
+        fun drawCall() = Driver.instance.drawInstances(
+            shader, cornerVerticesList, buffers, DrawPrimitive.TRIANGLES, 0, 6, 0, segmentCount, verticesPerPatch = 0
         )
         if (!drawStyle.lineBlendOnce || !RenderTarget.active.hasStencilBuffer) {
             shader.uniform("u_meshLineCoverageThreshold", -1.0f)
@@ -182,10 +191,10 @@ class MeshLineDrawer {
         write: SegmentWriter.() -> Unit
     ) {
         if (segmentCount == 0) return
-        val vertices = vertices(segmentCount * 6)
+        val segments = segments(segmentCount)
         val multisample = RenderTarget.active.multisample
         val perSample = !drawStyle.smooth && multisample is BufferMultisample.SampleCount && multisample.sampleCount > 1
-        val shader = (if (perSample) perSampleShaderManager else shaderManager).shader(drawStyle.shadeStyle, vertexFormats)
+        val shader = (if (perSample) perSampleShaderManager else shaderManager).shader(drawStyle.shadeStyle, vertexFormats, instanceFormats)
         shader.begin()
         drawContext.applyToShader(shader)
         drawStyle.applyToShader(shader)
@@ -193,7 +202,7 @@ class MeshLineDrawer {
         shader.uniform("u_meshLineCap", drawStyle.lineCap.ordinal)
         shader.uniform("u_meshLineWidthMode", drawStyle.lineWidthMode.ordinal)
         Driver.instance.setState(drawStyle)
-        val writer = SegmentWriter(drawStyle, shader, vertices)
+        val writer = SegmentWriter(drawStyle, shader, segments)
         writer.write()
         writer.flush()
         shader.end()
