@@ -13,6 +13,23 @@ internal fun assertEquals(expected: Vector2, actual: Vector2, absoluteTolerance:
 
 class ShapeContourTest {
 
+    @Test
+    fun shouldKeepTheLastAdaptivePositionsAndCorners() {
+        val c = Circle(0.0, 0.0, 200.0).contour
+        val first = c.adaptivePositionsAndCorners(0.5)
+        // the same tolerance gives the same lists, without flattening again
+        assertSame(first, c.adaptivePositionsAndCorners(0.5))
+        assertSame(first.first, c.adaptivePositions(0.5))
+        // another tolerance flattens again, to what a contour that was not flattened before gives
+        val finer = c.adaptivePositionsAndCorners(0.05)
+        assertTrue(finer.first.size > first.first.size)
+        assertEquals(Circle(0.0, 0.0, 200.0).contour.adaptivePositionsAndCorners(0.05), finer)
+        assertEquals(first, c.adaptivePositionsAndCorners(0.5))
+        // positions alone are the positions with corners
+        assertEquals(first.first, Circle(0.0, 0.0, 200.0).contour.adaptivePositions(0.5))
+        assertEquals(c, Circle(0.0, 0.0, 200.0).contour)
+    }
+
 
     @Test
     fun shouldCalculateAdaptivePositionsWithT() {

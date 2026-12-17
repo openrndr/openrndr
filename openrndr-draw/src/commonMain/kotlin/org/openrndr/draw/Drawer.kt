@@ -19,8 +19,10 @@ import kotlin.contracts.ExperimentalContracts
 import kotlin.contracts.contract
 import kotlin.jvm.JvmName
 import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.max
+import kotlin.math.pow
 import kotlin.math.sqrt
 import org.openrndr.math.transforms.lookAt as _lookAt
 import org.openrndr.math.transforms.ortho as _ortho
@@ -1060,7 +1062,7 @@ class Drawer(val driver: Driver) {
      * @param shape The shape to be rendered. It contains the geometric data and topology information for rendering.
      */
     fun shape(shape: Shape) {
-        val distanceTolerance = 0.5 / (planeScaling * log2(strokeWeight).coerceAtLeast(1.0))
+        val distanceTolerance = flatteningTolerance()
         val fringeWidth = 1.0 / planeScaling
         if (abs(modelViewScaling) < 1E-6) {
             return
@@ -1113,6 +1115,19 @@ class Drawer(val driver: Driver) {
         }
     }
 
+    /**
+     * The distance tolerance that curves are flattened with: half a pixel, less for wide strokes. It is the largest
+     * power of the fourth root of 2 that is not larger: contours keep their last flattening, a view that zooms a little
+     * flattens them with the same tolerance.
+     */
+    private fun flatteningTolerance(): Double {
+        val tolerance = 0.5 / (planeScaling * log2(strokeWeight).coerceAtLeast(1.0))
+        if (!(tolerance > 0.0) || tolerance.isInfinite()) {
+            return tolerance
+        }
+        return 2.0.pow(floor(log2(tolerance) * 4.0) / 4.0)
+    }
+
     /** adds the adaptive positions and corners of [contours] to [positions] and [corners] */
     private fun sample(
         contours: List<ShapeContour>,
@@ -1154,7 +1169,7 @@ class Drawer(val driver: Driver) {
      * Draws a single [ShapeContour] using [fill], [stroke] and [strokeWeight] settings
      */
     fun contour(contour: ShapeContour) {
-        val distanceTolerance = 0.5 / (planeScaling * log2(strokeWeight).coerceAtLeast(1.0))
+        val distanceTolerance = flatteningTolerance()
         val fringeWidth = 1.0 / planeScaling
         if (abs(modelViewScaling) < 1E-6) {
             return
@@ -1252,7 +1267,7 @@ class Drawer(val driver: Driver) {
         if (stroked && drawStyle.quality != DrawQuality.QUALITY) {
             return false
         }
-        val distanceTolerance = 0.5 / (planeScaling * log2(strokeWeight).coerceAtLeast(1.0))
+        val distanceTolerance = flatteningTolerance()
         val fringeWidth = 1.0 / planeScaling
         val closedP = ArrayList<List<Vector2>>(contours.size)
         val closedC = ArrayList<List<Boolean>>(contours.size)
@@ -1741,7 +1756,7 @@ class Drawer(val driver: Driver) {
      * @see contour
      */
     fun segment(segment: Segment2D) {
-        val distanceTolerance = 0.5 / (planeScaling * log2(strokeWeight).coerceAtLeast(1.0))
+        val distanceTolerance = flatteningTolerance()
         if (abs(modelViewScaling) < 1E-6) {
             return
         }
@@ -1760,7 +1775,7 @@ class Drawer(val driver: Driver) {
      */
     @JvmName("segments2d")
     fun segments(segments: List<Segment2D>) {
-        val distanceTolerance = 0.5 / (planeScaling * log2(strokeWeight).coerceAtLeast(1.0))
+        val distanceTolerance = flatteningTolerance()
         if (abs(modelViewScaling) < 1E-6) {
             return
         }
