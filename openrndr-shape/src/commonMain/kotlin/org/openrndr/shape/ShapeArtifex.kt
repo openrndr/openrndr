@@ -335,6 +335,36 @@ fun union(from: Shape, add: Shape): Shape {
 }
 
 /**
+ * The union of all shapes of the list that have closed contours only, shapes with open contours are left out.
+ *
+ * The shapes are joined in pairs, the unions of the pairs in pairs, and so on: a union takes as long as its shapes
+ * are complex. Joining the shapes one after another, as `reduce { a, b -> a.union(b) }` does, joins every shape with
+ * the union of all shapes before it, which takes many times as long for many shapes.
+ */
+@JvmName("unionOfAll")
+fun List<Shape>.union(): Shape {
+    var first: Shape? = null
+    var regions = ArrayList<Region2>(size)
+    for (shape in this) {
+        if (shape.topology == ShapeTopology.CLOSED) {
+            if (first == null) first = shape
+            regions.add(shape.region2)
+        }
+    }
+    if (regions.size < 2) {
+        return first ?: Shape.EMPTY
+    }
+    while (regions.size > 1) {
+        val joined = ArrayList<Region2>((regions.size + 1) / 2)
+        for (i in 0 until regions.size step 2) {
+            joined.add(if (i + 1 < regions.size) regions[i].union(regions[i + 1]) else regions[i])
+        }
+        regions = joined
+    }
+    return regions[0].toShape()
+}
+
+/**
  * Applies a boolean org.openrndr.shape.union operation between a [List] of [Shape]s and a [ShapeContour].
  */
 fun union(from: List<Shape>, add: ShapeContour): List<Shape> {
