@@ -963,10 +963,15 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |#endif
         |uniform vec4 bounds;
         |in float v_meshLineAlong;
+        |#ifdef OR_MESH_LINE_PLANE
+        |#define ML_ELEMENT 0
+        |#else
+        |#define ML_ELEMENT int(vi_element + 0.5)
+        |#endif
         |   // the element is the strip or segment, as in the vertex shader
         |   ${
         fragmentMainConstants(
-            element = "int(vi_element + 0.5)",
+            element = "ML_ELEMENT",
             boundsPosition = "(u_meshLinePlaneScale != 0.0 ? vec3(v_objectPosition.xy - bounds.xy, 0.0) / vec3(bounds.zw, 1.0) : vec3(0.0))",
             boundsSize = "(u_meshLinePlaneScale != 0.0 ? vec3(bounds.zw, 0.0) : vec3(0.0))",
             contourPosition = "(u_meshLinePlaneScale != 0.0 ? v_meshLineAlong : 0.0)"
@@ -1055,7 +1060,24 @@ ${shadeStructure.fragmentTransform?.prependIndent("        ") ?: ""}
         |out vec2 va_texCoord0;
         |out vec4 va_color;
         |out vec3 v_objectPosition;
-        |${vertexMainConstants(element = "int(i_element)")}
+        |// OR_MESH_LINE_PLANE: the segments lie in the plane z = 0, their positions have two components, their color is
+        |// the stroke of the draw and they have no element
+        |#ifdef OR_MESH_LINE_PLANE
+        |#define ML_PREVIOUS vec3(i_previous, 0.0)
+        |#define ML_START vec3(i_position, 0.0)
+        |#define ML_END vec3(i_end, 0.0)
+        |#define ML_NEXT vec3(i_next, 0.0)
+        |#define ML_COLOR u_stroke
+        |#define ML_ELEMENT 0
+        |#else
+        |#define ML_PREVIOUS i_previous
+        |#define ML_START i_position
+        |#define ML_END i_end
+        |#define ML_NEXT i_next
+        |#define ML_COLOR i_color
+        |#define ML_ELEMENT int(i_element)
+        |#endif
+        |${vertexMainConstants(element = "ML_ELEMENT")}
         |${shadeStructure.vertexPreamble ?: ""}
         |flat out int v_instance;
         |out float v_meshLineAlong;
@@ -1140,21 +1162,21 @@ ${shadeStructure.fragmentTransform?.prependIndent("        ") ?: ""}
         |void main() {
         |   // the instances are the segments of the draw, not instances of it
         |   v_instance = 0;
-        |   va_color = i_color;
+        |   va_color = ML_COLOR;
         |   ${shadeStructure.varyingBridge?.withoutMeshLineSegmentVaryings() ?: ""}
         |   $preVertexTransform
         |   vec3 x_normal = vec3(0.0, 0.0, 1.0);
-        |   vec3 x_position = a_corner.x < 0.5 ? i_position : i_end;
+        |   vec3 x_position = a_corner.x < 0.5 ? ML_START : ML_END;
         |   {
 ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |   }
         |   $postVertexTransform
         |   vec2 viewport = u_viewDimensions * u_contentScale;
         |   mat4 pvm = x_projectionMatrix * x_viewMatrix * x_modelMatrix;
-        |   vec4 cPrevious = pvm * vec4(i_previous, 1.0);
-        |   vec4 cStart = pvm * vec4(i_position, 1.0);
-        |   vec4 cEnd = pvm * vec4(i_end, 1.0);
-        |   vec4 cNext = pvm * vec4(i_next, 1.0);
+        |   vec4 cPrevious = pvm * vec4(ML_PREVIOUS, 1.0);
+        |   vec4 cStart = pvm * vec4(ML_START, 1.0);
+        |   vec4 cEnd = pvm * vec4(ML_END, 1.0);
+        |   vec4 cNext = pvm * vec4(ML_NEXT, 1.0);
         |   bool startInFront = cStart.z + cStart.w >= 0.0;
         |   bool endInFront = cEnd.z + cEnd.w >= 0.0;
         |   vec4 s = cStart;
@@ -1181,7 +1203,7 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |       // the near plane cuts the segment
         |       startShape = vec4(2.0, 1.0, 1e20, 0.0);
         |       reachStart = 0.0;
-        |   } else if (i_previous == i_position) {
+        |   } else if (ML_PREVIOUS == ML_START) {
         |       startShape = vec4(0.0, 1.0, 1e20, 0.0);
         |       reachStart = capReach * hwStart;
         |   } else {
@@ -1197,7 +1219,7 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |   if (!endInFront) {
         |       endShape = vec4(2.0, 1.0, 1e20, 0.0);
         |       reachEnd = 0.0;
-        |   } else if (i_next == i_end) {
+        |   } else if (ML_NEXT == ML_END) {
         |       endShape = vec4(0.0, 1.0, 1e20, 0.0);
         |       reachEnd = capReach * hwEnd;
         |   } else {
@@ -1228,7 +1250,7 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |
         |   // the attributes of the corner of the quad
         |   float t = (atStart ? 0.0 : 1.0) + (segmentLength > 1e-4 ? along / segmentLength : 0.0);
-        |   va_position = mix(i_position, i_end, t);
+        |   va_position = mix(ML_START, ML_END, t);
         |   // the position on the segment before the model transform, also on the caps past its ends
         |   v_objectPosition = va_position;
         |   float across = 0.5 * a_corner.y * halfWidth / max(hwStart, hwEnd);
@@ -1237,7 +1259,7 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |   if (u_meshLinePlaneScale != 0.0) {
         |       // the position of the corner in the plane: the normal of the segment in the plane maps to its normal in
         |       // pixels, or to the opposite of it when the map mirrors
-        |       vec2 planeDirection = i_end.xy - i_position.xy;
+        |       vec2 planeDirection = ML_END.xy - ML_START.xy;
         |       float planeLength = length(planeDirection);
         |       vec2 planeNormal = planeLength > 0.0 ? vec2(-planeDirection.y, planeDirection.x) / planeLength : vec2(0.0);
         |       va_position.xy += planeNormal * (a_corner.y * halfWidth / u_meshLinePlaneScale);

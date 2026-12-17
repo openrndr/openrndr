@@ -27,19 +27,6 @@ import kotlin.math.sqrt
  * them, for the [QualityLineDrawer].
  */
 class MeshLineDrawer {
-    private val shaderManager: ShadeStyleManager = ShadeStyleManager.fromGenerators(
-        "mesh-line",
-        vsGenerator = Driver.instance.shaderGenerators::meshLineVertexShader,
-        fsGenerator = Driver.instance.shaderGenerators::meshLineFragmentShader
-    )
-
-    /** the shaders that cut out the outline for every sample instead of for every pixel */
-    private val perSampleShaderManager: ShadeStyleManager = ShadeStyleManager.fromGenerators(
-        "mesh-line-per-sample",
-        vsGenerator = Driver.instance.shaderGenerators::meshLineVertexShader,
-        fsGenerator = { "#define OR_MESH_LINE_PER_SAMPLE\n" + Driver.instance.shaderGenerators.meshLineFragmentShader(it) }
-    )
-
     /** the corners of the quad of a segment, see [corners] */
     private val cornerFormat = vertexFormat {
         attribute("corner", VertexElementType.VECTOR2_FLOAT32)
@@ -57,26 +44,70 @@ class MeshLineDrawer {
         color(4)
     }
 
+    /**
+     * a segment in the plane z = 0, of nearly half the size: the size of the segments is most of the cost of strokes
+     * of many points. The texture coordinates are the lengths along the contour at the start and end of the segment.
+     */
+    private val planeSegmentFormat = vertexFormat {
+        attribute("previous", VertexElementType.VECTOR2_FLOAT32)
+        position(2)
+        attribute("end", VertexElementType.VECTOR2_FLOAT32)
+        attribute("next", VertexElementType.VECTOR2_FLOAT32)
+        attribute("width", VertexElementType.FLOAT32)
+        textureCoordinate(2)
+    }
+
     private val cornerVertices = vertexBuffer(cornerFormat, 6, Session.root).apply {
         put { for (corner in 0 until 6) write(corners[corner * 2], corners[corner * 2 + 1]) }
     }
 
-    private val manySegments = vertexBuffer(segmentFormat, 256 * 1024, Session.root)
-    private val fewSegmentsCount = 170
-    private val fewSegments = List(DrawerConfiguration.vertexBufferMultiBufferCount) {
-        vertexBuffer(segmentFormat, fewSegmentsCount, Session.root)
-    }
-    private var counter = 0
-
     private val vertexFormats = listOf(cornerFormat)
-    private val instanceFormats = listOf(segmentFormat)
     private val cornerVerticesList = listOf(cornerVertices)
-    private val manySegmentsList = listOf(manySegments)
-    private val fewSegmentsLists = fewSegments.map { listOf(it) }
 
-    /** [segments] in a list */
-    private fun listOfBuffer(segments: VertexBuffer): List<VertexBuffer> =
-        if (segments === manySegments) manySegmentsList else fewSegmentsLists[fewSegments.indexOf(segments)]
+    /** the buffers of the segments of a [format], and the shaders that draw them */
+    private inner class Segments(format: VertexFormat, name: String, define: String) {
+        val shaderManager: ShadeStyleManager = ShadeStyleManager.fromGenerators(
+            name,
+            vsGenerator = { define + Driver.instance.shaderGenerators.meshLineVertexShader(it) },
+            fsGenerator = { define + Driver.instance.shaderGenerators.meshLineFragmentShader(it) }
+        )
+
+        /** the shaders that cut out the outline for every sample instead of for every pixel */
+        val perSampleShaderManager: ShadeStyleManager = ShadeStyleManager.fromGenerators(
+            "$name-per-sample",
+            vsGenerator = { define + Driver.instance.shaderGenerators.meshLineVertexShader(it) },
+            fsGenerator = { "#define OR_MESH_LINE_PER_SAMPLE\n" + define + Driver.instance.shaderGenerators.meshLineFragmentShader(it) }
+        )
+
+        val formats = listOf(format)
+        private val many = vertexBuffer(format, 256 * 1024, Session.root)
+        private val fewCount = 170
+        private val few = List(DrawerConfiguration.vertexBufferMultiBufferCount) {
+            vertexBuffer(format, fewCount, Session.root)
+        }
+        private var counter = 0
+        private val manyList = listOf(many)
+        private val fewLists = few.map { listOf(it) }
+
+        /** a buffer for [count] segments, or for as many as fit in a draw */
+        fun buffer(count: Int): VertexBuffer {
+            return if (count <= fewCount) {
+                counter++
+                few[counter.mod(few.size)]
+            } else {
+                many
+            }
+        }
+
+        /** [buffer] in a list */
+        fun listOfBuffer(buffer: VertexBuffer): List<VertexBuffer> =
+            if (buffer === many) manyList else fewLists[few.indexOf(buffer)]
+    }
+
+    private val segments = Segments(segmentFormat, "mesh-line", "")
+
+    /** made when the first stroke in the plane is drawn */
+    private val planeSegments by lazy { Segments(planeSegmentFormat, "mesh-line-plane", "#define OR_MESH_LINE_PLANE\n") }
 
     /** the style and stencil of the passes of [lineBlendOnce][DrawStyle.lineBlendOnce] draws, reused */
     private val blendOnceStyle = DrawStyle()
@@ -96,27 +127,18 @@ class MeshLineDrawer {
         return lastLinearColor
     }
 
-    /** a buffer for [count] segments, or for as many as fit in a draw */
-    private fun segments(count: Int): VertexBuffer {
-        return if (count <= fewSegmentsCount) {
-            counter++
-            fewSegments[counter.mod(fewSegments.size)]
-        } else {
-            manySegments
-        }
-    }
-
     /**
      * Writes the segments of a draw, the segments are drawn when the buffer is full and when the writing ends
      */
     private inner class SegmentWriter(
         val drawStyle: DrawStyle,
         val shader: Shader,
+        val buffers: Segments,
         val segments: VertexBuffer,
         val blendOnce: Boolean
     ) {
-        /** a segment in the plane z = 0 as it is written, the zeros of z and of the element stay */
-        private val record = FloatArray(20)
+        /** a segment in the plane z = 0 as it is written */
+        private val record = FloatArray(11)
 
         private val w = segments.shadow.writer().also { it.rewind() }
         private var segmentCount = 0
@@ -149,19 +171,18 @@ class MeshLineDrawer {
          */
         fun planeSegment(
             px: Double, py: Double, sx: Double, sy: Double, ex: Double, ey: Double, nx: Double, ny: Double,
-            width: Float, u0: Double, u1: Double, color: ColorRGBa
+            width: Float, u0: Double, u1: Double
         ) {
             if (segmentCount == segments.vertexCount) {
                 flush()
             }
             val r = record
             r[0] = px.toFloat(); r[1] = py.toFloat()
-            r[3] = sx.toFloat(); r[4] = sy.toFloat()
-            r[6] = ex.toFloat(); r[7] = ey.toFloat()
-            r[9] = nx.toFloat(); r[10] = ny.toFloat()
-            r[12] = width
-            r[13] = u0.toFloat(); r[14] = u1.toFloat()
-            r[16] = color.r.toFloat(); r[17] = color.g.toFloat(); r[18] = color.b.toFloat(); r[19] = color.alpha.toFloat()
+            r[2] = sx.toFloat(); r[3] = sy.toFloat()
+            r[4] = ex.toFloat(); r[5] = ey.toFloat()
+            r[6] = nx.toFloat(); r[7] = ny.toFloat()
+            r[8] = width
+            r[9] = u0.toFloat(); r[10] = u1.toFloat()
             w.write(r)
             segmentCount++
         }
@@ -169,7 +190,7 @@ class MeshLineDrawer {
         fun flush() {
             if (segmentCount > 0) {
                 segments.shadow.uploadElements(0, segmentCount)
-                drawSegments(drawStyle, shader, segments, segmentCount, blendOnce)
+                drawSegments(drawStyle, shader, buffers.listOfBuffer(segments), segmentCount, blendOnce)
             }
             w.rewind()
             segmentCount = 0
@@ -180,8 +201,7 @@ class MeshLineDrawer {
     private fun widthScale(drawContext: DrawContext, drawStyle: DrawStyle) =
         if (drawStyle.lineWidthMode == LineWidthMode.SCREEN) 1.0f else drawContext.modelViewScalingFactor.toFloat()
 
-    private fun drawSegments(drawStyle: DrawStyle, shader: Shader, segments: VertexBuffer, segmentCount: Int, blendOnce: Boolean) {
-        val buffers = listOfBuffer(segments)
+    private fun drawSegments(drawStyle: DrawStyle, shader: Shader, buffers: List<VertexBuffer>, segmentCount: Int, blendOnce: Boolean) {
         fun drawCall() = Driver.instance.drawInstances(
             shader, cornerVerticesList, buffers, DrawPrimitive.TRIANGLES, 0, 6, 0, segmentCount, verticesPerPatch = 0
         )
@@ -220,7 +240,8 @@ class MeshLineDrawer {
 
     /**
      * @param planeScale not 0 for strokes in the plane z = 0: the device pixels of a unit of the plane, negative when
-     * the plane is mirrored, the widths of the segments are then in pixels of the target
+     * the plane is mirrored, the widths of the segments are then in pixels of the target and the segments are written
+     * with [SegmentWriter.planeSegment], in the color of the stroke
      * @param bounds the bounds of strokes in the plane, see [expansionBounds]
      */
     private inline fun draw(
@@ -233,10 +254,11 @@ class MeshLineDrawer {
         write: SegmentWriter.() -> Unit
     ) {
         if (segmentCount == 0) return
-        val segments = segments(segmentCount)
+        val buffers = if (planeScale != 0.0) planeSegments else segments
+        val buffer = buffers.buffer(segmentCount)
         val multisample = RenderTarget.active.multisample
         val perSample = !drawStyle.smooth && multisample is BufferMultisample.SampleCount && multisample.sampleCount > 1
-        val shader = (if (perSample) perSampleShaderManager else shaderManager).shader(drawStyle.shadeStyle, vertexFormats, instanceFormats)
+        val shader = (if (perSample) buffers.perSampleShaderManager else buffers.shaderManager).shader(drawStyle.shadeStyle, vertexFormats, buffers.formats)
         shader.begin()
         drawContext.applyToShader(shader)
         drawStyle.applyToShader(shader)
@@ -246,7 +268,7 @@ class MeshLineDrawer {
         shader.uniform("u_meshLinePlaneScale", planeScale.toFloat())
         shader.uniform("bounds", bounds)
         Driver.instance.setState(drawStyle)
-        val writer = SegmentWriter(drawStyle, shader, segments, blendOnce)
+        val writer = SegmentWriter(drawStyle, shader, buffers, buffer, blendOnce)
         writer.write()
         writer.flush()
         shader.end()
@@ -358,7 +380,6 @@ class MeshLineDrawer {
         drawContext: DrawContext, drawStyle: DrawStyle, points: List<Vector2>, weights: List<Double>?,
         planeScale: Double, bounds: Vector4
     ) {
-        val color = drawStyle.stroke?.let { linear(it) } ?: ColorRGBa.TRANSPARENT
         val widthScale = abs(planeScale) / drawContext.contentScale
         val segmentCount = points.size / 2
         // a single segment cannot overlap itself
@@ -369,7 +390,7 @@ class MeshLineDrawer {
                 val width = ((weights?.get(i) ?: drawStyle.strokeWeight) * widthScale).toFloat()
                 val dx = end.x - start.x
                 val dy = end.y - start.y
-                planeSegment(start.x, start.y, start.x, start.y, end.x, end.y, end.x, end.y, width, 0.0, sqrt(dx * dx + dy * dy), color)
+                planeSegment(start.x, start.y, start.x, start.y, end.x, end.y, end.x, end.y, width, 0.0, sqrt(dx * dx + dy * dy))
             }
         }
     }
@@ -385,7 +406,6 @@ class MeshLineDrawer {
         drawContext: DrawContext, drawStyle: DrawStyle, strips: List<List<Vector2>>, closed: Boolean,
         weights: List<Double>?, planeScale: Double, bounds: Vector4
     ) {
-        val color = drawStyle.stroke?.let { linear(it) } ?: ColorRGBa.TRANSPARENT
         val widthScale = abs(planeScale) / drawContext.contentScale
         // repeated points have no direction, they would break the joins
         val points = ArrayList<List<Vector2>>(strips.size)
@@ -424,7 +444,7 @@ class MeshLineDrawer {
                     val dx = end.x - start.x
                     val dy = end.y - start.y
                     val length = sqrt(dx * dx + dy * dy)
-                    planeSegment(previous.x, previous.y, start.x, start.y, end.x, end.y, next.x, next.y, width, offset, offset + length, color)
+                    planeSegment(previous.x, previous.y, start.x, start.y, end.x, end.y, next.x, next.y, width, offset, offset + length)
                     offset += length
                     previous = start
                     start = end
