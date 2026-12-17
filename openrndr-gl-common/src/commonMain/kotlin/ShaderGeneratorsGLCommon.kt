@@ -934,6 +934,9 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |${drawerUniforms()}
         |${shadeStructure.varyingIn ?: ""}
         |$transformVaryingIn
+        |in vec3 va_position;
+        |in vec2 va_texCoord0;
+        |in vec4 va_color;
         |in vec3 v_objectPosition;
         |flat in int v_instance;
         |$meshLineUniforms
@@ -946,7 +949,8 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |#ifndef OUTPUT_color
         |${if (!shadeStructure.suppressDefaultOutput) "out vec4 o_color;" else ""}
         |#endif
-        |   ${fragmentMainConstants()}
+        |   // the element is the strip or segment, as in the vertex shader
+        |   ${fragmentMainConstants(element = "int(vi_element + 0.5)")}
         |
         |// the signed distance in pixels of x to the outline at the end j of the segment, outward points away from the
         |// segment and normal is the normal of the segment; returns false when the segment does not own x
@@ -1025,8 +1029,12 @@ ${shadeStructure.fragmentTransform?.prependIndent("        ") ?: ""}
         |${shadeStructure.uniforms ?: ""}
         |${shadeStructure.varyingOut ?: ""}
         |$transformVaryingOut
+        |// a segment is an instance, its corners are the vertices: what shade styles read of the segment at a corner
+        |out vec3 va_position;
+        |out vec2 va_texCoord0;
+        |out vec4 va_color;
         |out vec3 v_objectPosition;
-        |${vertexMainConstants(element = "int(a_element)")}
+        |${vertexMainConstants(element = "int(i_element)")}
         |${shadeStructure.vertexPreamble ?: ""}
         |flat out int v_instance;
         |$meshLineUniforms
@@ -1108,21 +1116,23 @@ ${shadeStructure.fragmentTransform?.prependIndent("        ") ?: ""}
         |}
         |
         |void main() {
-        |   v_instance = gl_InstanceID;
+        |   // the instances are the segments of the draw, not instances of it
+        |   v_instance = 0;
+        |   va_color = i_color;
         |   ${shadeStructure.varyingBridge ?: ""}
         |   $preVertexTransform
         |   vec3 x_normal = vec3(0.0, 0.0, 1.0);
-        |   vec3 x_position = a_corner.x < 0.5 ? a_position : a_end;
+        |   vec3 x_position = a_corner.x < 0.5 ? i_position : i_end;
         |   {
 ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |   }
         |   $postVertexTransform
         |   vec2 viewport = u_viewDimensions * u_contentScale;
         |   mat4 pvm = x_projectionMatrix * x_viewMatrix * x_modelMatrix;
-        |   vec4 cPrevious = pvm * vec4(a_previous, 1.0);
-        |   vec4 cStart = pvm * vec4(a_position, 1.0);
-        |   vec4 cEnd = pvm * vec4(a_end, 1.0);
-        |   vec4 cNext = pvm * vec4(a_next, 1.0);
+        |   vec4 cPrevious = pvm * vec4(i_previous, 1.0);
+        |   vec4 cStart = pvm * vec4(i_position, 1.0);
+        |   vec4 cEnd = pvm * vec4(i_end, 1.0);
+        |   vec4 cNext = pvm * vec4(i_next, 1.0);
         |   bool startInFront = cStart.z + cStart.w >= 0.0;
         |   bool endInFront = cEnd.z + cEnd.w >= 0.0;
         |   vec4 s = cStart;
@@ -1136,8 +1146,8 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |   vec2 E = meshLinePixels(e, viewport);
         |   // perspective widths are the stroke weight in pixels at w = 1, screen widths at any w
         |   bool screenWidth = u_meshLineWidthMode == 1;
-        |   float rawStart = a_width * u_contentScale * 0.5 / (screenWidth ? 1.0 : max(s.w, 1e-6));
-        |   float rawEnd = a_width * u_contentScale * 0.5 / (screenWidth ? 1.0 : max(e.w, 1e-6));
+        |   float rawStart = i_width * u_contentScale * 0.5 / (screenWidth ? 1.0 : max(s.w, 1e-6));
+        |   float rawEnd = i_width * u_contentScale * 0.5 / (screenWidth ? 1.0 : max(e.w, 1e-6));
         |   float hwStart = max(rawStart, 0.5);
         |   float hwEnd = max(rawEnd, 0.5);
         |   float capReach = u_meshLineCap == 1 ? 0.0 : 1.0;
@@ -1149,7 +1159,7 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |       // the near plane cuts the segment
         |       startShape = vec4(2.0, 1.0, 1e20, 0.0);
         |       reachStart = 0.0;
-        |   } else if (a_previous == a_position) {
+        |   } else if (i_previous == i_position) {
         |       startShape = vec4(0.0, 1.0, 1e20, 0.0);
         |       reachStart = capReach * hwStart;
         |   } else {
@@ -1165,7 +1175,7 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |   if (!endInFront) {
         |       endShape = vec4(2.0, 1.0, 1e20, 0.0);
         |       reachEnd = 0.0;
-        |   } else if (a_next == a_end) {
+        |   } else if (i_next == i_end) {
         |       endShape = vec4(0.0, 1.0, 1e20, 0.0);
         |       reachEnd = capReach * hwEnd;
         |   } else {
@@ -1196,10 +1206,10 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |
         |   // the attributes of the corner of the quad
         |   float t = (atStart ? 0.0 : 1.0) + (segmentLength > 1e-4 ? along / segmentLength : 0.0);
-        |   va_position = mix(a_position, a_end, t);
+        |   va_position = mix(i_position, i_end, t);
         |   // the position on the segment before the model transform, also on the caps past its ends
         |   v_objectPosition = va_position;
-        |   va_texCoord0 = vec2(0.5 + 0.5 * a_corner.y * halfWidth / max(hwStart, hwEnd), mix(a_texCoord0.x, a_texCoord0.y, t));
+        |   va_texCoord0 = vec2(0.5 + 0.5 * a_corner.y * halfWidth / max(hwStart, hwEnd), mix(i_texCoord0.x, i_texCoord0.y, t));
         |}
         """.trimMargin()
 
