@@ -2,6 +2,7 @@ package org.openrndr.internal
 
 import org.openrndr.draw.*
 import org.openrndr.math.Matrix44
+import org.openrndr.platform.Platform
 import org.openrndr.math.Vector2
 import org.openrndr.math.Vector4
 import org.openrndr.math.fmaDot
@@ -127,7 +128,9 @@ internal class StrokeClip(val polygons: List<Expansion>, val fringes: List<Expan
 @JvmRecord
 internal data class ExpansionCommand(
     val vertexBuffer: VertexBuffer, val type: ExpansionType, val vertexOffset: Int, val vertexCount: Int,
-    val minX: Double, val minY: Double, val maxX: Double, val maxY: Double
+    val minX: Double, val minY: Double, val maxX: Double, val maxY: Double,
+    /** the triangles of the command in the index buffer of the draw, when [indexCount] is not 0 */
+    val indexOffset: Int = 0, val indexCount: Int = 0
 )
 
 /**
@@ -148,6 +151,18 @@ internal class ExpansionDrawer {
     private companion object {
         /** the stencil bit used to clip strokes, the lower bits count the stroke coverage */
         const val CLIP_BIT = 0x80
+
+        /** the indices of the small index buffers, for the triangles of a strip of a small vertex buffer */
+        const val FEW_INDICES = 4 * 128 * 3
+        const val MANY_INDICES = 6 * 1024 * 1024
+
+        /** fills of fewer indices are drawn without indices */
+        const val MIN_INDICES = 3 * 128
+
+        /**
+         * are fills drawn with indices? `-Dorg.openrndr.draw.indexed_fills=false` draws them without, as before
+         */
+        val indexedFills by lazy { indexWritesSupported && Platform.property("org.openrndr.draw.indexed_fills") != "false" }
 
         const val FILL = 1 shl 1
         const val FRINGE = 1 shl 2
@@ -188,6 +203,16 @@ internal class ExpansionDrawer {
         }
         return lastVertexBuffers
     }
+
+    /** the indices of the triangles of a draw, [indexCount] of them, and the buffer they are drawn from */
+    private var indices = IntArray(4096)
+    private var indexCount = 0
+    private var drawIndices: IndexBuffer? = null
+    private var indexCounter = 0
+    private val fewIndices by lazy {
+        List(DrawerConfiguration.vertexBufferMultiBufferCount) { indexBuffer(FEW_INDICES, IndexType.INT32) }
+    }
+    private val manyIndices by lazy { indexBuffer(MANY_INDICES, IndexType.INT32) }
 
     /** the triangles of the fill or fringe that [toCommand] writes */
     private var triangles = FloatArray(1024)
@@ -607,7 +632,8 @@ internal class ExpansionDrawer {
         writer: BufferWriter,
         expansion: Expansion,
         vertexOffset: Int,
-        stripsAsTriangles: Boolean
+        stripsAsTriangles: Boolean,
+        indexed: Boolean
     ): ExpansionCommand {
         if (expansion.vertexCount > 0) {
             val vertexSize = (expansion.bufferPosition - expansion.bufferStart) / expansion.vertexCount
@@ -617,6 +643,38 @@ internal class ExpansionDrawer {
                 }
 
                 val vertexCount = (expansion.vertexCount - 2) * 3
+                if (indexed) {
+                    // the vertices as they are, and three indices for every triangle of the fan or strip
+                    writer.positionElements = vertexOffset
+                    writer.write(expansion.fb, expansion.bufferStart, expansion.vertexCount * vertexSize)
+                    if (indices.size < indexCount + vertexCount) {
+                        indices = indices.copyOf(maxOf(indexCount + vertexCount, indices.size * 2))
+                    }
+                    val target = indices
+                    var position = indexCount
+                    if (expansion.type == ExpansionType.FILL) {
+                        for (i in 1 until expansion.vertexCount - 1) {
+                            target[position] = vertexOffset
+                            target[position + 1] = vertexOffset + i
+                            target[position + 2] = vertexOffset + i + 1
+                            position += 3
+                        }
+                    } else {
+                        for (i in 0 until expansion.vertexCount - 2) {
+                            val odd = i % 2
+                            target[position] = vertexOffset + i + odd
+                            target[position + 1] = vertexOffset + i + 1 - odd
+                            target[position + 2] = vertexOffset + i + 2
+                            position += 3
+                        }
+                    }
+                    val command = ExpansionCommand(
+                        vertices, expansion.type, vertexOffset, expansion.vertexCount,
+                        expansion.minx, expansion.miny, expansion.maxx, expansion.maxy, indexCount, vertexCount
+                    )
+                    indexCount = position
+                    return command
+                }
                 val command = ExpansionCommand(
                     vertices, expansion.type, vertexOffset, vertexCount,
                     expansion.minx, expansion.miny, expansion.maxx, expansion.maxy
@@ -699,9 +757,9 @@ internal class ExpansionDrawer {
     }
 
     /** the number of vertices the command of [expansion] takes in the vertex buffer */
-    private fun commandVertexCount(expansion: Expansion, stripsAsTriangles: Boolean = false): Int =
+    private fun commandVertexCount(expansion: Expansion, stripsAsTriangles: Boolean = false, indexed: Boolean = false): Int =
         if (expansion.type == ExpansionType.FILL || stripsAsTriangles) {
-            (expansion.vertexCount - 2).coerceAtLeast(0) * 3
+            if (indexed) (if (expansion.vertexCount < 3) 0 else expansion.vertexCount) else (expansion.vertexCount - 2).coerceAtLeast(0) * 3
         } else {
             stripVertexCount(expansion.vertexCount)
         }
@@ -722,22 +780,34 @@ internal class ExpansionDrawer {
             val command = commands[i]
             if (bit(command.type) and types == 0) continue
             val f = first
-            if (f != null && f.vertexBuffer === command.vertexBuffer && f.vertexOffset + count == command.vertexOffset) {
+            if (f != null && f.indexCount > 0 && command.indexCount > 0 && f.indexOffset + count == command.indexOffset) {
+                // triangles that follow each other in the index buffer
+                count += command.indexCount
+            } else if (f != null && f.indexCount == 0 && command.indexCount == 0 && f.vertexBuffer === command.vertexBuffer && f.vertexOffset + count == command.vertexOffset) {
                 count += command.vertexCount
             } else {
                 if (f != null) {
-                    Driver.instance.drawVertexBuffer(
-                        shader, listOfBuffer(f.vertexBuffer), primitive, f.vertexOffset, count, verticesPerPatch = 0
-                    )
+                    drawCommands(shader, f, count, primitive)
                 }
                 first = command
-                count = command.vertexCount
+                count = if (command.indexCount > 0) command.indexCount else command.vertexCount
             }
         }
         val f = first
         if (f != null) {
+            drawCommands(shader, f, count, primitive)
+        }
+    }
+
+    /** draws [count] vertices from [first], or [count] indices when it has indices */
+    private fun drawCommands(shader: Shader, first: ExpansionCommand, count: Int, primitive: DrawPrimitive) {
+        if (first.indexCount > 0) {
+            Driver.instance.drawIndexedVertexBuffer(
+                shader, drawIndices!!, listOfBuffer(first.vertexBuffer), primitive, first.indexOffset * 4, count
+            )
+        } else {
             Driver.instance.drawVertexBuffer(
-                shader, listOfBuffer(f.vertexBuffer), primitive, f.vertexOffset, count, verticesPerPatch = 0
+                shader, listOfBuffer(first.vertexBuffer), primitive, first.vertexOffset, count, verticesPerPatch = 0
             )
         }
     }
@@ -753,8 +823,11 @@ internal class ExpansionDrawer {
         vertices: VertexBuffer,
         expansions: List<Expansion>,
         stripsAsTriangles: Boolean = false,
-        moreExpansions: List<Expansion> = emptyList()
+        moreExpansions: List<Expansion> = emptyList(),
+        indexed: Boolean = false
     ): List<ExpansionCommand> {
+        indexCount = 0
+        drawIndices = null
         var vertexOffset = 0
         val commands = commandList
         commands.clear()
@@ -762,7 +835,7 @@ internal class ExpansionDrawer {
         for (list in 0 until 2) {
             val source = if (list == 0) expansions else moreExpansions
             for (i in source.indices) {
-                val command = toCommand(vertices, writer, source[i], vertexOffset, stripsAsTriangles)
+                val command = toCommand(vertices, writer, source[i], vertexOffset, stripsAsTriangles, indexed)
                 if (command.type != ExpansionType.SKIP) {
                     commands.add(command)
                     vertexOffset += command.vertexCount
@@ -770,7 +843,28 @@ internal class ExpansionDrawer {
             }
         }
         vertices.shadow.uploadElements(0, vertexOffset)
+        if (indexCount > 0) {
+            val buffer = if (indexCount <= FEW_INDICES) fewIndices[indexCounter++.mod(fewIndices.size)] else manyIndices
+            writeIndices(buffer, indices, indexCount)
+            drawIndices = buffer
+        }
         return commands
+    }
+
+    /**
+     * Are the triangles of [expansions] drawn with indices? The vertices of fans and strips are then written once
+     * instead of three times.
+     */
+    private fun indexable(expansions: List<Expansion>, stripsAsTriangles: Boolean): Boolean {
+        if (!indexedFills) return false
+        var count = 0
+        for (i in expansions.indices) {
+            val expansion = expansions[i]
+            if (expansion.type == ExpansionType.FILL || stripsAsTriangles) count += (expansion.vertexCount - 2).coerceAtLeast(0) * 3
+        }
+        // a small fill is not worth the write of an index buffer: on OpenGL single small fills took longer with one
+        if (count < MIN_INDICES) return false
+        return count <= MANY_INDICES
     }
 
     private var counter = 0
@@ -891,16 +985,18 @@ internal class ExpansionDrawer {
     ) {
         if (convex) {
             // convex fills are drawn with a single draw call, their fringes are written as triangles
+            val indexed = indexable(expansions, true)
             var vertexCount = 0
-            for (i in expansions.indices) vertexCount += commandVertexCount(expansions[i], stripsAsTriangles = true)
+            for (i in expansions.indices) vertexCount += commandVertexCount(expansions[i], stripsAsTriangles = true, indexed = indexed)
             renderConvexFillCommands(
-                drawContext, drawStyle, toCommands(vertices(vertexCount), expansions, stripsAsTriangles = true),
+                drawContext, drawStyle, toCommands(vertices(vertexCount), expansions, stripsAsTriangles = true, indexed = indexed),
                 fringeScale, bounds
             )
         } else {
+            val indexed = indexable(expansions, false)
             var vertexCount = 0
-            for (i in expansions.indices) vertexCount += commandVertexCount(expansions[i])
-            renderFillCommands(drawContext, drawStyle, toCommands(vertices(vertexCount), expansions), fringeScale, bounds)
+            for (i in expansions.indices) vertexCount += commandVertexCount(expansions[i], indexed = indexed)
+            renderFillCommands(drawContext, drawStyle, toCommands(vertices(vertexCount), expansions, indexed = indexed), fringeScale, bounds)
         }
     }
 
