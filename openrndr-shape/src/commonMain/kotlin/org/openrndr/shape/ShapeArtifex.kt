@@ -269,17 +269,19 @@ fun difference(from: List<Shape>, subtract: List<Shape>): List<Shape> {
 }
 
 /**
- * Applies a boolean difference operation iteratively between a [List] of [Shape]s and a two-dimensional [List] of [Shape]s.
+ * Applies a boolean difference operation between a [List] of [Shape]s and every element of a two-dimensional [List]
+ * of [Shape]s.
  *
- * [subtract] is traversed and a boolean [union] is applied between [from] and each element.
+ * The result is that of a boolean [difference] between [from] and each element of [subtract] in turn. The union of
+ * the elements is subtracted at once: every difference makes what is left more complex, subtracting many elements
+ * one after another takes many times as long.
  */
 @JvmName("differenceIterative")
 fun difference(from: List<Shape>, subtract: List<List<Shape>>): List<Shape> {
-    var left = from
-    for (subtractShapes in subtract) {
-        left = difference(left, subtractShapes)
+    if (subtract.isEmpty()) {
+        return from
     }
-    return left
+    return from.toRegion2().difference(unionInPairs(subtract.map { it.toRegion2() })).toShapes()
 }
 
 /**
@@ -344,7 +346,7 @@ fun union(from: Shape, add: Shape): Shape {
 @JvmName("unionOfAll")
 fun List<Shape>.union(): Shape {
     var first: Shape? = null
-    var regions = ArrayList<Region2>(size)
+    val regions = ArrayList<Region2>(size)
     for (shape in this) {
         if (shape.topology == ShapeTopology.CLOSED) {
             if (first == null) first = shape
@@ -354,14 +356,24 @@ fun List<Shape>.union(): Shape {
     if (regions.size < 2) {
         return first ?: Shape.EMPTY
     }
-    while (regions.size > 1) {
-        val joined = ArrayList<Region2>((regions.size + 1) / 2)
-        for (i in 0 until regions.size step 2) {
-            joined.add(if (i + 1 < regions.size) regions[i].union(regions[i + 1]) else regions[i])
+    return unionInPairs(regions).toShape()
+}
+
+/**
+ * The union of [regions], of which there is at least one: of pairs of them, of pairs of those unions, and so on. A
+ * union takes as long as its regions are complex, joining the regions one after another joins every region with the
+ * union of all regions before it.
+ */
+private fun unionInPairs(regions: List<Region2>): Region2 {
+    var level = regions
+    while (level.size > 1) {
+        val joined = ArrayList<Region2>((level.size + 1) / 2)
+        for (i in 0 until level.size step 2) {
+            joined.add(if (i + 1 < level.size) level[i].union(level[i + 1]) else level[i])
         }
-        regions = joined
+        level = joined
     }
-    return regions[0].toShape()
+    return level[0]
 }
 
 /**
@@ -386,17 +398,23 @@ fun union(from: List<Shape>, add: List<Shape>): List<Shape> {
 }
 
 /**
- * Applies a boolean org.openrndr.shape.union operation iteratively between a [List] of [Shape]s and a two-dimensional [List] of [Shape]s.
+ * Applies a boolean org.openrndr.shape.union operation between a [List] of [Shape]s and every element of a
+ * two-dimensional [List] of [Shape]s.
  *
- * [add] is traversed and a boolean [union] is applied between [from] and each element.
+ * The result is that of a boolean [union] between [from] and each element of [add] in turn. The unions are made in
+ * pairs, which takes a fraction of the time for many elements.
  */
 @JvmName("unionIterative")
 fun union(from: List<Shape>, add: List<List<Shape>>): List<Shape> {
-    var left = from
-    for (addShapes in add) {
-        left = union(left, addShapes)
+    if (add.isEmpty()) {
+        return from
     }
-    return left
+    val regions = ArrayList<Region2>(add.size + 1)
+    regions.add(from.toRegion2())
+    for (addShapes in add) {
+        regions.add(addShapes.toRegion2())
+    }
+    return unionInPairs(regions).toShapes()
 }
 
 fun List<Double>.merge(f: (Double, Double) -> Boolean): List<Double> {
