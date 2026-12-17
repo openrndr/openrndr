@@ -273,19 +273,40 @@ data class ShapeContour(
      *
      * @param distanceTolerance The square of the maximal distance of each point from curve.
      * @return A pair containing a list of points and a list of
-     * respective boolean values for each point, indicating if the point is on a [Segment2D] boundary or not.
+     * respective boolean values for each point, indicating if the point is on a [Segment2D] boundary or not. The
+     * lists are kept for the next call with the same tolerance, they must not be changed.
      */
     fun adaptivePositionsAndCorners(distanceTolerance: Double = 0.5): Pair<List<Vector2>, List<Boolean>> {
         if (empty) {
             return Pair(emptyList(), emptyList())
         }
+        val last = flattened
+        if (last != null && last.distanceTolerance == distanceTolerance) {
+            return last.positionsAndCorners
+        }
         val positions = ArrayList<Vector2>()
         val corners = ArrayList<Boolean>()
         flattenSegments(segments, distanceTolerance, positions, corners)
-        return Pair(positions, corners)
+        return Pair<List<Vector2>, List<Boolean>>(positions, corners).also {
+            flattened = Flattened(distanceTolerance, it)
+        }
     }
 
+    /**
+     * The last result of [adaptivePositionsAndCorners]: a contour that is drawn is drawn many times, mostly with the
+     * same tolerance, and flattening its curves takes longer than drawing them. The contour doesn't change, the
+     * result is shared by all that ask for it.
+     */
+    @Transient
+    private var flattened: Flattened? = null
+
+    private class Flattened(val distanceTolerance: Double, val positionsAndCorners: Pair<List<Vector2>, List<Boolean>>)
+
     override fun adaptivePositions(distanceTolerance: Double): List<Vector2> {
+        val last = flattened
+        if (last != null && last.distanceTolerance == distanceTolerance) {
+            return last.positionsAndCorners.first
+        }
         val positions = ArrayList<Vector2>()
         flattenSegments(segments, distanceTolerance, positions)
         return positions
