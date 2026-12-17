@@ -52,6 +52,15 @@ class TestVersionedBufferVulkan {
         write(Vector3(a, -1.0, 0.0)); write(Vector3(b, 1.0, 0.0)); write(Vector3(a, 1.0, 0.0))
     }
 
+    /** the vertices of [quad] as bytes */
+    private fun quadBytes(x0: Int, x1: Int): ByteBuffer {
+        val a = (x0 * 2.0 / size - 1.0).toFloat()
+        val b = (x1 * 2.0 / size - 1.0).toFloat()
+        val bytes = ByteBuffer.allocateDirect(6 * 12).order(java.nio.ByteOrder.nativeOrder())
+        for ((x, y) in listOf(a to -1f, b to -1f, b to 1f, a to -1f, b to 1f, a to 1f)) bytes.putFloat(x).putFloat(y).putFloat(0f)
+        return bytes.flip()
+    }
+
     private fun drawn(target: RenderTarget): List<Boolean> {
         val data = ByteBuffer.allocateDirect(size * size * 4)
         target.colorBuffer(0).read(data, ColorFormat.RGBa, ColorType.UINT8)
@@ -105,9 +114,67 @@ class TestVersionedBufferVulkan {
         val submission = driver.recorder.submission
         target.bind()
         driver.setState(DrawStyle())
+        // written and drawn at its end: the head of a buffer that is written at its start takes stream memory
+        val last = buffer.vertexCount - 6
+        for (column in 0 until 8) {
+            buffer.write(quadBytes(column * 4, column * 4 + 2), last * 12)
+            driver.drawVertexBuffer(shader, listOf(buffer), DrawPrimitive.TRIANGLES, last, 6)
+        }
+        target.unbind()
+        assertTrue(driver.recorder.submission > submission, "flushed")
+        assertEquals(List(size) { it % 4 < 2 }, drawn(target))
+    }
+
+    @Test
+    fun `large buffers that are rewritten from their start for each draw take stream memory for what is written`() {
+        val target = target()
+        // as the buffer for large shapes of the Drawer: 72 MB of which each draw writes and reads the first vertices
+        val buffer = vertexBuffer(vertexFormat { position(3) }, 6_000_000)
+        val submission = driver.recorder.submission
+        target.bind()
+        driver.setState(DrawStyle())
+        for (column in 0 until size step 2) {
+            buffer.put { quad(column, column + 1) }
+            driver.drawVertexBuffer(shader, listOf(buffer), DrawPrimitive.TRIANGLES, 0, 6)
+        }
+        target.unbind()
+        assertEquals(submission, driver.recorder.submission, "no flushes while drawing")
+        val memory = (buffer as VertexBufferVulkan).memory
+        assertEquals(size / 2 - 1, memory.moves)
+        assertEquals(0, memory.ownMoves, "no new memory of its own")
+        assertEquals(List(size) { it % 2 == 0 }, drawn(target))
+    }
+
+    @Test
+    fun `a draw that reads beyond the head that was written reads the rest from the copy on the CPU`() {
+        val target = target()
+        val buffer = vertexBuffer(vertexFormat { position(3) }, 6_000_000)
+        buffer.put { quad(0, 8); quad(24, 32) }
+        target.bind()
+        driver.setState(DrawStyle())
+        driver.drawVertexBuffer(shader, listOf(buffer), DrawPrimitive.TRIANGLES, 6, 6)
+        // only the first quad is rewritten, to stream memory for the first quad, the draw of both needs more of it
+        buffer.write(quadBytes(12, 20), 0)
+        driver.drawVertexBuffer(shader, listOf(buffer), DrawPrimitive.TRIANGLES, 0, 12)
+        target.unbind()
+        assertEquals(0, (buffer as VertexBufferVulkan).memory.ownMoves, "no new memory of its own")
+        assertEquals(List(size) { it in 12 until 20 || it >= 24 }, drawn(target))
+    }
+
+    @Test
+    fun `large buffers that draws read as a whole move within the budget`() {
+        val target = target()
+        val buffer = vertexBuffer(vertexFormat { position(3) }, 6_000_000)
+        val indices = indexBuffer(6, IndexType.INT16)
+        indices.write(ByteBuffer.allocateDirect(12).order(java.nio.ByteOrder.nativeOrder()).apply { repeat(6) { putShort(it.toShort()) } }.flip())
+        val submission = driver.recorder.submission
+        target.bind()
+        driver.setState(DrawStyle())
+        // indexed draws read all of the buffer, the head that the second write streamed doesn't serve them: after
+        // that the buffer moves as a whole when it is written, and flushes beyond the budget
         for (column in 0 until 8) {
             buffer.put { quad(column * 4, column * 4 + 2) }
-            driver.drawVertexBuffer(shader, listOf(buffer), DrawPrimitive.TRIANGLES, 0, 6)
+            driver.drawIndexedVertexBuffer(shader, indices, listOf(buffer), DrawPrimitive.TRIANGLES, 0, 6)
         }
         target.unbind()
         assertTrue(driver.recorder.submission > submission, "flushed")
