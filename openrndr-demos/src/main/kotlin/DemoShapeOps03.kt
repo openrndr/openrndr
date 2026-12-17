@@ -27,7 +27,7 @@ fun main() = application {
                         drawer.shape(
                             when (case) {
                                 0 -> circles.reduce { a, b -> a.intersection(b) }
-                                1 -> circles.reduce { a, b -> a.union(b) }
+                                1 -> circles.union()
                                 2 -> circles.reduce { a, b -> a.difference(b) }
                                 3 -> circles.reduce { a, b -> b.difference(a) }
                                 else -> error("no such case")
