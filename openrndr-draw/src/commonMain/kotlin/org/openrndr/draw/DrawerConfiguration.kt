@@ -27,6 +27,15 @@ object DrawerConfiguration {
 
 
     /**
+     * Should strokes of lines whose points are all corners be expanded by shaders, as 3D lines are, when the plane they
+     * are drawn in is mapped to the target by a uniform scale. Otherwise, and for all other strokes, the strokes are
+     * expanded on the CPU.
+     *
+     * This can be disabled by passing `-Dorg.openrndr.draw.shader_strokes=false` to the JVM
+     */
+    val shaderStrokes by lazy { Platform.property("org.openrndr.draw.shader_strokes") != "false" }
+
+    /**
      * Determines whether the application should wait for GPU rendering to finish on macOS.
      *
      * The value is determined based on the platform type and the optional property

@@ -29,7 +29,19 @@ uniform highp int u_meshLineCap;
 uniform highp int u_meshLineWidthMode;
 uniform highp float u_miterLimit;
 uniform highp float u_smooth;
-uniform highp float u_meshLineCoverageThreshold;"""
+uniform highp float u_meshLineCoverageThreshold;
+// not 0 for strokes in the plane z = 0 that is mapped to device pixels by a uniform scale: the device pixels of a unit
+// of the plane, negative when the map mirrors the plane. Shade styles then read what they read of strokes of the
+// expansion shaders: positions on the stroke instead of on its center line, bounds, and the length along the contour
+uniform highp float u_meshLinePlaneScale;"""
+
+/**
+ * the varyings of the attributes of the segments of mesh lines that fragment shaders don't read: the color and the
+ * positions on the segment are passed as the attributes of its corners, the number of varyings is limited
+ */
+private val meshLineSegmentVaryings = Regex("""^.*\bvi_(previous|position|end|next|width|texCoord0|color)\b.*\n?""", RegexOption.MULTILINE)
+
+private fun String.withoutMeshLineSegmentVaryings() = replace(meshLineSegmentVaryings, "")
 
 class ShaderGeneratorsGLCommon : ShaderGenerators {
     override fun vertexBufferFragmentShader(shadeStructure: ShadeStructure): String = """|
@@ -932,7 +944,7 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |uniform sampler2D image;
         |${shadeStructure.fragmentPreamble ?: ""}
         |${drawerUniforms()}
-        |${shadeStructure.varyingIn ?: ""}
+        |${shadeStructure.varyingIn?.withoutMeshLineSegmentVaryings() ?: ""}
         |$transformVaryingIn
         |in vec3 va_position;
         |in vec2 va_texCoord0;
@@ -949,8 +961,17 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |#ifndef OUTPUT_color
         |${if (!shadeStructure.suppressDefaultOutput) "out vec4 o_color;" else ""}
         |#endif
+        |uniform vec4 bounds;
+        |in float v_meshLineAlong;
         |   // the element is the strip or segment, as in the vertex shader
-        |   ${fragmentMainConstants(element = "int(vi_element + 0.5)")}
+        |   ${
+        fragmentMainConstants(
+            element = "int(vi_element + 0.5)",
+            boundsPosition = "(u_meshLinePlaneScale != 0.0 ? vec3(v_objectPosition.xy - bounds.xy, 0.0) / vec3(bounds.zw, 1.0) : vec3(0.0))",
+            boundsSize = "(u_meshLinePlaneScale != 0.0 ? vec3(bounds.zw, 0.0) : vec3(0.0))",
+            contourPosition = "(u_meshLinePlaneScale != 0.0 ? v_meshLineAlong : 0.0)"
+        )
+    }
         |
         |// the signed distance in pixels of x to the outline at the end j of the segment, outward points away from the
         |// segment and normal is the normal of the segment; returns false when the segment does not own x
@@ -1027,7 +1048,7 @@ ${shadeStructure.fragmentTransform?.prependIndent("        ") ?: ""}
         |${drawerUniforms()}
         |${shadeStructure.attributes ?: ""}
         |${shadeStructure.uniforms ?: ""}
-        |${shadeStructure.varyingOut ?: ""}
+        |${shadeStructure.varyingOut?.withoutMeshLineSegmentVaryings() ?: ""}
         |$transformVaryingOut
         |// a segment is an instance, its corners are the vertices: what shade styles read of the segment at a corner
         |out vec3 va_position;
@@ -1037,6 +1058,7 @@ ${shadeStructure.fragmentTransform?.prependIndent("        ") ?: ""}
         |${vertexMainConstants(element = "int(i_element)")}
         |${shadeStructure.vertexPreamble ?: ""}
         |flat out int v_instance;
+        |out float v_meshLineAlong;
         |$meshLineUniforms
         |flat out vec4 v_meshLineSegment;
         |flat out vec4 v_meshLineWidths;
@@ -1119,7 +1141,7 @@ ${shadeStructure.fragmentTransform?.prependIndent("        ") ?: ""}
         |   // the instances are the segments of the draw, not instances of it
         |   v_instance = 0;
         |   va_color = i_color;
-        |   ${shadeStructure.varyingBridge ?: ""}
+        |   ${shadeStructure.varyingBridge?.withoutMeshLineSegmentVaryings() ?: ""}
         |   $preVertexTransform
         |   vec3 x_normal = vec3(0.0, 0.0, 1.0);
         |   vec3 x_position = a_corner.x < 0.5 ? i_position : i_end;
@@ -1209,7 +1231,22 @@ ${shadeStructure.vertexTransform?.prependIndent("        ") ?: ""}
         |   va_position = mix(i_position, i_end, t);
         |   // the position on the segment before the model transform, also on the caps past its ends
         |   v_objectPosition = va_position;
-        |   va_texCoord0 = vec2(0.5 + 0.5 * a_corner.y * halfWidth / max(hwStart, hwEnd), mix(i_texCoord0.x, i_texCoord0.y, t));
+        |   float across = 0.5 * a_corner.y * halfWidth / max(hwStart, hwEnd);
+        |   v_meshLineAlong = mix(i_texCoord0.x, i_texCoord0.y, t);
+        |   va_texCoord0 = vec2(0.5 + across, v_meshLineAlong);
+        |   if (u_meshLinePlaneScale != 0.0) {
+        |       // the position of the corner in the plane: the normal of the segment in the plane maps to its normal in
+        |       // pixels, or to the opposite of it when the map mirrors
+        |       vec2 planeDirection = i_end.xy - i_position.xy;
+        |       float planeLength = length(planeDirection);
+        |       vec2 planeNormal = planeLength > 0.0 ? vec2(-planeDirection.y, planeDirection.x) / planeLength : vec2(0.0);
+        |       va_position.xy += planeNormal * (a_corner.y * halfWidth / u_meshLinePlaneScale);
+        |       v_objectPosition = va_position;
+        |       // across the stroke from its left to its right, as the strokes of the expansion shaders: 0 and 1 lie half
+        |       // a pixel outside of the stroke
+        |       float planeAcross = 0.5 * a_corner.y * halfWidth / (max(hwStart, hwEnd) + 0.5);
+        |       va_texCoord0 = vec2(0.5 + planeAcross * sign(u_meshLinePlaneScale), 1.0);
+        |   }
         |}
         """.trimMargin()
 

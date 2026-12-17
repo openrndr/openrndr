@@ -81,7 +81,7 @@ class Drawer(val driver: Driver) {
     private var imageDrawer = ImageDrawer()
     private var fastLineDrawer = PerformanceLineDrawer()
     private val meshLineDrawer by lazy { MeshLineDrawer() }
-    private var qualityLineDrawer = QualityLineDrawer()
+    private var qualityLineDrawer = QualityLineDrawer { meshLineDrawer }
     private var qualityPolygonDrawer = QualityPolygonDrawer()
 
     val fontImageMapDrawer = FontImageMapDrawer()

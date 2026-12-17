@@ -2,23 +2,50 @@ package org.openrndr.internal
 
 import org.openrndr.draw.DrawContext
 import org.openrndr.draw.DrawStyle
+import org.openrndr.draw.DrawerConfiguration
 import org.openrndr.draw.StrokeAlignment
 import org.openrndr.math.Vector2
 import org.openrndr.math.Vector4
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * A utility class for rendering high-quality line drawings, supporting customizable
  * stroke styles, smooth rendering, and various line configurations including strips
  * and loops.
+ *
+ * Strokes are expanded on the CPU and drawn by the [ExpansionDrawer]. Strokes that the [MeshLineDrawer] draws the
+ * same are drawn by it, when [meshLineDrawer] gives one, see [shaderStrokeScale]: it expands them in shaders, which
+ * takes a fraction of the time for lines of many points.
  */
-class QualityLineDrawer {
+class QualityLineDrawer(private val meshLineDrawer: (() -> MeshLineDrawer)? = null) {
     private val expansionDrawer = ExpansionDrawer()
     private val scratch = ExpansionScratch()
     private val devicePixels = DevicePixelMapCache()
 
     /** the expansions of a draw */
     private val expansions = ArrayList<Expansion>()
+
+    /**
+     * The scale of the plane z = 0 in device pixels when the [MeshLineDrawer] draws strokes like the [ExpansionDrawer]
+     * does, 0 otherwise. It does when all points are [corners], the joins of other points are always mitered, and when
+     * the map of the plane to device pixels is a uniform scale: it expands strokes in device pixels, strokes that are
+     * expanded in the plane are as wide in all directions only then. The scale is negative when the map mirrors.
+     */
+    private fun shaderStrokeScale(drawContext: DrawContext, corners: List<List<Boolean>>?): Double {
+        if (meshLineDrawer == null || !DrawerConfiguration.shaderStrokes) return 0.0
+        if (corners != null && corners !is AllTrueLists) {
+            for (i in corners.indices) if (corners[i] !is AllTrue) return 0.0
+        }
+        val map = devicePixels.of(drawContext) ?: return 0.0
+        // the columns of the map are as long as each other and perpendicular
+        val x2 = map[0] * map[0] + map[2] * map[2]
+        val y2 = map[1] * map[1] + map[3] * map[3]
+        val dot = map[0] * map[1] + map[2] * map[3]
+        if (abs(x2 - y2) > 1E-6 * x2 || abs(dot) > 1E-6 * x2) return 0.0
+        val scale = sqrt(x2)
+        return if (map[0] * map[3] - map[1] * map[2] < 0.0) -scale else scale
+    }
 
     /**
      * Draws a series of connected line strips with the specified drawing context and style.
@@ -44,6 +71,11 @@ class QualityLineDrawer {
                        bounds: Vector4 = expansionBounds(strips)) {
         val fw = strokeFringe(drawContext, drawStyle, fringeWidth)
         if (drawStyle.stroke != null && drawStyle.strokeWeight > 0.0) {
+            val planeScale = shaderStrokeScale(drawContext, corners)
+            if (planeScale != 0.0) {
+                meshLineDrawer!!().drawStrokes(drawContext, drawStyle, strips, false, null, planeScale, bounds)
+                return
+            }
             scratch.reset()
             expansions.clear()
             for (index in strips.indices) {
@@ -80,6 +112,7 @@ class QualityLineDrawer {
         val segmentCount = points.size / 2
         val fw = strokeFringe(drawContext, drawStyle, fringeWidth)
         if (drawStyle.stroke != null && drawStyle.strokeWeight > 0.0) {
+            val planeScale = shaderStrokeScale(drawContext, null)
             scratch.reset()
             expansions.clear()
             var minX = Double.POSITIVE_INFINITY
@@ -97,11 +130,16 @@ class QualityLineDrawer {
                     if (p.y < minY) minY = p.y
                     if (p.y > maxY) maxY = p.y
                 }
+                if (planeScale != 0.0) continue
                 val path = Path.fromSegment(start, end, scratch)
                 val weight = weights?.get(index) ?: drawStyle.strokeWeight
                 expansions.add(path.expandStroke(fw, weight / 2.0, drawStyle.lineCap, drawStyle.lineJoin, drawStyle.miterLimit))
             }
             val bounds = if (minX > maxX) Vector4.ZERO else Vector4(minX, minY, maxX - minX, maxY - minY)
+            if (planeScale != 0.0) {
+                meshLineDrawer!!().drawStrokeSegments(drawContext, drawStyle, points, weights, planeScale, bounds)
+                return
+            }
             // a single straight segment cannot overlap itself
             val singlePass = weights == null && segmentCount == 1
             expansionDrawer.renderStrokes(drawContext, drawStyle, expansions, fw, bounds, singlePass = singlePass)
@@ -131,6 +169,11 @@ class QualityLineDrawer {
                        fringeWidth: Double) {
         val fw = strokeFringe(drawContext, drawStyle, fringeWidth)
         if (drawStyle.stroke != null && drawStyle.strokeWeight > 0.0) {
+            val planeScale = shaderStrokeScale(drawContext, corners)
+            if (planeScale != 0.0) {
+                meshLineDrawer!!().drawStrokes(drawContext, drawStyle, strips, false, weights, planeScale, expansionBounds(strips))
+                return
+            }
             scratch.reset()
             expansions.clear()
             for (index in strips.indices) {
@@ -170,6 +213,12 @@ class QualityLineDrawer {
                       bounds: Vector4? = null) {
         val effectiveFringeWidth = strokeFringe(drawContext, drawStyle, fringeWidth)
         if (drawStyle.stroke != null && drawStyle.strokeWeight > 0) {
+            // strokes that are not centered are clipped by their loops
+            val planeScale = if (drawStyle.strokeAlignment == StrokeAlignment.CENTER) shaderStrokeScale(drawContext, corners) else 0.0
+            if (planeScale != 0.0) {
+                meshLineDrawer!!().drawStrokes(drawContext, drawStyle, strips, true, null, planeScale, bounds ?: expansionBounds(strips))
+                return
+            }
             if (!asShape && strips.size > 1 && drawStyle.strokeAlignment != StrokeAlignment.CENTER) {
                 // independent loops are clipped independently
                 for (index in strips.indices) {
@@ -271,6 +320,11 @@ class QualityLineDrawer {
                       weights: List<Double>, fringeWidth: Double = 1.0) {
         val fw = strokeFringe(drawContext, drawStyle, fringeWidth)
         if (drawStyle.stroke != null && drawStyle.strokeWeight > 0.0) {
+            val planeScale = if (drawStyle.strokeAlignment == StrokeAlignment.CENTER) shaderStrokeScale(drawContext, corners) else 0.0
+            if (planeScale != 0.0) {
+                meshLineDrawer!!().drawStrokes(drawContext, drawStyle, strips, true, weights, planeScale, expansionBounds(strips))
+                return
+            }
             // independent loops are clipped independently
             val groups = if (drawStyle.strokeAlignment == StrokeAlignment.CENTER) listOf(strips.indices.toList()) else strips.indices.map { listOf(it) }
             for (group in groups) {
