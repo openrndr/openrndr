@@ -1,7 +1,5 @@
 import org.openrndr.application
 import org.openrndr.draw.*
-import org.openrndr.internal.Driver
-import org.openrndr.internal.gl3.DriverGL3
 import org.openrndr.math.IntVector3
 import org.openrndr.math.Vector2
 import org.openrndr.math.Vector3
