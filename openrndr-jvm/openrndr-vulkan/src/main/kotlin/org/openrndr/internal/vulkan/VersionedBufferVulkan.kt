@@ -22,8 +22,10 @@ class BufferBinding(val buffer: Long, val offset: Long)
  * is recorded, [CommandRecorderVulkan.stream], which costs no allocation. It holds the contents for that submission
  * only, the next draw in a later submission takes the buffer's own memory again, or another region when the GPU still
  * reads its own memory. The own memory is out of date while the contents are elsewhere, it is filled again when the
- * GPU no longer reads it. Larger buffers move to new memory of their own,
- * [CommandRecorderVulkan.retire] limits how much unfinished submissions may hold on to, a write beyond that flushes.
+ * GPU no longer reads it. Larger buffers take stream memory for their head only, from their start to the end of what
+ * is written or drawn, when that is small enough: the Drawer writes large buffers from their start and draws what it
+ * wrote. Otherwise they move to new memory of their own, [CommandRecorderVulkan.retire] limits how much unfinished
+ * submissions may hold on to, a write beyond that flushes.
  *
  * The mirror is made at the first write, buffers that are never written, like the large buffers of the Drawer that
  * only large shapes need, take no memory on the CPU. It is allocated outside of the Java heap and freed when the
@@ -54,7 +56,10 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     /** was the buffer written elsewhere while [own] was in use? Then [ownValid] is out of date */
     private var ownStale = false
 
-    /** the region of stream memory that holds the contents for the submission that is recorded */
+    /**
+     * the region of stream memory that holds the contents for the submission that is recorded, from the start of the
+     * buffer: all of them, or their head when the region is smaller than the buffer
+     */
     private var stream: CommandRecorderVulkan.StreamRegion? = null
     private val streamValid = ByteRanges()
 
@@ -96,6 +101,21 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
     var moves = 0
         private set
 
+    /** how often the buffer was given new memory of its own, or flushed to keep it, for tests */
+    var ownMoves = 0
+        private set
+
+    /**
+     * did a draw read more beyond the head that was streamed than stream memory holds? Draws with indices or commands
+     * read all of a buffer. Its head is not streamed again: every such draw would move it to new memory, which can't
+     * flush while a draw is recorded
+     */
+    private var readBeyondHead = false
+
+    /** stream memory for the contents, or for their head until [end] when all of them don't fit */
+    private fun streamUntil(end: Long): CommandRecorderVulkan.StreamRegion? =
+        recorder.stream(size) ?: if (!readBeyondHead && end in 1 until size) recorder.stream(end) else null
+
     private fun allocate() = VulkanBuffer(driver.device, size, usage, HostAccess.SEQUENTIAL_WRITE)
 
     private val ownInUse: Boolean get() = ownUsedIn > recorder.completed
@@ -117,7 +137,7 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
         val end = start + length
 
         val active = activeStream
-        if (active != null && !streamUsed) {
+        if (active != null && !streamUsed && end <= active.size) {
             copy(active, streamValid, start, end)
             return
         }
@@ -131,7 +151,7 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
             return
         }
         moves++
-        val region = recorder.stream(size)
+        val region = streamUntil(end)
         if (region != null) {
             stream = region
             streamValid.clear()
@@ -150,6 +170,7 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
      * flushes and keeps the memory, unless [mayFlush] is false, while a draw is recorded, then it goes over the budget.
      */
     private fun moveOwn(mayFlush: Boolean = true) {
+        ownMoves++
         if (recorder.retire(size, force = !mayFlush)) {
             val retired = own
             own = free.removeFirstOrNull() ?: allocate()
@@ -187,7 +208,10 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
             ownUsedIn = recorder.submission
             return BufferBinding(own.buffer, 0)
         }
-        activeStream?.let { region ->
+        // a region that holds the head of the contents only serves draws within it
+        val active = activeStream
+        val beyondHead = active != null && e > active.size
+        active?.takeIf { e <= it.size }?.let { region ->
             fill(region, streamValid, s, e)
             streamUsed = true
             return BufferBinding(region.buffer.buffer, region.offset)
@@ -196,7 +220,7 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
         if (ownStale) {
             if (ownInUse) {
                 // the own memory is out of date and the GPU still reads it, the contents go elsewhere again
-                val region = recorder.stream(size)
+                val region = streamUntil(e)
                 if (region != null) {
                     stream = region
                     streamValid.clear()
@@ -204,6 +228,7 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
                     streamUsed = true
                     return BufferBinding(region.buffer.buffer, region.offset)
                 }
+                if (beyondHead) readBeyondHead = true
                 moveOwn(mayFlush = false)
             } else {
                 ownValid.clear()
