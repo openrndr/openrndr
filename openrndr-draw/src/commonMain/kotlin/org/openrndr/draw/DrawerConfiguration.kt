@@ -31,9 +31,16 @@ object DrawerConfiguration {
      * are drawn in is mapped to the target by a uniform scale. Otherwise, and for all other strokes, the strokes are
      * expanded on the CPU.
      *
-     * This can be disabled by passing `-Dorg.openrndr.draw.shader_strokes=false` to the JVM
+     * This can be disabled by passing `-Dorg.openrndr.draw.shader_strokes=false` to the JVM, and set while a program
+     * runs.
      */
-    val shaderStrokes by lazy { Platform.property("org.openrndr.draw.shader_strokes") != "false" }
+    var shaderStrokes: Boolean
+        get() = shaderStrokesSet ?: shaderStrokesDefault
+        set(value) {
+            shaderStrokesSet = value
+        }
+    private val shaderStrokesDefault by lazy { Platform.property("org.openrndr.draw.shader_strokes") != "false" }
+    private var shaderStrokesSet: Boolean? = null
 
     /**
      * Determines whether the application should wait for GPU rendering to finish on macOS.
