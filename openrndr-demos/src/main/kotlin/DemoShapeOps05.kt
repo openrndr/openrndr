@@ -13,6 +13,9 @@ import kotlin.math.cos
  * A demonstration of complex shape unions.
  * This demonstrates perfect clipping for line based shapes
  *
+ * The union of the list of 324 shapes joins them in pairs: joining them one after another with `reduce` takes 17
+ * times as long.
+ *
  * The times of a frame, of making the union and of drawing it are shown, averaged over the last 60 frames.
  */
 
@@ -54,7 +57,9 @@ fun main() = application {
                 }
             }.flatten()
             val unionStart = System.nanoTime()
-            val result = circles.reduce { a, b -> a.union(b) }
+            // the union of the list joins the shapes in pairs, a reduce would join every shape with the union of all
+            // shapes before it
+            val result = circles.union()
             unionTimes.record(System.nanoTime() - unionStart)
 
             drawer.fill = ColorRGBa.BLACK
