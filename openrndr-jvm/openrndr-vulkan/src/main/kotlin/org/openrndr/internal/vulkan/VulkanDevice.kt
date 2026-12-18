@@ -680,20 +680,24 @@ private fun availableLayers(stack: MemoryStack): Set<String> {
     return layers.map { it.layerNameString() }.toSet()
 }
 
+// The extension properties are allocated on the heap: drivers report hundreds of extensions of 260 bytes each, more
+// than fits on LWJGL's default 64 KiB MemoryStack.
 private fun availableInstanceExtensions(stack: MemoryStack): Set<String> {
     val count = stack.mallocInt(1)
     vkEnumerateInstanceExtensionProperties(null as String?, count, null)
-    val extensions = VkExtensionProperties.malloc(count.get(0), stack)
-    vkEnumerateInstanceExtensionProperties(null as String?, count, extensions)
-    return extensions.map { it.extensionNameString() }.toSet()
+    return VkExtensionProperties.malloc(count.get(0)).use { extensions ->
+        vkEnumerateInstanceExtensionProperties(null as String?, count, extensions)
+        extensions.take(count.get(0)).map { it.extensionNameString() }.toSet()
+    }
 }
 
 private fun availableDeviceExtensions(stack: MemoryStack, physicalDevice: VkPhysicalDevice): Set<String> {
     val count = stack.mallocInt(1)
     vkEnumerateDeviceExtensionProperties(physicalDevice, null as String?, count, null)
-    val extensions = VkExtensionProperties.malloc(count.get(0), stack)
-    vkEnumerateDeviceExtensionProperties(physicalDevice, null as String?, count, extensions)
-    return extensions.map { it.extensionNameString() }.toSet()
+    return VkExtensionProperties.malloc(count.get(0)).use { extensions ->
+        vkEnumerateDeviceExtensionProperties(physicalDevice, null as String?, count, extensions)
+        extensions.take(count.get(0)).map { it.extensionNameString() }.toSet()
+    }
 }
 
 private fun MemoryStack.utf8List(strings: Collection<String>): PointerBuffer? {
