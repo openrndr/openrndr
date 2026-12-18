@@ -105,7 +105,12 @@ class VulkanImage(
     val layers: Int = 1,
     val depth: Int = 1,
     /** a `VK_SAMPLE_COUNT_*_BIT` */
-    val samples: Int = VK_SAMPLE_COUNT_1_BIT
+    val samples: Int = VK_SAMPLE_COUNT_1_BIT,
+    /**
+     * an image that was made, and whose memory was allocated, outside of VMA, such as one of imported memory. The
+     * [VulkanImage] owns it and destroys it when it is closed. [usage] is then not used, null to make an image.
+     */
+    private val imported: ImportedImage? = null
 ) : AutoCloseable {
     val image: Long
     val view: Long
@@ -130,7 +135,10 @@ class VulkanImage(
     var pendingClear: (() -> Unit)? = null
 
     init {
-        stackPush().use { stack ->
+        if (imported != null) {
+            image = imported.image
+            allocation = VK_NULL_HANDLE
+        } else stackPush().use { stack ->
             val flags = when (kind) {
                 ImageKind.CUBE, ImageKind.CUBE_ARRAY -> VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT
                 // the slices of 3D images are seen as layers of 2D images to draw to them
@@ -294,6 +302,17 @@ class VulkanImage(
         views.forEach { vkDestroyImageView(device.device, it, null) }
         views.clear()
         subresourceViews.clear()
-        vmaDestroyImage(device.allocator, image, allocation)
+        if (imported != null) {
+            if (imported.owned) vkDestroyImage(device.device, image, null)
+            if (imported.memory != VK_NULL_HANDLE) vkFreeMemory(device.device, imported.memory, null)
+        } else {
+            vmaDestroyImage(device.allocator, image, allocation)
+        }
     }
 }
+
+/**
+ * An image made outside of VMA for a [VulkanImage]: one of imported memory, which the [VulkanImage] destroys and whose
+ * [memory] it frees, or one that someone else owns, of which only the views are destroyed when [owned] is false
+ */
+class ImportedImage(val image: Long, val memory: Long = VK_NULL_HANDLE, val owned: Boolean = true)

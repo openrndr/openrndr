@@ -40,7 +40,8 @@ private val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
  * deprecated. Vector font maps throw, as they do with the OpenGL driver. Draw threads and resource threads run their
  * work on the main thread, between frames: the driver records all work on one thread.
  */
-class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputePipelineExecutor, DrawPipelineExecutor, AutoCloseable {
+class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputePipelineExecutor, DrawPipelineExecutor,
+    DmaBufImporterFactory, VulkanImageImporterFactory, AutoCloseable {
     val compiler = ShaderCompilerVulkan()
     val recorder = CommandRecorderVulkan(device)
     val pipelines = PipelineCacheVulkan(device)
@@ -295,6 +296,10 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         ResourceThreadVulkan(this, f)
 
     override fun createDrawThread(session: Session?): DrawThread = DrawThreadVulkan(this)
+
+    override fun createDmaBufImporter(): DmaBufImporter? = DmaBufImporterVulkan.createOrNull(this)
+
+    override fun createVulkanImageImporter(): VulkanImageImporter = VulkanImageImporterVulkan(this)
 
     /** the work other threads left for the main thread, see [runOnMainThread] */
     private val mainThreadWork = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()

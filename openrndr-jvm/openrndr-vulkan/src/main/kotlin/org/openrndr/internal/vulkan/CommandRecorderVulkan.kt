@@ -380,9 +380,71 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         }
     }
 
+    /** a semaphore a submission waits for in the stages of [stage] or signals, with the [value] of timeline semaphores */
+    private class SemaphoreOperation(val semaphore: Long, val value: Long, val stage: Int)
+
+    /** the timeline semaphores the next submission waits for, before the work recorded after they were asked for */
+    private val pendingWaits = mutableListOf<SemaphoreOperation>()
+
+    /** the timeline semaphores the next submission that ends a slot signals, after the work recorded so far */
+    private val pendingSignals = mutableListOf<SemaphoreOperation>()
+
+    /**
+     * Makes the work recorded from now on wait in the stages of [stage] until the timeline semaphore [semaphore] has
+     * reached [value]: the next submission, which holds that work, waits for it
+     */
+    fun waitFor(semaphore: Long, value: Long, stage: Int = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT) {
+        if (!recording) begin()
+        pendingWaits += SemaphoreOperation(semaphore, value, stage)
+    }
+
+    /** signals the timeline semaphore [semaphore] with [value] once the GPU has finished the work recorded so far */
+    fun signal(semaphore: Long, value: Long) {
+        if (!recording) begin()
+        pendingSignals += SemaphoreOperation(semaphore, value, 0)
+    }
+
+    /**
+     * Submits [commandBuffer] to the queue with [fence], waiting for and signalling the binary semaphores [waits]
+     * and [signals] and the timeline semaphores that are pending, the signals only when [signalTimelines] is true
+     */
+    private fun queueSubmit(
+        commandBuffer: VkCommandBuffer,
+        fence: Long,
+        waits: List<SemaphoreOperation>,
+        signals: List<SemaphoreOperation>,
+        signalTimelines: Boolean
+    ) = stackPush().use { stack ->
+        val allWaits = waits + pendingWaits
+        val allSignals = signals + if (signalTimelines) pendingSignals else emptyList()
+        pendingWaits.clear()
+        if (signalTimelines) pendingSignals.clear()
+        val submitInfo = VkSubmitInfo.calloc(stack)
+            .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
+            .pCommandBuffers(stack.pointers(commandBuffer))
+        if (allWaits.isNotEmpty()) {
+            submitInfo.waitSemaphoreCount(allWaits.size)
+                .pWaitSemaphores(stack.longs(*allWaits.map { it.semaphore }.toLongArray()))
+                .pWaitDstStageMask(stack.ints(*allWaits.map { it.stage }.toIntArray()))
+        }
+        if (allSignals.isNotEmpty()) {
+            submitInfo.pSignalSemaphores(stack.longs(*allSignals.map { it.semaphore }.toLongArray()))
+        }
+        // the values of binary semaphores are ignored
+        if (allWaits.size > waits.size || allSignals.size > signals.size) {
+            val timeline = VkTimelineSemaphoreSubmitInfo.calloc(stack)
+                .sType(VK12.VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO)
+                .pWaitSemaphoreValues(stack.longs(*allWaits.map { it.value }.toLongArray()))
+                .pSignalSemaphoreValues(stack.longs(*allSignals.map { it.value }.toLongArray()))
+            submitInfo.pNext(timeline.address())
+        }
+        device.withQueue { check(vkQueueSubmit(device.queue, submitInfo, fence), "vkQueueSubmit") }
+    }
+
     /**
      * Submits the recorded work without waiting for it. The submission waits for [waitSemaphore] in the stages of
-     * [waitStage] and signals [signalSemaphore] when it is done, when they are given.
+     * [waitStage] and signals [signalSemaphore] when it is done, when they are given, and the timeline semaphores asked
+     * for with [waitFor] and [signal].
      */
     fun submit(waitSemaphore: Long = VK_NULL_HANDLE, waitStage: Int = 0, signalSemaphore: Long = VK_NULL_HANDLE) {
         if (!recording) {
@@ -396,18 +458,12 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         slot.uniforms.flush()
         slot.indices.flush()
         slot.stream.flush()
-        stackPush().use { stack ->
-            val submitInfo = VkSubmitInfo.calloc(stack)
-                .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
-                .pCommandBuffers(stack.pointers(slot.commandBuffer))
-            if (waitSemaphore != VK_NULL_HANDLE) {
-                submitInfo.waitSemaphoreCount(1).pWaitSemaphores(stack.longs(waitSemaphore)).pWaitDstStageMask(stack.ints(waitStage))
-            }
-            if (signalSemaphore != VK_NULL_HANDLE) {
-                submitInfo.pSignalSemaphores(stack.longs(signalSemaphore))
-            }
-            check(vkQueueSubmit(device.queue, submitInfo, slot.fence), "vkQueueSubmit")
-        }
+        queueSubmit(
+            slot.commandBuffer, slot.fence,
+            if (waitSemaphore != VK_NULL_HANDLE) listOf(SemaphoreOperation(waitSemaphore, 0, waitStage)) else emptyList(),
+            if (signalSemaphore != VK_NULL_HANDLE) listOf(SemaphoreOperation(signalSemaphore, 0, 0)) else emptyList(),
+            signalTimelines = true
+        )
         slot.pending = submission
         submission++
         setsEpoch++
@@ -426,19 +482,27 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         slot.uniforms.flush()
         slot.indices.flush()
         slot.stream.flush()
-        stackPush().use { stack ->
-            val submitInfo = VkSubmitInfo.calloc(stack)
-                .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
-                .pCommandBuffers(stack.pointers(slot.commandBuffer))
-            // submissions finish in order, the fence of the last part tells when all parts are finished
-            check(vkQueueSubmit(device.queue, submitInfo, VK_NULL_HANDLE), "vkQueueSubmit")
-        }
+        // submissions finish in order, the fence of the last part tells when all parts are finished; the part waits
+        // for what the work in it waits for, the last part signals
+        queueSubmit(slot.commandBuffer, VK_NULL_HANDLE, emptyList(), emptyList(), signalTimelines = false)
         slot.part++
         stackPush().use { stack ->
             val beginInfo = VkCommandBufferBeginInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
                 .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)
             check(vkBeginCommandBuffer(slot.commandBuffer, beginInfo), "vkBeginCommandBuffer")
+        }
+    }
+
+    /**
+     * Completes the submissions the GPU has finished, without waiting: their [afterCompletion] functions run now instead
+     * of when their slots are used again
+     */
+    fun collectCompleted() {
+        for (slot in slots.filter { it.pending != -1L }.sortedBy { it.pending }) {
+            // submissions finish in order, the first that isn't finished holds back the ones after it
+            if (vkGetFenceStatus(device.device, slot.fence) != VK_SUCCESS) return
+            slot.complete()
         }
     }
 

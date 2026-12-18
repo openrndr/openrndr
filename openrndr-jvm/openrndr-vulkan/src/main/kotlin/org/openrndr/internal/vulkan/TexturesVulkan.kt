@@ -31,7 +31,12 @@ class ColorBufferVulkan(
     override val type: ColorType,
     override val levels: Int,
     override val multisample: BufferMultisample,
-    override val session: Session?
+    override val session: Session?,
+    /**
+     * the image of a color buffer that shows an image made elsewhere, such as a video frame that was imported without
+     * copying it; null to make an image. Such color buffers are sampled and copied from, not drawn to or written.
+     */
+    private val importedImage: VulkanImage? = null
 ) : ColorBuffer(), SampledTexture {
     init {
         require(levels >= 1) { "color buffers have at least one level, $levels were asked for" }
@@ -48,7 +53,8 @@ class ColorBufferVulkan(
      * can shaders read and write the color buffer as an image? Not every format can, sRGB formats can't, multisampled
      * color buffers can't
      */
-    val storage: Boolean = !multisampled && !type.compressed && driver.device.supportsStorageImage(colorFormat(format, type))
+    val storage: Boolean = importedImage == null && !multisampled && !type.compressed &&
+            driver.device.supportsStorageImage(colorFormat(format, type))
 
     /** compressed color buffers are written and sampled, not drawn to */
     private val compressed = type.compressed
@@ -62,17 +68,23 @@ class ColorBufferVulkan(
         samples = samples
     )
 
-    private val onDemand = StorageOnDemandImage(driver) { makeImage(it) }
+    private val onDemand = if (importedImage == null) StorageOnDemandImage(driver) { makeImage(it) } else null
 
     /**
      * The image of the color buffer. It is made without storage usage and replaced by one with it when the color buffer
      * is first bound as an image, see [StorageOnDemandImage]
      */
-    override val image: VulkanImage get() = onDemand.image
+    override val image: VulkanImage get() = importedImage ?: onDemand!!.image
 
-    override fun attachedTo(target: RenderTargetVulkan) = onDemand.attachedTo(target)
+    override fun attachedTo(target: RenderTargetVulkan) {
+        require(onDemand != null) { "color buffers of imported images can't be drawn to" }
+        onDemand.attachedTo(target)
+    }
 
-    override fun useAsStorageImage() = onDemand.useAsStorageImage()
+    override fun useAsStorageImage() {
+        require(onDemand != null) { "color buffers of imported images can't be bound as images" }
+        onDemand.useAsStorageImage()
+    }
 
     /** the format the pixels are stored in, three components are stored as four */
     private val stored = storedFormat(format, type)

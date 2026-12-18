@@ -67,7 +67,9 @@ internal class Decoder(
             context: AVFormatContext,
             useVideo: Boolean,
             useAudio: Boolean,
-            outputHardwareFrames: Boolean = false
+            outputHardwareFrames: Boolean = false,
+            /** the Vulkan device of the driver, preferred over other devices for the codecs it decodes */
+            vulkanDevice: VulkanDecodeDevice? = null
         ): Pair<Decoder, CodecInfo> {
             val videoStreamIndex =
                 av_find_best_stream(context, AVMEDIA_TYPE_VIDEO, -1, -1, null as AVCodec?, 0)
@@ -83,7 +85,15 @@ internal class Decoder(
 
             var hwType = AV_HWDEVICE_TYPE_NONE
             var hwDeviceContext: AVBufferRef? = null
-            if (configuration.useHardwareDecoding && videoStream != null) {
+            val videoCodec = videoStream?.let { avcodec_find_decoder(it.codecpar().codec_id()) }
+            if (configuration.useHardwareDecoding && vulkanDevice != null && videoCodec != null && !videoCodec.isNull &&
+                vulkanDevice.decodes(videoCodec)
+            ) {
+                // decodes on the device the driver draws with, the frames don't have to be copied to be drawn
+                logger.debug { "decoding ${videoCodec.name().string} with the Vulkan device of the driver" }
+                hwType = AV_HWDEVICE_TYPE_VULKAN
+                hwDeviceContext = av_buffer_ref(vulkanDevice.deviceRef)
+            } else if (configuration.useHardwareDecoding && videoStream != null) {
                 val preferredHW = when (Platform.type) {
                     PlatformType.WINDOWS -> arrayListOf(
                         AV_HWDEVICE_TYPE_D3D11VA,
@@ -122,9 +132,10 @@ internal class Decoder(
                 }
             }
 
-            // only VideoToolbox, D3D11VA and VAAPI frames can stay on the GPU
+            // only VideoToolbox, D3D11VA, VAAPI and Vulkan frames can stay on the GPU
             val keepFramesOnGpu = outputHardwareFrames && (hwType == AV_HWDEVICE_TYPE_VIDEOTOOLBOX ||
-                    hwType == AV_HWDEVICE_TYPE_D3D11VA || hwType == AV_HWDEVICE_TYPE_VAAPI)
+                    hwType == AV_HWDEVICE_TYPE_D3D11VA || hwType == AV_HWDEVICE_TYPE_VAAPI ||
+                    hwType == AV_HWDEVICE_TYPE_VULKAN)
 
             // the hardware device has to be set before the codec is opened
             val videoContext = videoStream?.openCodec { context ->
