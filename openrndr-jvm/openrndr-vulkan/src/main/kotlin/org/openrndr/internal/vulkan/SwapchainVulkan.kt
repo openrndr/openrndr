@@ -85,7 +85,7 @@ class SwapchainVulkan(
 
             // the old swapchain, its images and semaphores are no longer used once the queue is idle
             driver.flush()
-            vkQueueWaitIdle(device.queue)
+            device.withQueue { vkQueueWaitIdle(device.queue) }
             destroySemaphores()
             val old = swapchain
             val info = VkSwapchainCreateInfoKHR.calloc(stack)
@@ -230,7 +230,7 @@ class SwapchainVulkan(
                 .swapchainCount(1)
                 .pSwapchains(stack.longs(swapchain))
                 .pImageIndices(pIndex)
-            when (val result = vkQueuePresentKHR(device.queue, presentInfo)) {
+            when (val result = device.withQueue { vkQueuePresentKHR(device.queue, presentInfo) }) {
                 VK_SUCCESS -> Unit
                 VK_SUBOPTIMAL_KHR, VK_ERROR_OUT_OF_DATE_KHR -> create(width, height)
                 else -> check(result, "vkQueuePresentKHR")
@@ -240,7 +240,7 @@ class SwapchainVulkan(
 
     override fun close() {
         driver.flush()
-        vkQueueWaitIdle(device.queue)
+        device.withQueue { vkQueueWaitIdle(device.queue) }
         destroySemaphores()
         if (swapchain != VK_NULL_HANDLE) {
             vkDestroySwapchainKHR(device.device, swapchain, null)

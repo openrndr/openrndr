@@ -60,6 +60,7 @@ private fun Int.pixFmtForHWType(): Int {
         AV_HWDEVICE_TYPE_D3D11VA -> AV_PIX_FMT_D3D11
         AV_HWDEVICE_TYPE_VDPAU -> AV_PIX_FMT_VDPAU
         AV_HWDEVICE_TYPE_VIDEOTOOLBOX -> AV_PIX_FMT_VIDEOTOOLBOX
+        AV_HWDEVICE_TYPE_VULKAN -> AV_PIX_FMT_VULKAN
         else -> AV_PIX_FMT_NONE
     }
 }
@@ -92,7 +93,8 @@ internal class VideoDecoder(
     output: VideoDecoderOutput,
     hwType: Int,
     /**
-     * queue NV12 and P010 VideoToolbox, D3D11VA and VAAPI frames as they are, instead of converting them to BGR32
+     * queue NV12 and P010 VideoToolbox, D3D11VA, VAAPI and Vulkan frames as they are, instead of converting them to
+     * BGR32
      */
     outputHardwareFrames: Boolean = false
 ) {
@@ -152,8 +154,11 @@ internal class VideoDecoder(
     /** keeps the precision of HDR video, created for the first HDR frame */
     private var rgb16Conversion: RGBConversion? = null
 
-    /** queued D3D11VA and VAAPI frames hold surfaces of the fixed size pool of the decoder */
-    private val queueSize = if (outputHardwareFrames && hwType.hasFixedSizePool()) {
+    /**
+     * queued D3D11VA and VAAPI frames hold surfaces of the fixed size pool of the decoder, queued Vulkan frames hold
+     * images of the decoder's pool, which grows with them
+     */
+    private val queueSize = if (outputHardwareFrames && (hwType.hasFixedSizePool() || hwType == AV_HWDEVICE_TYPE_VULKAN)) {
         pooledFramesQueueSize(configuration)
     } else {
         configuration.videoFrameQueueSize
@@ -293,11 +298,13 @@ internal class VideoDecoder(
             AV_PIX_FMT_D3D11 -> isD3D11FrameSupported(decodedFrame)
             // waits for the decoder here, instead of on the thread that shows the frame
             AV_PIX_FMT_VAAPI -> isVaapiFrameSupported(decodedFrame) && syncVaapiFrame(decodedFrame)
+            // the driver waits for the decoder on the GPU, with the frame's timeline semaphore
+            AV_PIX_FMT_VULKAN -> isVulkanFrameSupported(decodedFrame)
             else -> false
         }
         if (keepOnGpu) {
-            // the clone references the frame's CVPixelBuffer, D3D11 surface or VA surface, which returns to the
-            // decoder's pool when freed
+            // the clone references the frame's CVPixelBuffer, D3D11 surface, VA surface or Vulkan image, which
+            // returns to the decoder's pool when freed
             val hardwareFrame = av_frame_clone(decodedFrame)
             synchronized(videoQueue) {
                 videoQueue.push(VideoFrame(null, 0, timeStamp, 0, ColorDescription.of(decodedFrame), hardwareFrame))

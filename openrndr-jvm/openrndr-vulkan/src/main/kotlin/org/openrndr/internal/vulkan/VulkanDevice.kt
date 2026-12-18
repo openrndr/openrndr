@@ -30,6 +30,25 @@ private const val VALIDATION_LAYER = "VK_LAYER_KHRONOS_validation"
 private const val PIPELINE_CACHE_FOLDER = "pipelines"
 
 /**
+ * The device extensions that import DMA-BUFs: their memory as file descriptors, their layout by DRM format modifier,
+ * and the ownership of the decoder or other user of them outside of Vulkan
+ */
+private val DMA_BUF_EXTENSIONS = listOf(
+    KHRExternalMemoryFd.VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME,
+    EXTExternalMemoryDmaBuf.VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME,
+    EXTImageDrmFormatModifier.VK_EXT_IMAGE_DRM_FORMAT_MODIFIER_EXTENSION_NAME,
+    EXTQueueFamilyForeign.VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME
+)
+
+/** the device extensions that decode video, which a device needs all of to decode */
+private val VIDEO_DECODE_EXTENSIONS = listOf("VK_KHR_video_queue", "VK_KHR_video_decode_queue")
+
+/** the device extensions of the codecs that are decoded, those the device has are enabled */
+private val VIDEO_CODEC_EXTENSIONS = listOf(
+    "VK_KHR_video_decode_h264", "VK_KHR_video_decode_h265", "VK_KHR_video_decode_av1", "VK_KHR_video_decode_vp9"
+)
+
+/**
  * A Vulkan instance, the physical device it picked and a logical device with one queue for graphics, compute and
  * transfers, a VMA allocator for its memory and a command pool for its queue. It has no surface, swapchains are made
  * per window by the application.
@@ -129,6 +148,39 @@ class VulkanDevice(
      * vertex shaders convert the depth themselves
      */
     val hasDepthClipControl: Boolean
+
+    /**
+     * Can Linux DMA-BUFs be imported as images, with VK_EXT_external_memory_dma_buf and
+     * VK_EXT_image_drm_format_modifier? See [DmaBufImporterVulkan]
+     */
+    val hasDmaBufImport: Boolean
+
+    /**
+     * The queue family that decodes video, with one queue that the device made for a decoder outside of the driver, or
+     * -1 when the device decodes no video or `-Dorg.openrndr.vulkan.video=false` turned it off. See
+     * [VulkanImageImporterVulkan]
+     */
+    val videoDecodeQueueFamilyIndex: Int
+
+    /** the `VkVideoCodecOperationFlagBitsKHR` of [videoDecodeQueueFamilyIndex] */
+    val videoDecodeOperations: Int
+
+    /** the instance extensions that were enabled */
+    val enabledInstanceExtensions: Set<String>
+
+    /** a copy of the core features that were enabled, for the decoders that share the device */
+    private val enabledCoreFeatures: VkPhysicalDeviceFeatures = VkPhysicalDeviceFeatures.calloc()
+
+    /** writes the core features that were enabled to [features] */
+    fun copyEnabledFeatures(features: VkPhysicalDeviceFeatures) {
+        features.set(enabledCoreFeatures)
+    }
+
+    /**
+     * Held while work is submitted to [queue] or presented with it. Decoders outside of the driver may submit to it
+     * from other threads, see [VulkanImageImporterVulkan.lockQueue]
+     */
+    val queueLock = java.util.concurrent.locks.ReentrantLock()
 
     /** the VMA allocator that buffers and images are allocated with */
     val allocator: Long
@@ -236,6 +288,7 @@ class VulkanDevice(
             val pInstance = stack.mallocPointer(1)
             check(vkCreateInstance(createInfo, null, pInstance), "vkCreateInstance")
             instance = VkInstance(pInstance.get(0), createInfo)
+            enabledInstanceExtensions = extensions.toSet()
 
             if (debugUtils && useValidation) {
                 debugMessenger = createDebugMessenger(stack)
@@ -290,7 +343,23 @@ class VulkanDevice(
             }
             has2DImagesOf3DImages = supported2DViewOf3D.image2DViewOf3D()
 
+            hasDmaBufImport = DMA_BUF_EXTENSIONS.all { it in availableDeviceExtensions }
+
+            val videoCodecExtensions = VIDEO_CODEC_EXTENSIONS.filter { it in availableDeviceExtensions }
+            val videoDecodeFamily = if (System.getProperty("org.openrndr.vulkan.video") != "false" &&
+                VIDEO_DECODE_EXTENSIONS.all { it in availableDeviceExtensions } && videoCodecExtensions.isNotEmpty()
+            ) videoDecodeQueueFamily(stack) else null
+            videoDecodeQueueFamilyIndex = videoDecodeFamily?.first ?: -1
+            videoDecodeOperations = videoDecodeFamily?.second ?: 0
+
             enabledExtensions = buildSet {
+                if (hasDmaBufImport) {
+                    addAll(DMA_BUF_EXTENSIONS)
+                }
+                if (videoDecodeFamily != null) {
+                    addAll(VIDEO_DECODE_EXTENSIONS)
+                    addAll(videoCodecExtensions)
+                }
                 if (has2DImagesOf3DImages) {
                     add(EXTImage2dViewOf3d.VK_EXT_IMAGE_2D_VIEW_OF_3D_EXTENSION_NAME)
                 }
@@ -306,10 +375,16 @@ class VulkanDevice(
                 }
             }
 
-            val queueInfo = VkDeviceQueueCreateInfo.calloc(1, stack)
-                .sType(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO)
-                .queueFamilyIndex(queueFamilyIndex)
-                .pQueuePriorities(stack.floats(1.0f))
+            // the queue of the driver, and one for a decoder when the device decodes video in another family
+            val queueFamilies = listOf(queueFamilyIndex) +
+                    if (videoDecodeQueueFamilyIndex != -1 && videoDecodeQueueFamilyIndex != queueFamilyIndex) listOf(videoDecodeQueueFamilyIndex) else emptyList()
+            val queueInfo = VkDeviceQueueCreateInfo.calloc(queueFamilies.size, stack)
+            queueFamilies.forEachIndexed { i, family ->
+                queueInfo[i]
+                    .sType(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO)
+                    .queueFamilyIndex(family)
+                    .pQueuePriorities(stack.floats(1.0f))
+            }
 
             val supported = VkPhysicalDeviceFeatures.calloc(stack)
             vkGetPhysicalDeviceFeatures(physicalDevice, supported)
@@ -363,6 +438,9 @@ class VulkanDevice(
                 .pNext(if (hasDepthClipControl) depthClipControl.address() else depthClipControlNext)
                 .shaderOutputLayer(hasVertexLayer)
                 .hostQueryReset(hasHostQueryReset)
+                // decoders that share the device synchronize their images with timeline semaphores, see
+                // VulkanImageImporterVulkan; every Vulkan 1.2 device has them
+                .timelineSemaphore(supported12.timelineSemaphore())
             val features11 = VkPhysicalDeviceVulkan11Features.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
                 .pNext(features12.address())
@@ -384,6 +462,7 @@ class VulkanDevice(
             val pDevice = stack.mallocPointer(1)
             check(vkCreateDevice(physicalDevice, deviceInfo, null, pDevice), "vkCreateDevice")
             device = VkDevice(pDevice.get(0), physicalDevice, deviceInfo, VK_API_VERSION_1_3)
+            enabledCoreFeatures.set(features)
 
             val pQueue = stack.mallocPointer(1)
             vkGetDeviceQueue(device, queueFamilyIndex, 0, pQueue)
@@ -501,7 +580,7 @@ class VulkanDevice(
                     val submitInfo = VkSubmitInfo.calloc(stack)
                         .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
                         .pCommandBuffers(pCommandBuffer)
-                    check(vkQueueSubmit(queue, submitInfo, pFence.get(0)), "vkQueueSubmit")
+                    withQueue { check(vkQueueSubmit(queue, submitInfo, pFence.get(0)), "vkQueueSubmit") }
                     check(vkWaitForFences(device, pFence, true, Long.MAX_VALUE), "vkWaitForFences")
                 } finally {
                     vkDestroyFence(device, pFence.get(0), null)
@@ -510,6 +589,38 @@ class VulkanDevice(
                 vkFreeCommandBuffers(device, commandPool, commandBuffer)
             }
         }
+    }
+
+    /** runs [f], which submits to or presents with [queue], while holding [queueLock] */
+    inline fun <T> withQueue(f: () -> T): T {
+        queueLock.lock()
+        try {
+            return f()
+        } finally {
+            queueLock.unlock()
+        }
+    }
+
+    /**
+     * The queue family that decodes video and the `VkVideoCodecOperationFlagBitsKHR` it decodes, null when there is
+     * none. A family of its own is preferred over the family of [queue].
+     */
+    private fun videoDecodeQueueFamily(stack: MemoryStack): Pair<Int, Int>? {
+        val count = stack.mallocInt(1)
+        vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, count, null)
+        val videoProperties = VkQueueFamilyVideoPropertiesKHR.calloc(count.get(0), stack)
+        val families = VkQueueFamilyProperties2.calloc(count.get(0), stack)
+        for (i in 0 until count.get(0)) {
+            videoProperties[i].sType(KHRVideoQueue.VK_STRUCTURE_TYPE_QUEUE_FAMILY_VIDEO_PROPERTIES_KHR)
+            families[i].sType(VK_STRUCTURE_TYPE_QUEUE_FAMILY_PROPERTIES_2).pNext(videoProperties[i].address())
+        }
+        vkGetPhysicalDeviceQueueFamilyProperties2(physicalDevice, count, families)
+        val decoding = (0 until count.get(0)).filter {
+            families[it].queueFamilyProperties().queueFlags() and KHRVideoDecodeQueue.VK_QUEUE_VIDEO_DECODE_BIT_KHR != 0 &&
+                    videoProperties[it].videoCodecOperations() != 0
+        }
+        val family = decoding.firstOrNull { it != queueFamilyIndex } ?: decoding.firstOrNull() ?: return null
+        return family to videoProperties[family].videoCodecOperations()
     }
 
     /** picks a discrete GPU over others, with a queue family that does graphics, compute and transfers */
@@ -642,6 +753,7 @@ class VulkanDevice(
         vkDestroyCommandPool(device, commandPool, null)
         vmaDestroyAllocator(allocator)
         vkDestroyDevice(device, null)
+        enabledCoreFeatures.free()
         if (debugMessenger != VK_NULL_HANDLE) {
             vkDestroyDebugUtilsMessengerEXT(instance, debugMessenger, null)
         }

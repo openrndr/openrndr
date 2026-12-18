@@ -26,6 +26,8 @@ import org.openrndr.draw.DmaBufImporterFactory
 import org.openrndr.draw.Drawer
 import org.openrndr.draw.IOSurfaceImporter
 import org.openrndr.draw.IOSurfaceImporterFactory
+import org.openrndr.draw.VulkanImageImporter
+import org.openrndr.draw.VulkanImageImporterFactory
 import org.openrndr.draw.colorBuffer
 import org.openrndr.events.Event
 import org.openrndr.internal.Driver
@@ -246,6 +248,10 @@ class VideoPlayerConfiguration {
      * ANGLE, on Windows with OpenGL drivers that support WGL_NV_DX_interop2 and on Linux with VAAPI and EGL
      * contexts that support EGL_EXT_image_dma_buf_import. The frames are then copied to
      * [VideoPlayerFFMPEG.colorBuffer] on the GPU.
+     *
+     * With the Vulkan driver, video is decoded on the driver's own Vulkan device when it decodes the codec, H.264,
+     * HEVC, AV1 or VP9, with Vulkan video; other codecs are decoded with VAAPI on Linux, whose frames the driver
+     * imports as DMA-BUFs.
      */
     var useZeroCopyFrames = true
 
@@ -363,6 +369,16 @@ class VideoPlayerFFMPEG private constructor(
     /** imports VAAPI frames that are kept on the GPU, null when frames are converted on the CPU */
     private var dmaBufImporter: DmaBufImporter? = null
     private var vaapiImportFailed = false
+
+    /**
+     * samples the frames that are decoded on the Vulkan device of the driver, null when the driver has no Vulkan device
+     * that decodes video
+     */
+    private var vulkanImageImporter: VulkanImageImporter? = null
+
+    /** the FFmpeg device of the Vulkan device of the driver, see [vulkanImageImporter] */
+    private var vulkanDecodeDevice: VulkanDecodeDevice? = null
+    private var vulkanImportFailed = false
     private val frameConverter = FrameConverter()
 
     private var audioThread: Thread? = null
@@ -638,13 +654,24 @@ class VideoPlayerFFMPEG private constructor(
 
                     else -> {}
                 }
+                // a driver that draws with Vulkan can decode on its own device, for the codecs the device decodes;
+                // other codecs are decoded with the devices above
+                if (Platform.type != PlatformType.MAC) {
+                    vulkanImageImporter = (Driver.instance as? VulkanImageImporterFactory)?.createVulkanImageImporter()
+                    vulkanDecodeDevice = vulkanImageImporter?.let { VulkanDecodeDevice.create(it) }
+                    if (vulkanDecodeDevice == null) {
+                        vulkanImageImporter?.close()
+                        vulkanImageImporter = null
+                    }
+                }
             }
 
             val (decoder, info) =
                 Decoder.fromContext(
                     statistics, configuration, file.context, mode.useVideo, mode.useAudio,
                     outputHardwareFrames = ioSurfaceImporter != null || d3d11FrameConverter != null ||
-                            dmaBufImporter != null
+                            dmaBufImporter != null || vulkanImageImporter != null,
+                    vulkanDevice = vulkanDecodeDevice
                 )
 
             this.decoder = decoder
@@ -950,6 +977,23 @@ class VideoPlayerFFMPEG private constructor(
             importer.unlock(source)
             // locking waits for the conversion, start converting the next frame while this one is shown
             synchronized(displayQueue) { displayQueue.peek() }?.let { converter.prepare(it) }
+        } else if (hardwareFrame != null && hardwareFrame.format() == AV_PIX_FMT_VULKAN) {
+            val importer = vulkanImageImporter ?: error("no importer for Vulkan frames")
+            val drawn = drawVulkanFrame(hardwareFrame, importer) { luma, chroma, format ->
+                frameConverter.convertPlanes(frame.color, format, luma, chroma, target)
+            }
+            if (!drawn) {
+                // frames that were queued before the decoder stopped keeping frames on the GPU are skipped
+                if (!vulkanImportFailed) {
+                    logger.error { "failed to import Vulkan frame, converting frames on the CPU" }
+                    vulkanImportFailed = true
+                    decoder?.stopKeepingFramesOnGpu()
+                }
+                frame.unref()
+                return
+            }
+            // the decoder may reuse the frame's image once the conversion has finished
+            importer.runWhenGpuFinished { frame.unref() }
         } else if (hardwareFrame != null && hardwareFrame.format() == AV_PIX_FMT_VAAPI) {
             val importer = dmaBufImporter ?: error("no importer for VAAPI frames")
             val imported = importVaapiFrame(hardwareFrame, importer)
@@ -1006,6 +1050,7 @@ class VideoPlayerFFMPEG private constructor(
     private fun update(blockUntilFinished: Boolean) {
         ioSurfaceImporter?.update()
         dmaBufImporter?.update()
+        vulkanImageImporter?.update()
         if (audioOnly) {
             // playback ended when all decoded audio has been played
             if (state == State.PLAYING && endOfFileReached && seekPositions.isEmpty() &&
@@ -1230,6 +1275,9 @@ class VideoPlayerFFMPEG private constructor(
         ioSurfaceImporter?.close()
         d3d11FrameConverter?.close()
         dmaBufImporter?.close()
+        // the frames are released once the GPU has finished with them, the device is closed after them
+        vulkanImageImporter?.close()
+        vulkanDecodeDevice?.close()
         frameConverter.close()
 
         colorBuffer?.destroy()
