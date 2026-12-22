@@ -1,0 +1,71 @@
+import org.openrndr.Configuration
+import org.openrndr.KeyEventType
+import org.openrndr.MouseButton
+import org.openrndr.MouseEvent
+import org.openrndr.MouseEventType
+import org.openrndr.math.Vector2
+import web.dom.ElementId
+import web.dom.document
+import web.html.HTMLCanvasElement
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+/** dispatches a mouse event with the main button at ([x], [y]) in CSS pixels of [canvas] */
+private fun dispatchMouse(canvas: HTMLCanvasElement, type: String, x: Double, y: Double): Unit = js(
+    """{
+        const bounds = canvas.getBoundingClientRect();
+        canvas.dispatchEvent(new MouseEvent(type, {
+            clientX: bounds.left + x, clientY: bounds.top + y, button: 0, bubbles: true, cancelable: true
+        }));
+    }"""
+)
+
+private fun dispatchKey(canvas: HTMLCanvasElement, type: String, key: String, code: String): Unit = js(
+    "canvas.dispatchEvent(new KeyboardEvent(type, { key: key, code: code, bubbles: true, cancelable: true }))"
+)
+
+/**
+ * Mouse and keyboard events are postponed, like on the JVM back-ends: their listeners run when the frame delivers
+ * them, not in the browser's event handlers.
+ */
+class TestInputEventsWebGL : AbstractApplicationTestFixture() {
+    private val canvas get() = document.getElementById(ElementId(Configuration().canvasId)) as HTMLCanvasElement
+
+    @Test
+    fun mouseButtonsWaitForTheFrame() {
+        val events = mutableListOf<MouseEvent>()
+        program.mouse.buttonDown.listen { events += it }
+        program.mouse.buttonUp.listen { events += it }
+
+        dispatchMouse(canvas, "mousedown", 10.0, 20.0)
+        dispatchMouse(canvas, "mouseup", 10.0, 20.0)
+        assertTrue(events.isEmpty())
+
+        application.deliverEvents()
+        assertEquals(listOf(MouseEventType.BUTTON_DOWN, MouseEventType.BUTTON_UP), events.map { it.type })
+        assertEquals(MouseButton.LEFT, events[0].button)
+        assertTrue((events[0].position - Vector2(10.0, 20.0)).length < 1.0, "was ${events[0].position}")
+
+        application.deliverEvents()
+        assertEquals(2, events.size, "an event is delivered once")
+    }
+
+    @Test
+    fun keysWaitForTheFrame() {
+        val keys = mutableListOf<KeyEventType>()
+        val characters = mutableListOf<Char>()
+        program.keyboard.keyDown.listen { keys += it.type }
+        program.keyboard.keyUp.listen { keys += it.type }
+        program.keyboard.character.listen { characters += it.character }
+
+        dispatchKey(canvas, "keydown", "a", "KeyA")
+        dispatchKey(canvas, "keyup", "a", "KeyA")
+        assertTrue(keys.isEmpty())
+        assertTrue(characters.isEmpty())
+
+        application.deliverEvents()
+        assertEquals(listOf(KeyEventType.KEY_DOWN, KeyEventType.KEY_UP), keys)
+        assertEquals(listOf('a'), characters)
+    }
+}

@@ -1,6 +1,12 @@
 package org.openrndr.events
 
 expect class Event<T>(name: String = "<unnamed-event>", postpone: Boolean = false): AutoCloseable {
+    /**
+     * should message delivery be postponed? When true, [trigger] keeps messages until [deliver] is invoked, when false
+     * [trigger] delivers them to the listeners right away
+     */
+    var postpone: Boolean
+
     val listeners: MutableList<(T) -> Unit>
 
     /**
@@ -13,7 +19,19 @@ expect class Event<T>(name: String = "<unnamed-event>", postpone: Boolean = fals
      */
     val hasListeners: Boolean
 
+    /**
+     * trigger the event
+     *
+     * When [postpone] is false [message] is delivered to the listeners immediately. When [postpone] is true it is kept
+     * until [deliver] is invoked, unless the event has no listeners, then it is dropped.
+     */
     fun trigger(message: T)
+
+    /**
+     * deliver the messages that were postponed by [trigger], in the order they were triggered
+     *
+     * Does nothing when [postpone] is false.
+     */
     fun deliver()
 
     /**

@@ -33,7 +33,8 @@ private fun touchAction(canvas: HTMLCanvasElement): String = js("canvas.style.to
 private fun resetTouchAction(canvas: HTMLCanvasElement): Unit = js("canvas.style.touchAction = ''")
 
 /**
- * Touches, pens and pinches trigger the pointer and gesture events of the program, like the SDL back-end
+ * Touches, pens and pinches trigger the pointer and gesture events of the program, like the SDL back-end. The events
+ * are postponed, the tests deliver them like a frame does.
  */
 class TestTouchInputWebGL : AbstractApplicationTestFixture() {
     private val canvas get() = document.getElementById(ElementId(Configuration().canvasId)) as HTMLCanvasElement
@@ -53,6 +54,7 @@ class TestTouchInputWebGL : AbstractApplicationTestFixture() {
         dispatchPointer(canvas, "pointerdown", 7, "touch", 10.0, 20.0)
         dispatchPointer(canvas, "pointermove", 7, "touch", 15.0, 25.0)
         dispatchPointer(canvas, "pointerup", 7, "touch", 15.0, 25.0)
+        application.deliverEvents()
 
         assertEquals(listOf(7L), down.map { it.pointerID })
         close(Vector2(10.0, 20.0), down.single().position)
@@ -68,6 +70,7 @@ class TestTouchInputWebGL : AbstractApplicationTestFixture() {
         program.pointers.pointerUp.listen { up += it }
         dispatchPointer(canvas, "pointerdown", 3, "touch", 10.0, 10.0)
         dispatchPointer(canvas, "pointercancel", 3, "touch", 10.0, 10.0)
+        application.deliverEvents()
         assertEquals(listOf(3L), up.map { it.pointerID })
     }
 
@@ -78,6 +81,7 @@ class TestTouchInputWebGL : AbstractApplicationTestFixture() {
         program.pointers.moved.listen { events += it }
         dispatchPointer(canvas, "pointerdown", 1, "mouse", 10.0, 10.0)
         dispatchPointer(canvas, "pointermove", 1, "mouse", 20.0, 10.0)
+        application.deliverEvents()
         assertTrue(events.isEmpty())
     }
 
@@ -95,6 +99,7 @@ class TestTouchInputWebGL : AbstractApplicationTestFixture() {
         dispatchPointer(canvas, "pointermove", 2, "touch", 50.0, 10.0)
         dispatchPointer(canvas, "pointerup", 2, "touch", 50.0, 10.0)
         dispatchPointer(canvas, "pointerup", 1, "touch", 10.0, 10.0)
+        application.deliverEvents()
 
         assertEquals(listOf("started", "updated", "updated", "ended"), pinches.map { it.first })
         assertEquals(2.0, pinches[1].second.scale, 1E-6)
@@ -115,11 +120,13 @@ class TestTouchInputWebGL : AbstractApplicationTestFixture() {
         program.mouse.scrolled.listen { scrolled++ }
 
         dispatchWheel(canvas, -10.0, ctrlKey = true)
+        application.deliverEvents()
         assertEquals(2, pinches.size)
         assertEquals(exp(0.1), pinches[1].scale, 1E-6)
         assertEquals(0, scrolled)
 
         dispatchWheel(canvas, 10.0, ctrlKey = false)
+        application.deliverEvents()
         assertEquals(1, scrolled)
     }
 

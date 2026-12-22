@@ -5,7 +5,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 
 private val logger = KotlinLogging.logger {}
 
-actual class Event<T> actual constructor(val name: String, val postpone: Boolean): AutoCloseable {
+actual class Event<T> actual constructor(val name: String, actual var postpone: Boolean): AutoCloseable {
     actual val listeners: MutableList<(T) -> Unit> = mutableListOf()
     actual val oneShotListeners: MutableList<(T) -> Unit> = mutableListOf()
 
@@ -14,38 +14,39 @@ actual class Event<T> actual constructor(val name: String, val postpone: Boolean
     private val messages = mutableListOf<T>()
 
     actual fun trigger(message: T) {
-        messages.add(message)
-        deliver()
+        if (!postpone) {
+            deliverMessage(message)
+        } else if (hasListeners) {
+            messages.add(message)
+        }
     }
 
     actual fun deliver() {
-        run {
-            if (messages.size > 0) {
-                val copy = mutableListOf<T>()
-                copy.addAll(messages)
-                messages.clear()
+        if (postpone && messages.isNotEmpty()) {
+            val copy = messages.toList()
+            messages.clear()
+            copy.forEach { deliverMessage(it) }
+        }
+    }
 
-                copy.forEach { m ->
-                    this.listeners.forEach { l ->
-                        try {
-                            l(m)
-                        } catch (e: Exception) {
-                            logger.error { "Exception thrown in listener ('${name}'): ${e::class.simpleName}; '${e.message}'" }
-                            throw e
-                        }
-                    }
-                    this.oneShotListeners.forEach { l ->
-                        try {
-                            l(m)
-                        } catch (e: Exception) {
-                            logger.error { "Exception thrown in one-shot listener ('${name}'): ${e::class.simpleName}; '${e.message}'" }
-                            throw e
-                        }
-                    }
-                    this.oneShotListeners.clear()
-                }
+    private fun deliverMessage(message: T) {
+        listeners.forEach { l ->
+            try {
+                l(message)
+            } catch (e: Exception) {
+                logger.error { "Exception thrown in listener ('${name}'): ${e::class.simpleName}; '${e.message}'" }
+                throw e
             }
         }
+        oneShotListeners.forEach { l ->
+            try {
+                l(message)
+            } catch (e: Exception) {
+                logger.error { "Exception thrown in one-shot listener ('${name}'): ${e::class.simpleName}; '${e.message}'" }
+                throw e
+            }
+        }
+        oneShotListeners.clear()
     }
 
     /**

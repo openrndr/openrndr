@@ -436,10 +436,39 @@ class ApplicationWebGL(override var program: Program, override var configuration
         return set
     }
 
+    /**
+     * Delivers the input and window events that were triggered since the previous frame. The events are postponed,
+     * like on the JVM back-ends, so their listeners run here, at the start of the frame, instead of in the browser's
+     * event handlers.
+     */
+    internal fun deliverEvents() {
+        program.window.drop.deliver()
+        program.window.dropTexts.deliver()
+        program.window.sized.deliver()
+        program.window.unfocused.deliver()
+        program.window.focused.deliver()
+        program.window.minimized.deliver()
+        program.window.restored.deliver()
+        program.keyboard.keyDown.deliver()
+        program.keyboard.keyUp.deliver()
+        program.keyboard.keyRepeat.deliver()
+        program.keyboard.character.deliver()
+        program.mouse.entered.deliver()
+        program.mouse.moved.deliver()
+        program.mouse.scrolled.deliver()
+        program.mouse.buttonDown.deliver()
+        program.mouse.dragged.deliver()
+        program.mouse.buttonUp.deliver()
+        program.mouse.exited.deliver()
+        program.pointers.deliver()
+        program.gestures.deliver()
+    }
+
     override fun loop() {
         val storedContext = (Driver.instance as DriverWebGL).context
         (Driver.instance as DriverWebGL).context = context as WebGL2RenderingContext
         // events and launched coroutines are processed every frame, also when the program is not drawn
+        deliverEvents()
         program.dispatcher.execute()
 
         // a requested frame is drawn once the canvas is in view

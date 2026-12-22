@@ -17,7 +17,7 @@ private val ignoreExceptions by lazy { System.getProperties().containsKey(ignore
  * @param name a name for the event, this is used for logging and debugging purposes only, default is "<unnamed-event>"
  * @param postpone should message delivery for this event be postponed, default is false
  */
-actual class Event<T> actual constructor(val name: String, var postpone: Boolean): AutoCloseable {
+actual class Event<T> actual constructor(val name: String, actual var postpone: Boolean): AutoCloseable {
     private var lastTriggered = Instant.ofEpochMilli(0L)
 
     /**
