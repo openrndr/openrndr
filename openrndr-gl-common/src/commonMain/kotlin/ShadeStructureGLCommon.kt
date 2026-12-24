@@ -77,6 +77,7 @@ private fun buildStructure(
             vertexPreamble = shadeStyle.vertexPreamble
             geometryPreamble = shadeStyle.geometryPreamble
             fragmentPreamble = shadeStyle.fragmentPreamble
+            extensions = shadeStyle.extensions
 
             structDefinitions = shadeStyle.structDefinitions()
             outputs =

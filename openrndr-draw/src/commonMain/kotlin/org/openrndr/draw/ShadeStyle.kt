@@ -282,6 +282,26 @@ open class ShadeStyle(
             }
         }
 
+    /**
+     * The names of the GLSL extensions the code of this shade style uses, such as `GL_EXT_conservative_depth`. Every
+     * stage enables them straight after its `#version` line, the only place where GLSL ES takes `#extension`
+     * directives: the preambles come after declarations. An extension the driver doesn't know is not an error, so the
+     * names of the same extension for OpenGL and for OpenGL ES can both be listed.
+     * @since openrndr 0.5.1
+     */
+    var extensions: List<String> = emptyList()
+        set(value) {
+            if (field != value) {
+                for (extension in value) {
+                    require(extension.isNotEmpty() && extension.all { it.isLetterOrDigit() || it == '_' }) {
+                        "'$extension' is not the name of a GLSL extension"
+                    }
+                }
+                dirty = true
+                field = value
+            }
+        }
+
     override var bufferValues: MutableMap<String, Any> = ObservableHashmap(mutableMapOf()) { valuesVersion++ }
         set(value) {
             field = ObservableHashmap(value) { valuesVersion++ }

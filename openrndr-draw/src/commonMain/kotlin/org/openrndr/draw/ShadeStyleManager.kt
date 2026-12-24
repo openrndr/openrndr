@@ -17,7 +17,9 @@ data class ShadeStructure(
     var varyingOut: String? = null,
     var varyingIn: String? = null,
     var varyingBridge: String? = null,
-    var suppressDefaultOutput: Boolean = false
+    var suppressDefaultOutput: Boolean = false,
+    /** the names of the GLSL extensions every stage enables, see [ShadeStyle.extensions] */
+    var extensions: List<String> = emptyList()
 )
 
 abstract class ShadeStyleManager(val name: String) {

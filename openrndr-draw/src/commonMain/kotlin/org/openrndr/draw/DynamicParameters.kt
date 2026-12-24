@@ -679,6 +679,7 @@ fun ShadeStyle.resolveDynamicParameters(): ShadeStyle {
     resolved.vertexTransform = vertexTransform
     resolved.geometryTransform = geometryTransform
     resolved.fragmentTransform = fragmentTransform
+    resolved.extensions = extensions
 
     resolved.buffers.clear(); resolved.buffers.putAll(buffers)
     resolved.bufferTypes.clear(); resolved.bufferTypes.putAll(bufferTypes)

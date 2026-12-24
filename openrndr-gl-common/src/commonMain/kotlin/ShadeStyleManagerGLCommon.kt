@@ -43,8 +43,16 @@ class ShadeStyleManagerGLCommon(
         // dynamic parameters are read through generated resolver functions
         val style = shadeStyle?.resolveDynamicParameters()
 
-        fun String.prependConfig(type: ShaderType): String = """${Driver.instance.shaderConfiguration(type)}
-$this"""
+        // the configuration of the driver before the generated shader, with the extensions of the shade style enabled
+        // straight after its #version line: GLSL ES takes #extension directives nowhere else
+        fun String.prependConfig(type: ShaderType, structure: ShadeStructure): String {
+            val config = Driver.instance.shaderConfiguration(type)
+            if (structure.extensions.isEmpty()) return "$config\n$this"
+            val enabled = structure.extensions.joinToString("\n") { "#extension $it : enable" }
+            val lines = config.lines()
+            val version = lines.indexOfFirst { it.trimStart().startsWith("#version") }
+            return (lines.take(version + 1) + enabled + lines.drop(version + 1)).joinToString("\n") + "\n" + this
+        }
         if (style == null) {
             return run {
                 if (defaultShader == null) {
@@ -52,11 +60,11 @@ $this"""
                     logger.debug { "Creating default shader $name" }
                     val structure = structureFromShadeStyle(style, vertexFormats, outputInstanceFormats)
                     defaultShader = Shader.createFromCode(
-                        vsCode = vsGenerator(structure).prependConfig(ShaderType.VERTEX),
-                        tcsCode = tcsGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_CONTROL),
-                        tesCode = tesGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_EVALUATION),
-                        gsCode = gsGenerator?.invoke(structure)?.prependConfig(ShaderType.GEOMETRY),
-                        fsCode = fsGenerator(structure).prependConfig(ShaderType.FRAGMENT),
+                        vsCode = vsGenerator(structure).prependConfig(ShaderType.VERTEX, structure),
+                        tcsCode = tcsGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_CONTROL, structure),
+                        tesCode = tesGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_EVALUATION, structure),
+                        gsCode = gsGenerator?.invoke(structure)?.prependConfig(ShaderType.GEOMETRY, structure),
+                        fsCode = fsGenerator(structure).prependConfig(ShaderType.FRAGMENT, structure),
                         name = "shade-style-default:$name",
                         session = Session.root
                     )
@@ -72,11 +80,11 @@ $this"""
                 val shader = cached ?: shaders.getOrPut(structure) {
                     try {
                         Shader.createFromCode(
-                            vsCode = vsGenerator(structure).prependConfig(ShaderType.VERTEX),
-                            tcsCode = tcsGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_CONTROL),
-                            tesCode = tesGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_EVALUATION),
-                            gsCode = gsGenerator?.invoke(structure)?.prependConfig(ShaderType.GEOMETRY),
-                            fsCode = fsGenerator(structure).prependConfig(ShaderType.FRAGMENT),
+                            vsCode = vsGenerator(structure).prependConfig(ShaderType.VERTEX, structure),
+                            tcsCode = tcsGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_CONTROL, structure),
+                            tesCode = tesGenerator?.invoke(structure)?.prependConfig(ShaderType.TESSELLATION_EVALUATION, structure),
+                            gsCode = gsGenerator?.invoke(structure)?.prependConfig(ShaderType.GEOMETRY, structure),
+                            fsCode = fsGenerator(structure).prependConfig(ShaderType.FRAGMENT, structure),
                             name = shadeStyle.name?.let { "$it:$name" } ?: "shade-style-custom:$name-${structure.hashCode()}",
                             session = Session.root
                         )

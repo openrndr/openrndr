@@ -222,6 +222,7 @@ class ComposedShadeStyle(val members: List<ShadeStyle>) : ShadeStyle() {
         suppressDefaultOutput = members.any { it.suppressDefaultOutput }
         // libraries are shared by the members, they are not namespaced
         libraries = members.flatMap { it.libraries }
+        extensions = members.flatMap { it.extensions }.distinct()
         super.dirty = true
     }
 }
