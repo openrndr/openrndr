@@ -178,7 +178,11 @@ class ComposedShadeStyle(val members: List<ShadeStyle>) : ShadeStyle() {
         for ((index, member) in members.withIndex()) {
             val preambles = listOfNotNull(member.vertexPreamble, member.geometryPreamble, member.fragmentPreamble)
             val renames = buildMap {
-                for (name in preambles.flatMap { glslTopLevelNames(it) }) put(name, namespaced(index, name))
+                // the built-in names a preamble declares again, as `layout(depth_less) out float gl_FragDepth;` does,
+                // stay as they are
+                for (name in preambles.flatMap { glslTopLevelNames(it) }) {
+                    if (!name.startsWith("gl_")) put(name, namespaced(index, name))
+                }
                 for ((name, type) in member.parameterTypes) {
                     put("p_$name", "p_" + namespaced(index, name))
                     // array parameters, of types like "float, 4", define the size macro p_<name>_SIZE
