@@ -20,6 +20,9 @@ private const val STREAM_ALIGNMENT = 256L
 /** the submissions the GPU may work on while the next one is recorded */
 private const val SUBMISSIONS_IN_FLIGHT = 3
 
+/** the bits of the number of a submission that count the submissions of its recorder, the bits above are the recorder's */
+private const val SUBMISSION_BITS = 40
+
 /** the memory of moved buffers that submissions the GPU has not finished may hold on to */
 private const val RETIRE_BUDGET = 256L shl 20
 private const val SETS_PER_POOL = 1024
@@ -32,10 +35,27 @@ private const val SETS_PER_POOL = 1024
  *
  * A draw [reserve]s the memory it needs first, so that its allocations don't submit halfway.
  *
- * Resources remember the [submission] they were last used in: until [completed] has reached it, the GPU may still use
- * them, and changing them from the CPU needs another copy or a [flush] first.
+ * Resources remember the [submission] they were last used in: until it is [finished], the GPU may still use them, and
+ * changing them from the CPU needs another copy or a [flush] first.
+ *
+ * A recorder is used by one thread. Each thread that records has its own, with its own command pool: their submissions
+ * go to the same queue, in the order they are submitted. The numbers of submissions and [setsEpoch] are not shared
+ * between the recorders of a device, so that what one recorder left with a resource is not taken for its own by another.
  */
 class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
+    /** the number of the recorder among those of its device, the first is 0 */
+    val id: Long = device.registerRecorder(this)
+
+    /** the pool of the command buffers of the recorder: pools are used by one thread at a time */
+    private val commandPool: Long = stackPush().use { stack ->
+        val poolInfo = VkCommandPoolCreateInfo.calloc(stack)
+            .sType(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO)
+            .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT or VK_COMMAND_POOL_CREATE_TRANSIENT_BIT)
+            .queueFamilyIndex(device.queueFamilyIndex)
+        val pPool = stack.mallocLong(1)
+        check(vkCreateCommandPool(device.device, poolInfo, null, pPool), "vkCreateCommandPool")
+        pPool.get(0)
+    }
 
     /**
      * The memory, pools and command buffers of a submission. A submission is recorded in one command buffer, or in
@@ -78,15 +98,30 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         }
 
         fun closeUniforms() = uniformChunks.forEach { it.close() }
-        val indices = VulkanBuffer(device, INDEX_RING_SIZE, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+
+        // index and stream memory are made when they are first used: threads that only dispatch or upload take none
+        private val indicesMemory = lazy {
+            VulkanBuffer(device, INDEX_RING_SIZE, VK_BUFFER_USAGE_INDEX_BUFFER_BIT, HostAccess.SEQUENTIAL_WRITE)
+        }
+        val indices: VulkanBuffer by indicesMemory
         var indexOffset = 0L
-        val stream = VulkanBuffer(
-            device, STREAM_SIZE,
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or
-                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-            HostAccess.SEQUENTIAL_WRITE
-        )
+        private val streamMemory = lazy {
+            VulkanBuffer(
+                device, STREAM_SIZE,
+                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT or VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_STORAGE_BUFFER_BIT or
+                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                HostAccess.SEQUENTIAL_WRITE
+            )
+        }
+        val stream: VulkanBuffer by streamMemory
         var streamOffset = 0L
+
+        /** flushes the memory of the submission that was written */
+        fun flushMemory() {
+            uniforms.flush()
+            if (indicesMemory.isInitialized()) indices.flush()
+            if (streamMemory.isInitialized()) stream.flush()
+        }
         val pools = mutableListOf<Long>()
         var poolIndex = 0
         val completions = mutableListOf<() -> Unit>()
@@ -100,7 +135,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         private fun allocateCommandBuffer(): VkCommandBuffer = stackPush().use { stack ->
             val allocateInfo = VkCommandBufferAllocateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
-                .commandPool(device.commandPool)
+                .commandPool(commandPool)
                 .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
                 .commandBufferCount(1)
             val pCommandBuffer = stack.mallocPointer(1)
@@ -142,30 +177,42 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         fun destroy() {
             complete()
             vkDestroyFence(device.device, fence, null)
-            commandBuffers.forEach { vkFreeCommandBuffers(device.device, device.commandPool, it) }
+            commandBuffers.forEach { vkFreeCommandBuffers(device.device, commandPool, it) }
             pools.forEach { vkDestroyDescriptorPool(device.device, it, null) }
             closeUniforms()
-            indices.close()
-            stream.close()
+            if (indicesMemory.isInitialized()) indices.close()
+            if (streamMemory.isInitialized()) stream.close()
         }
     }
 
     private val slots = List(SUBMISSIONS_IN_FLIGHT) { Slot() }
 
-    /** the number of the submission that is being recorded */
-    var submission = 0L
+    /** the number of the submission that is being recorded, no other recorder of the device has a submission of it */
+    var submission = id shl SUBMISSION_BITS
         private set
 
     /**
      * Changes when descriptor sets made before can't be used again: with each submission, and when a submission goes
      * on in another buffer of uniform memory, see [reserve]
      */
-    var setsEpoch = 0L
+    var setsEpoch = id shl SUBMISSION_BITS
         private set
 
-    /** the number of the last submission the GPU has finished, -1 before any */
-    var completed = -1L
+    /** the number of the last submission the GPU has finished, one less than that of the first before any */
+    @Volatile
+    var completed = (id shl SUBMISSION_BITS) - 1
         private set
+
+    /**
+     * Has the GPU finished [submission], of this recorder or of another of the device? A negative number is of no
+     * submission. Those of other recorders are finished once their thread has seen so, as it does when it flushes:
+     * a thread flushes before it hands what it worked on to another, see [DriverVulkan].
+     */
+    fun finished(submission: Long): Boolean = when {
+        submission < 0 -> true
+        submission ushr SUBMISSION_BITS == id -> submission <= completed
+        else -> device.recorder(submission ushr SUBMISSION_BITS)?.let { submission <= it.completed } ?: true
+    }
 
     /** called before the commands are ended, to end the rendering the driver began */
     var beforeFlush: () -> Unit = {}
@@ -179,6 +226,8 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
 
     /** the slot of the submission that is being recorded */
     private val slot: Slot get() = slots[(submission % SUBMISSIONS_IN_FLIGHT).toInt()]
+
+    private var closed = false
 
     /** the command buffer that is being recorded, it is begun when needed */
     val commandBuffer: VkCommandBuffer
@@ -455,9 +504,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         val slot = slot
         check(vkEndCommandBuffer(slot.commandBuffer), "vkEndCommandBuffer")
         recording = false
-        slot.uniforms.flush()
-        slot.indices.flush()
-        slot.stream.flush()
+        slot.flushMemory()
         queueSubmit(
             slot.commandBuffer, slot.fence,
             if (waitSemaphore != VK_NULL_HANDLE) listOf(SemaphoreOperation(waitSemaphore, 0, waitStage)) else emptyList(),
@@ -479,9 +526,7 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         beforeFlush()
         val slot = slot
         check(vkEndCommandBuffer(slot.commandBuffer), "vkEndCommandBuffer")
-        slot.uniforms.flush()
-        slot.indices.flush()
-        slot.stream.flush()
+        slot.flushMemory()
         // submissions finish in order, the fence of the last part tells when all parts are finished; the part waits
         // for what the work in it waits for, the last part signals
         queueSubmit(slot.commandBuffer, VK_NULL_HANDLE, emptyList(), emptyList(), signalTimelines = false)
@@ -512,9 +557,14 @@ class CommandRecorderVulkan(private val device: VulkanDevice) : AutoCloseable {
         slots.filter { it.pending != -1L }.sortedBy { it.pending }.forEach { it.complete() }
     }
 
+    /** waits for the work of the recorder and frees what it holds, its submissions are [finished] after this */
     override fun close() {
+        if (closed) return
+        closed = true
         flush()
         slots.forEach { it.destroy() }
+        vkDestroyCommandPool(device.device, commandPool, null)
+        device.unregisterRecorder(this)
     }
 }
 

@@ -96,8 +96,10 @@ class StorageOnDemandImage(private val driver: DriverVulkan, private val make: (
 class SamplerCacheVulkan(private val device: VulkanDevice) : AutoCloseable {
     private val samplers = HashMap<SamplerKey, Long>()
 
-    fun sampler(key: SamplerKey): Long = samplers.getOrPut(key) {
-        stackPush().use { stack ->
+    fun sampler(key: SamplerKey): Long = synchronized(samplers) { samplers.getOrPut(key) { createSampler(key) } }
+
+    private fun createSampler(key: SamplerKey): Long {
+        return stackPush().use { stack ->
             val anisotropy = key.anisotropy.coerceAtMost(device.maxSamplerAnisotropy)
             val info = VkSamplerCreateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO)

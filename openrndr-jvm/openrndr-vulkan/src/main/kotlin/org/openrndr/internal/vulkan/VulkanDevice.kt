@@ -188,8 +188,22 @@ class VulkanDevice(
     /** the VMA allocator that buffers and images are allocated with */
     val allocator: Long
 
-    /** the pool of the command buffers of [submit], for [queue] */
+    /** the pool of the command buffers of [submit], for [queue]; recorders have their own */
     val commandPool: Long
+
+    private val recorders = java.util.concurrent.ConcurrentHashMap<Long, CommandRecorderVulkan>()
+    private val nextRecorder = java.util.concurrent.atomic.AtomicLong()
+
+    /** gives [recorder] its number among the recorders of the device, see [CommandRecorderVulkan.finished] */
+    internal fun registerRecorder(recorder: CommandRecorderVulkan): Long =
+        nextRecorder.getAndIncrement().also { recorders[it] = recorder }
+
+    internal fun unregisterRecorder(recorder: CommandRecorderVulkan) {
+        recorders.remove(recorder.id)
+    }
+
+    /** the recorder with the number [id], null when it was closed */
+    internal fun recorder(id: Long): CommandRecorderVulkan? = recorders[id]
 
     /** the pipeline cache all graphics and compute pipelines are made with */
     val pipelineCache: Long
@@ -571,7 +585,7 @@ class VulkanDevice(
      * Records commands with [record] in a new command buffer, submits it to [queue] and waits until the GPU has
      * executed them.
      */
-    fun submit(record: (VkCommandBuffer) -> Unit) {
+    fun submit(record: (VkCommandBuffer) -> Unit): Unit = synchronized(commandPoolLock) {
         stackPush().use { stack ->
             val allocateInfo = VkCommandBufferAllocateInfo.calloc(stack)
                 .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
@@ -606,6 +620,9 @@ class VulkanDevice(
             }
         }
     }
+
+    /** held while [submit] uses [commandPool], pools are used by one thread at a time */
+    private val commandPoolLock = Any()
 
     /** runs [f], which submits to or presents with [queue], while holding [queueLock] */
     inline fun <T> withQueue(f: () -> T): T {

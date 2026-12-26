@@ -55,6 +55,7 @@ class ShaderCompilerVulkan(private val cached: Boolean = true) : AutoCloseable {
      * Compiles [source] of a shader of [type] to SPIR-V, [name] is used in error messages.
      * @return the SPIR-V words in a direct buffer in native order
      */
+    @Synchronized
     fun compile(source: String, type: ShaderType, name: String): ByteBuffer {
         val kind = when (type) {
             ShaderType.VERTEX -> shaderc_vertex_shader

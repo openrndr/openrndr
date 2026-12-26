@@ -65,21 +65,23 @@ data class PipelineKey(
     val alphaToCoverage: Boolean = false
 )
 
-/** the graphics pipelines made so far by [PipelineKey] */
+/** the graphics pipelines made so far by [PipelineKey], for the threads of the driver: one at a time looks one up */
 class PipelineCacheVulkan(private val device: VulkanDevice) : AutoCloseable {
     private val pipelines = HashMap<PipelineKey, Long>()
 
-    val size: Int get() = pipelines.size
+    val size: Int get() = synchronized(pipelines) { pipelines.size }
 
-    fun pipeline(key: PipelineKey): Long = pipelines.getOrPut(key) { createGraphicsPipeline(device, key) }
+    fun pipeline(key: PipelineKey): Long = synchronized(pipelines) {
+        pipelines.getOrPut(key) { createGraphicsPipeline(device, key) }
+    }
 
     /** removes the pipelines of [program], [destroy] is called with each */
-    fun remove(program: ProgramVulkan, destroy: (Long) -> Unit) {
+    fun remove(program: ProgramVulkan, destroy: (Long) -> Unit) = synchronized(pipelines) {
         val keys = pipelines.keys.filter { it.program === program }
         keys.forEach { destroy(pipelines.remove(it)!!) }
     }
 
-    override fun close() {
+    override fun close() = synchronized(pipelines) {
         pipelines.values.forEach { vkDestroyPipeline(device.device, it, null) }
         pipelines.clear()
     }

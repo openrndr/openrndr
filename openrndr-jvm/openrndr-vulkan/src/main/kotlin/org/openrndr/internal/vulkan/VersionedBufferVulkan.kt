@@ -128,7 +128,7 @@ class VersionedBufferVulkan(private val driver: DriverVulkan, val size: Long, pr
 
     private fun allocate() = VulkanBuffer(driver.device, size, usage, HostAccess.SEQUENTIAL_WRITE)
 
-    private val ownInUse: Boolean get() = ownUsedIn > recorder.completed
+    private val ownInUse: Boolean get() = !recorder.finished(ownUsedIn)
 
     /** the stream region, while it belongs to the submission that is recorded */
     private val activeStream: CommandRecorderVulkan.StreamRegion?

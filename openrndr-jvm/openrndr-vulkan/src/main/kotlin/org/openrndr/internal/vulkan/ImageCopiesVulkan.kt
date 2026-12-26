@@ -149,8 +149,6 @@ internal fun resolveImage(driver: DriverVulkan, source: ImageRegion, target: Ima
     }
 }
 
-private var copyRectangleFilter: Filter? = null
-private var copyRectangleFilterDriver: Driver? = null
 
 /**
  * Copies by drawing [sourceRectangle] of level [fromLevel] of [source] to [targetRectangle] of level [toLevel] of
@@ -182,11 +180,12 @@ internal fun drawCopy(
         },
         filter
     )
-    val copy = copyRectangleFilter.takeIf { copyRectangleFilterDriver === Driver.instance }
+    // each context has its own, filters hold the values of their parameters
+    val context = (Driver.instance as DriverVulkan).context
+    val copy = context.copyRectangleFilter
         ?: Filter(filterShaderFromCode(copyRectangleShader, "copy-rectangle")).apply {
             untrack()
-            copyRectangleFilter = this
-            copyRectangleFilterDriver = Driver.instance
+            context.copyRectangleFilter = this
         }
     copy.parameters["sourceRectangle"] = Vector4(
         sourceRectangle.x.toDouble(), sourceRectangle.y.toDouble(), sourceRectangle.width.toDouble(), sourceRectangle.height.toDouble()

@@ -25,7 +25,7 @@ private val logger = KotlinLogging.logger { }
 
 internal fun notImplemented(what: String): Nothing = TODO("Vulkan backend: $what is not implemented yet")
 
-private val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
+internal val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
 
 /**
  * The Vulkan backend of openrndr. It draws to render targets headless: draws and transfers are recorded in one command
@@ -37,16 +37,75 @@ private val nextContextID = java.util.concurrent.atomic.AtomicLong(1L shl 40)
  * goes from -1 to 1 as in OpenGL, or from 0 to 1 for draw styles with [DepthRange.ZERO_TO_ONE].
  *
  * Geometry and tessellation shaders, atomic counter buffers and buffer textures are not supported, they are
- * deprecated. Vector font maps throw, as they do with the OpenGL driver. Draw threads and resource threads run their
- * work on the main thread, between frames: the driver records all work on one thread.
+ * deprecated. Vector font maps throw, as they do with the OpenGL driver.
+ *
+ * Draw threads and resource threads record on threads of their own, each with a context: a recorder with its command
+ * pool and memory, its bound render targets and draw style, and its own [contextID], so that sessions, compute style
+ * managers and what else is kept per context are its own, as with the contexts of the OpenGL driver. Their submissions
+ * go to the one queue of the device in the order they are submitted. Buffers, textures and shaders are shared, with the
+ * rule of the OpenGL driver: a thread calls [finish] before another thread uses what it wrote, drew to or drew with,
+ * and a resource is used by one thread at a time. Threads without a context of their own, as the thread that made the
+ * driver, share the first context.
  */
 class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputePipelineExecutor, DrawPipelineExecutor,
     DmaBufImporterFactory, IOSurfaceImporterFactory, VulkanImageImporterFactory, AutoCloseable {
     val compiler = ShaderCompilerVulkan()
-    val recorder = CommandRecorderVulkan(device)
     val pipelines = PipelineCacheVulkan(device)
     val samplers = SamplerCacheVulkan(device)
-    internal val timestamps = TimestampsVulkan(device, recorder)
+
+    /** the thread that made the driver, its context is found without looking it up */
+    private val mainThread = Thread.currentThread()
+    private val mainContext = ContextVulkan(this)
+    private val threadContexts = ThreadLocal<ContextVulkan?>()
+
+    /** the contexts of threads, to close those that are left when the driver is closed */
+    private val contexts = java.util.concurrent.CopyOnWriteArrayList<ContextVulkan>()
+
+    /** the resource threads that run, interrupted when the driver is closed */
+    internal val resourceThreads = java.util.concurrent.CopyOnWriteArrayList<ResourceThreadVulkan>()
+
+    /** the draw threads that run, stopped when the driver is closed */
+    internal val drawThreads = java.util.concurrent.CopyOnWriteArrayList<DrawThreadVulkan>()
+
+    /** the context of the calling thread: its own when it was given one with [enterContext], else the first */
+    internal val context: ContextVulkan
+        get() = if (Thread.currentThread() === mainThread) mainContext else threadContexts.get() ?: mainContext
+
+    /** gives the calling thread a context of its own, until [leaveContext] */
+    internal fun enterContext(): ContextVulkan {
+        check(threadContexts.get() == null) { "the thread has a context already" }
+        return ContextVulkan(this).also {
+            threadContexts.set(it)
+            contexts += it
+            // what asks for the active target without having bound one, as render targets made without a content
+            // scale do, finds a target of one pixel, as the threads of the OpenGL driver find their hidden window
+            val target = createRenderTarget(1, 1, 1.0, BufferMultisample.Disabled, null)
+            target.attach(createColorBuffer(1, 1, 1.0, ColorFormat.RGBa, ColorType.UINT8, BufferMultisample.Disabled, 1, null))
+            target.bind()
+            it.ownTarget = target
+        }
+    }
+
+    /** waits for the work of the context of the calling thread and closes it, what it made stays */
+    internal fun leaveContext() {
+        val context = threadContexts.get() ?: return
+        context.ownTarget?.let { target ->
+            context.ownTarget = null
+            // targets the thread left bound are above it
+            if (context.targets.lastOrNull() === target) target.unbind()
+            val colorBuffer = target.colorBuffer(0)
+            target.detachColorAttachments()
+            target.destroy()
+            colorBuffer.destroy()
+        }
+        threadContexts.remove()
+        contexts -= context
+        context.close()
+    }
+
+    /** the recorder of the calling thread */
+    val recorder: CommandRecorderVulkan get() = context.recorder
+    internal val timestamps: TimestampsVulkan get() = context.timestamps
 
     /**
      * What unbound samplers sample, a texel of (0, 0, 0, 1) as in OpenGL, by the dimensionality of the sampler: one
@@ -54,7 +113,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
      */
     private val unboundTextures = HashMap<ImageDim, SampledTexture>()
 
-    private fun unboundTexture(dim: ImageDim): SampledTexture = unboundTextures.getOrPut(dim) {
+    private fun unboundTexture(dim: ImageDim): SampledTexture = synchronized(unboundTextures) { unboundTextures.getOrPut(dim) {
         val (kind, layers) = when (dim) {
             ImageDim.D2 -> ImageKind.TEXTURE_2D to 1
             ImageDim.D2_ARRAY -> ImageKind.TEXTURE_2D_ARRAY to 1
@@ -69,28 +128,50 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
             )
             override val sampledView get() = image.view
             override val samplerKey = SamplerKey()
-        }.also { texture -> clearImage(this, texture.image, 0, 0, layers, ColorRGBa.BLACK) }
-    }
+        }.also { texture ->
+            // cleared by a submission of its own that is waited for: the texture is sampled by all threads, whose
+            // submissions don't wait for what another thread has recorded
+            device.submit { cmd ->
+                val image = texture.image
+                image.prepare(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                stackPush().use { stack ->
+                    val clear = VkClearColorValue.calloc(stack).float32(3, 1f)
+                    val range = VkImageSubresourceRange.calloc(stack)
+                        .aspectMask(image.aspect).baseMipLevel(0).levelCount(1).baseArrayLayer(0).layerCount(layers)
+                    vkCmdClearColorImage(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, clear, range)
+                }
+                image.prepare(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+            }
+        }
+    } }
 
-    private val targets = ArrayDeque<RenderTargetVulkan>()
+    private val targets: ArrayDeque<RenderTargetVulkan> get() = context.targets
 
     /** the target used when none is bound, the application's window when there is one */
     var defaultRenderTarget: RenderTargetVulkan? = null
 
-    /** the target rendering was begun to, null when no rendering is going on */
-    private var renderingTarget: RenderTargetVulkan? = null
+    /** the target rendering was begun to by the calling thread, null when no rendering is going on */
+    private var renderingTarget: RenderTargetVulkan?
+        get() = context.renderingTarget
+        set(value) {
+            context.renderingTarget = value
+        }
 
     /**
      * Is the depth buffer of the rendering that is going on only read? Then draws that don't write depth or stencil
      * sample it while they test against it, see [beginRendering]
      */
-    private var renderingReadsDepth = false
+    private var renderingReadsDepth: Boolean
+        get() = context.renderingReadsDepth
+        set(value) {
+            context.renderingReadsDepth = value
+        }
 
-    private var drawStyle = DrawStyle()
-
-    init {
-        recorder.beforeFlush = { endRendering() }
-    }
+    private var drawStyle: DrawStyle
+        get() = context.drawStyle
+        set(value) {
+            context.drawStyle = value
+        }
 
     override fun enableErrorChecking() {
     }
@@ -99,7 +180,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
      * Unique for each driver, values kept per context, like the compute style manager, are not shared with a driver
      * that came before on a device at the same address
      */
-    override val contextID: Long = nextContextID.getAndIncrement()
+    override val contextID: Long get() = context.contextID
 
     override val properties: DriverProperties by lazy {
         val limits = device.limits
@@ -292,9 +373,11 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         session: Session?
     ): VolumeTexture = VolumeTextureVulkan(this, width, height, depth, format, type, levels, session).also { session?.track(it) }
 
+    /** runs [f] on a thread of its own with a context of its own, see [ResourceThreadVulkan] */
     override fun createResourceThread(session: Session?, f: () -> Unit): ResourceThread =
         ResourceThreadVulkan(this, f)
 
+    /** starts a thread with a context and a drawer of its own, see [DrawThreadVulkan] */
     override fun createDrawThread(session: Session?): DrawThread = DrawThreadVulkan(this)
 
     override fun createDmaBufImporter(): DmaBufImporter? = DmaBufImporterVulkan.createOrNull(this)
@@ -303,7 +386,7 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
 
     override fun createVulkanImageImporter(): VulkanImageImporter = VulkanImageImporterVulkan(this)
 
-    /** the work other threads left for the main thread, see [runOnMainThread] */
+    /** the work threads left for the main thread, see [runOnMainThread] */
     private val mainThreadWork = java.util.concurrent.ConcurrentLinkedQueue<() -> Unit>()
 
     /** wakes the loop of the application when work is left for the main thread, null without an application */
@@ -411,8 +494,16 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
     override val fontVectorMapManager: FontMapManager
         get() = notImplemented("fontVectorMapManager")
 
+    /**
+     * The target the calling thread bound last. Without one the first context draws to [defaultRenderTarget]; draw
+     * threads and resource threads have a target of one pixel of their own, they have no window.
+     */
     override val activeRenderTarget: RenderTarget
-        get() = targets.lastOrNull() ?: defaultRenderTarget ?: error("no render target is bound")
+        get() {
+            val context = context
+            return context.targets.lastOrNull() ?: (if (context === mainContext) defaultRenderTarget else null)
+            ?: error("no render target is bound")
+        }
 
     override fun finish() = flush()
 
@@ -483,7 +574,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         override fun toString() = "renderings=$renderings broken=$renderingsBrokenByTransfers clears=$clearsInRendering deferred=$clearsDeferred draws=$draws dispatches=$dispatches flushes=$flushes sets=$descriptorSetsWritten transitions=$resourceTransitions prepared=$drawsPreparedAgain new=$drawsPreparedNew reused=$drawsPreparedReused"
     }
 
-    val counts = Counts()
+    /** the counts of the calling thread's context */
+    val counts: Counts get() = context.counts
 
     internal fun bindTarget(target: RenderTargetVulkan) {
         targets.addLast(target)
@@ -517,10 +609,17 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
      */
     internal fun endRendering(target: RenderTargetVulkan? = null) {
         if (target != null && target.hasPendingClears) applyPendingClears(target)
-        val rendering = renderingTarget ?: return
+        val context = context
+        val rendering = context.renderingTarget ?: return
         if (target != null && target !== rendering) return
-        vkCmdEndRendering(recorder.commandBuffer)
-        renderingTarget = null
+        endRendering(context)
+    }
+
+    /** ends the rendering that is going on in [context], which is the calling thread's or one whose thread has ended */
+    internal fun endRendering(context: ContextVulkan) {
+        if (context.renderingTarget == null) return
+        vkCmdEndRendering(context.recorder.commandBuffer)
+        context.renderingTarget = null
     }
 
     /** applies the deferred clears of [target] with a rendering that does nothing but clear */
@@ -1314,7 +1413,11 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         val pipeline: Long
     )
 
-    private var lastPipeline: LastPipeline? = null
+    private var lastPipeline: LastPipeline?
+        get() = context.lastPipeline
+        set(value) {
+            context.lastPipeline = value
+        }
 
     /**
      * The pipeline a draw with these buffers, primitive, target and style needs. Draws in a row are often made with
@@ -1463,12 +1566,19 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         }
 
     override fun close() {
-        flush()
+        // draw threads end after the work they are at, resource threads when they are interrupted; the contexts of
+        // threads that go on regardless are closed as they are, they must not use the driver after this
+        drawThreads.toList().forEach { it.stop() }
+        resourceThreads.toList().forEach {
+            if (!it.stop()) logger.warn { "a resource thread still runs while the Vulkan driver closes" }
+        }
+        contexts.toList().forEach { it.close() }
+        contexts.clear()
+        mainContext.recorder.flush()
         unboundTextures.values.forEach { it.image.close() }
         samplers.close()
         pipelines.close()
-        recorder.close()
-        timestamps.close()
+        mainContext.close()
         compiler.close()
         device.close()
     }
@@ -1487,10 +1597,8 @@ class DriverVulkan(val device: VulkanDevice = VulkanDevice()) : Driver, ComputeP
         }
     }
 
-    private val drawPipelines by lazy { DrawPipelineVulkan(this) }
-
     /** executes [pipeline] keeping what is the same each time in its draws, see [DrawPipelineVulkan] */
-    override fun executeDrawPipeline(pipeline: DrawPipeline, drawer: Drawer?) = drawPipelines.execute(pipeline, drawer)
+    override fun executeDrawPipeline(pipeline: DrawPipeline, drawer: Drawer?) = context.drawPipelines.execute(pipeline, drawer)
 
         override fun createGpuTimer(): GpuTimer = GpuTimerVulkan(this, timestamps)
 

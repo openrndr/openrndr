@@ -82,7 +82,7 @@ class GraphicsSDLVulkan : GraphicsSDL {
     /** Vulkan has no current context, all windows draw with the same device */
     override fun <T> withPrimaryContext(block: () -> T): T = block()
 
-    /** the work of draw threads and resource threads, which runs on the main thread with the Vulkan driver */
+    /** the work threads left for the main thread, see [DriverVulkan.runOnMainThread] */
     override fun processMainThreadWork() = driver.processMainThreadWork()
 
     override fun shutdown() {
