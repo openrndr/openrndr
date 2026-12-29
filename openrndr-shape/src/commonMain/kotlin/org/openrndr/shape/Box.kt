@@ -249,7 +249,7 @@ data class Box(val corner: Vector3, val width: Double, val height: Double, val d
     companion object {
         /** Creates a new [Box] by specifying the [center] position with dimensions [width], [height] and [depth]. */
         fun fromCenter(center: Vector3, width: Double, height: Double = width, depth: Double = width) =
-            Box.fromAnchor(Vector3(0.5, 0.5, 0.5), center, width, height)
+            Box.fromAnchor(Vector3(0.5, 0.5, 0.5), center, width, height, depth)
 
         /** Create a new [Box] by specifying the [anchorUVW], [anchor] positions with dimensions [width] and [height]. */
         fun fromAnchor(
