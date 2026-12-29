@@ -302,8 +302,9 @@ data class Box(val corner: Vector3, val width: Double, val height: Double, val d
 
     fun mapTo(target: Box): Matrix44 {
         return buildTransform {
-            translate(target.corner - corner)
+            translate(target.corner)
             scale(target.dimensions / dimensions)
+            translate(-corner)
         }
     }
 }

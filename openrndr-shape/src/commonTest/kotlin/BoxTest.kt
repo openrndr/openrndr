@@ -12,4 +12,15 @@ class BoxTest {
         assertEquals(Vector3(2.0, 4.0, 8.0), box.dimensions)
         assertEquals(center, box.center)
     }
+
+    @Test
+    fun mapToScalesRelativeToSourceCorner() {
+        val source = Box(1.0, 2.0, 3.0, 2.0, 4.0, 8.0)
+        val target = Box(-3.0, 5.0, 7.0, 8.0, 2.0, 16.0)
+        val transform = source.mapTo(target)
+
+        assertEquals(target.corner.xyz1, transform * source.corner.xyz1)
+        assertEquals(target.center.xyz1, transform * source.center.xyz1)
+        assertEquals(target.position(1.0, 1.0, 1.0).xyz1, transform * source.position(1.0, 1.0, 1.0).xyz1)
+    }
 }
