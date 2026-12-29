@@ -362,12 +362,15 @@ val List<Box>.bounds: Box
         var maxZ = Double.NEGATIVE_INFINITY
 
         this.forEach {
-            minX = min(minX, it.corner.x)
-            maxX = max(maxX, it.corner.x + it.width)
-            minY = min(minY, it.corner.y)
-            maxY = max(maxY, it.corner.y + it.height)
-            minZ = min(minZ, it.corner.z)
-            maxZ = max(maxZ, it.corner.z + it.depth)
+            val x = it.xRange
+            val y = it.yRange
+            val z = it.zRange
+            minX = min(minX, x.start)
+            maxX = max(maxX, x.endExclusive)
+            minY = min(minY, y.start)
+            maxY = max(maxY, y.endExclusive)
+            minZ = min(minZ, z.start)
+            maxZ = max(maxZ, z.endExclusive)
         }
         return Box(Vector3(minX, minY, minZ), maxX - minX, maxY - minY, maxZ - minZ)
     }

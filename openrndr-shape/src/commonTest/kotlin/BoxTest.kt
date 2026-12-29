@@ -1,5 +1,6 @@
 import org.openrndr.math.Vector3
 import org.openrndr.shape.Box
+import org.openrndr.shape.bounds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -22,5 +23,13 @@ class BoxTest {
         assertEquals(target.corner.xyz1, transform * source.corner.xyz1)
         assertEquals(target.center.xyz1, transform * source.center.xyz1)
         assertEquals(target.position(1.0, 1.0, 1.0).xyz1, transform * source.position(1.0, 1.0, 1.0).xyz1)
+    }
+
+    @Test
+    fun boundsIncludeBothEndsOfReversedBoxes() {
+        val reversed = Box(6.0, 8.0, 10.0, -8.0, -10.0, -12.0)
+        val inner = Box(0.0, 0.0, 0.0, 1.0)
+
+        assertEquals(reversed.normalized, listOf(reversed, inner).bounds)
     }
 }
