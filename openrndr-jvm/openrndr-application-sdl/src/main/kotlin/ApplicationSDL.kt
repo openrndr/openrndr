@@ -334,7 +334,7 @@ class ApplicationSDL(override var program: Program, override var configuration: 
      * while the wheel events of a touchpad scroll follow each other, which they do during its momentum
      */
     private fun scrollSource(time: Long): ScrollSource {
-        val touchpad = touchpadFingers.size >= 2 || time - lastTouchpadScroll < 150_000_000L
+        val touchpad = touchpadFingers.size >= 2 || time < lastTouchpadScroll + 150_000_000L
         return when {
             touchpad -> ScrollSource.TOUCHPAD.also { lastTouchpadScroll = time }
             touchpadFingersReported -> ScrollSource.WHEEL
