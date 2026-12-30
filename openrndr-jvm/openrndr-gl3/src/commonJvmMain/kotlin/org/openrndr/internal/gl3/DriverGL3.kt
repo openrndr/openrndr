@@ -1872,6 +1872,7 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExe
         styleBlocks.remove(context)
         contextBlocks.remove(context)
         computeStyleManagers.remove(context)
+        synchronized(drawPipelines) { drawPipelines.remove(context) }
         forgetPerContextValues(context)
         contextStates.remove(context)?.let { state ->
             if (current) {
@@ -1911,10 +1912,18 @@ abstract class DriverGL3(val version: DriverVersionGL) : Driver, DrawPipelineExe
 
     override fun createGpuTimer(): GpuTimer = GpuTimerGL3.create()
 
-    private val drawPipelines by lazy { DrawPipelineGL3(this) }
+    /**
+     * What draw pipelines prepared, by context: the driver outlives its contexts and the shaders made in them, which
+     * end with the session of their application
+     */
+    private val drawPipelines = HashMap<Long, DrawPipelineGL3>()
 
     /** executes [pipeline] with the locations and values of its draws prepared once, see [DrawPipelineGL3] */
-    override fun executeDrawPipeline(pipeline: DrawPipeline, drawer: Drawer?) = drawPipelines.execute(pipeline, drawer)
+    override fun executeDrawPipeline(pipeline: DrawPipeline, drawer: Drawer?) {
+        val context = contextID
+        val drawPipeline = synchronized(drawPipelines) { drawPipelines.getOrPut(context) { DrawPipelineGL3(this) } }
+        drawPipeline.execute(pipeline, drawer)
+    }
 
     /** the extensions of the context */
     val extensions: Set<String> by lazy {

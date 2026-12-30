@@ -2,6 +2,7 @@ import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.internal.Driver
 import org.openrndr.math.IntVector3
+import org.openrndr.math.Matrix44
 import org.openrndr.math.Vector3
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -122,6 +123,10 @@ class TestThreadsGL3 : AbstractApplicationTestFixture() {
         val drawer = program.drawer
         val target = renderTarget(8, 8, 1.0) { colorBuffer(type = ColorType.UINT8) }
         drawer.isolatedWithTarget(target) {
+            // the triangle is in clip space, the drawer of the program can have the projection of its window
+            view = Matrix44.IDENTITY
+            model = Matrix44.IDENTITY
+            projection = Matrix44.IDENTITY
             clear(ColorRGBa.BLACK)
             shadeStyle = shadeStyle {
                 fragmentTransform = "x_fill = texture(p_image, vec2(0.5)) + vec4(0.0, 0.0, 1.0, 0.0);"
