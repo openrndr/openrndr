@@ -21,9 +21,20 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Set swap space
-        uses: pierotofy/set-swap-space@v1.0
-        with:
-          swap-size-gb: 8
+        # adds 8 GB of swap in a file of its own. The swap of a runner is a file on some and a zram device on
+        # others, a swap file is replaced to save disk space, a device is left as it is
+        run: |
+          swapon --show
+          for file in $(swapon --show=NAME,TYPE --noheadings | awk '$2 == "file" { print $1 }'); do
+            sudo swapoff "$file"
+            sudo rm "$file"
+          done
+          sudo fallocate -l 8G /swapfile-ci
+          sudo chmod 600 /swapfile-ci
+          sudo mkswap /swapfile-ci
+          sudo swapon /swapfile-ci
+          swapon --show
+          free -h
 
       - name: Test openrndr-gl3
         run: xvfb-run ./gradlew check
