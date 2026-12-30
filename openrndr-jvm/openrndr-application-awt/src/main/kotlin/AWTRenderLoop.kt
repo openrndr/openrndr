@@ -30,8 +30,26 @@ internal object AWTBackend {
 
     /** OpenGL ES is drawn through ANGLE on macOS */
     val angle: Boolean
-        get() = Platform.type == PlatformType.MAC && DriverGL3Configuration.driverType == DriverTypeGL.GLES &&
+        get() = !vulkan && Platform.type == PlatformType.MAC && DriverGL3Configuration.driverType == DriverTypeGL.GLES &&
                 DriverGL3Configuration.glesBackend == GlesBackend.ANGLE
+
+    /**
+     * Programs are drawn with the Vulkan driver of openrndr-vulkan with `-Dorg.openrndr.awt.graphics=vulkan`, which
+     * has to be on the class path, and with OpenGL or OpenGL ES with `gl` or without the property.
+     */
+    val vulkan: Boolean by lazy {
+        when (val name = System.getProperty("org.openrndr.awt.graphics")) {
+            null, "", "gl" -> false
+            "vulkan" -> try {
+                Class.forName("org.openrndr.internal.vulkan.DriverVulkan")
+                true
+            } catch (e: ClassNotFoundException) {
+                throw IllegalStateException("org.openrndr.awt.graphics is vulkan but openrndr-vulkan is not on the class path")
+            }
+
+            else -> throw IllegalArgumentException("unknown value '$name' for org.openrndr.awt.graphics, use gl or vulkan")
+        }
+    }
 
     /**
      * Installs the drivers that are not installed yet and extracts ANGLE, before the first canvas is created
@@ -52,7 +70,8 @@ internal object AWTBackend {
     }
 
     /**
-     * Creates the OpenGL driver, once, with a context current
+     * Creates the OpenGL driver, once, with a context current. The Vulkan driver is made by the first canvas, see
+     * [VulkanAWT.ensureDriver].
      */
     fun ensureDriver() {
         if (Driver.driver != null) return
@@ -89,6 +108,10 @@ internal object AWTRenderLoop {
     @Volatile
     var contextId = 0L
 
+    /** runs the work other threads left for the render thread, set by drivers that have such work */
+    @Volatile
+    var mainThreadWork: (() -> Unit)? = null
+
     private val applications = CopyOnWriteArrayList<ApplicationAWT>()
     private val lock = Object()
     private var thread: Thread? = null
@@ -117,6 +140,7 @@ internal object AWTRenderLoop {
                     lock.wait()
                 }
             }
+            mainThreadWork?.invoke()
             var drawn = false
             for (application in applications) {
                 drawn = try {

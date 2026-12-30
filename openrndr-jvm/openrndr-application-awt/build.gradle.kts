@@ -71,6 +71,11 @@ dependencies {
     implementation(libs.lwjgl.opengl)
     implementation(libs.lwjgl.opengles)
 
+    // the Vulkan canvas is only used when openrndr-vulkan is on the class path, see AWTBackend.vulkan
+    compileOnly(project(":openrndr-jvm:openrndr-vulkan"))
+    compileOnly(libs.lwjgl.vulkan)
+    demoRuntimeOnly(project(":openrndr-jvm:openrndr-vulkan"))
+
     demoImplementation(libs.slf4j.simple)
 
     // Compose Desktop for DemoCompose01

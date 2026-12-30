@@ -7,8 +7,6 @@ import org.openrndr.animatable.Animatable
 import org.openrndr.animatable.Clock
 import org.openrndr.draw.Drawer
 import org.openrndr.internal.Driver
-import org.openrndr.internal.gl3.ProgramRenderTargetGL3
-import org.openrndr.internal.gl3.glViewport
 import org.openrndr.math.Vector2
 import java.awt.*
 import java.awt.datatransfer.DataFlavor
@@ -49,10 +47,10 @@ class ApplicationAWT internal constructor(
         program.application = this
     }
 
-    internal val surface: CanvasSurface = if (AWTBackend.angle) {
-        AngleCanvas(configuration.vsync)
-    } else {
-        GLCanvas(glData(configuration.vsync, configuration.multisample))
+    internal val surface: CanvasSurface = when {
+        AWTBackend.vulkan -> VulkanCanvas(configuration.vsync, configuration.multisample, configuration.hdr)
+        AWTBackend.angle -> AngleCanvas(configuration.vsync)
+        else -> GLCanvas(glData(configuration.vsync, configuration.multisample))
     }
 
     private val canvas: Canvas get() = surface.canvas
@@ -62,7 +60,6 @@ class ApplicationAWT internal constructor(
     private val events = ConcurrentLinkedQueue<() -> Unit>()
 
     private var setUp = false
-    private lateinit var defaultRenderTarget: ProgramRenderTargetGL3
 
     @Volatile
     private var exitRequested = false
@@ -132,8 +129,6 @@ class ApplicationAWT internal constructor(
                     get() = (program.seconds * 1E9).toLong()
             })
         }
-        defaultRenderTarget = ProgramRenderTargetGL3(program)
-        defaultRenderTarget.bind()
         setupSizes()
         @Suppress("DEPRECATION")
         program.drawer.reset()
@@ -145,7 +140,6 @@ class ApplicationAWT internal constructor(
 
     private fun drawProgram() {
         Program.active = program
-        defaultRenderTarget.bind()
         setupSizes()
         while (true) {
             val event = events.poll() ?: break
@@ -181,12 +175,11 @@ class ApplicationAWT internal constructor(
 
     private fun setupSizes() {
         val framebufferWidth = surface.pixelWidth
-        val framebufferHeight = surface.pixelHeight
         val width = canvas.width.coerceAtLeast(1)
         windowContentScale = framebufferWidth.toDouble() / width
-        glViewport(0, 0, framebufferWidth, framebufferHeight)
         program.width = canvas.width
         program.height = canvas.height
+        surface.bindTarget(program)
     }
 
     /** ends the program on the render thread: shuts its extensions down and stops drawing it */
@@ -201,7 +194,11 @@ class ApplicationAWT internal constructor(
                 }
                 program.ended.trigger(ProgramEvent(ProgramEventType.ENDED))
             }
-            if (!surface.render { shutdown() }) {
+            val rendered = surface.render {
+                shutdown()
+                surface.destroyTarget()
+            }
+            if (!rendered) {
                 shutdown()
             }
         }

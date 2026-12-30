@@ -1,5 +1,8 @@
 package org.openrndr.awt
 
+import org.openrndr.Program
+import org.openrndr.internal.gl3.ProgramRenderTargetGL3
+import org.openrndr.internal.gl3.glViewport
 import java.awt.Canvas
 import java.awt.Component
 import java.awt.Container
@@ -25,6 +28,26 @@ internal interface CanvasSurface {
      * @return false when the surface could not be drawn, because it is not showing or has no size
      */
     fun render(frame: () -> Unit): Boolean
+
+    /**
+     * Makes the render target of [program] on this surface the one that is drawn to, at the size of the surface. The
+     * target is made the first time. Called in the frame of [render], after the sizes of the program are set.
+     */
+    fun bindTarget(program: Program)
+
+    /** releases the render target of the program, which has ended. Called in the frame of [render] */
+    fun destroyTarget() {}
+}
+
+/** the render target of a program on a canvas that is drawn with OpenGL or OpenGL ES */
+internal class TargetGL {
+    private var target: ProgramRenderTargetGL3? = null
+
+    fun bind(program: Program, pixelWidth: Int, pixelHeight: Int) {
+        val target = target ?: ProgramRenderTargetGL3(program).also { target = it }
+        target.bind()
+        glViewport(0, 0, pixelWidth, pixelHeight)
+    }
 }
 
 /**

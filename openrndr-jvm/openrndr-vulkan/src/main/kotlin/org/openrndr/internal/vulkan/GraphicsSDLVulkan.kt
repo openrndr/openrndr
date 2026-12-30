@@ -16,7 +16,6 @@ import org.openrndr.WindowMultisample
 import org.openrndr.application.sdl.GraphicsSDL
 import org.openrndr.application.sdl.WindowSurfaceSDL
 import org.openrndr.draw.BufferMultisample
-import org.openrndr.draw.RenderTarget
 import org.openrndr.internal.Driver
 
 private val logger = KotlinLogging.logger { }
@@ -91,61 +90,37 @@ class GraphicsSDLVulkan : GraphicsSDL {
     }
 }
 
-/** the swapchain of a window and the render target it presents */
+/** the swapchain of an SDL window and the render target it presents */
 class WindowSurfaceSDLVulkan(
     private val driver: DriverVulkan,
     private val window: Long,
-    private val swapchain: SwapchainVulkan,
+    swapchain: SwapchainVulkan,
     program: Program,
     multisample: BufferMultisample = BufferMultisample.Disabled,
     hdr: Boolean = false
 ) : WindowSurfaceSDL {
-    override val defaultRenderTarget = ProgramRenderTargetVulkan(driver, program, multisample, hdr)
+    private val surface = WindowSurfaceVulkan(driver, swapchain, program, multisample, hdr)
+    override val defaultRenderTarget get() = surface.defaultRenderTarget
 
-    /** draws without a bound target go to the window that is drawn */
-    override fun makeCurrent() {
-        driver.defaultRenderTarget = defaultRenderTarget
-    }
+    override fun makeCurrent() = surface.makeCurrent()
 
-    override fun bindDefaultTarget() {
-        if (RenderTarget.active !== defaultRenderTarget) {
-            defaultRenderTarget.bind()
-        }
-    }
+    override fun bindDefaultTarget() = surface.bindDefaultTarget()
 
-    override fun resize(widthInPixels: Int, heightInPixels: Int) {
-        defaultRenderTarget.resize()
-    }
-
-    /** logs the counts of the driver per frame every 60 frames with `-Dorg.openrndr.vulkan.counts=true` */
-    private val logCounts = System.getProperty("org.openrndr.vulkan.counts") == "true"
-    private var countsBefore = driver.counts.copy()
-    private var frames = 0
+    override fun resize(widthInPixels: Int, heightInPixels: Int) = surface.resize()
 
     /** the swapchain waits for vertical blanks when the window was configured with vsync, independent of pacing */
     override fun present(waitForVerticalBlank: Boolean) {
-        if (logCounts && ++frames == 60) {
-            logger.info { "per frame: ${driver.counts.perFrame(countsBefore, frames)}" }
-            countsBefore = driver.counts.copy()
-            frames = 0
-        }
-        driver.device.keepPipelineCacheWhenQuiet()
-        // the frame's rendering to the window ends before the copy to the swapchain, which isn't a break of it
-        driver.endRendering(defaultRenderTarget)
-        val colorBuffer = defaultRenderTarget.presentedColorBuffer ?: return
         stackPush().use { stack ->
             val w = stack.mallocInt(1)
             val h = stack.mallocInt(1)
             SDL_GetWindowSizeInPixels(window, w, h)
-            swapchain.present(colorBuffer, w.get(0), h.get(0))
+            surface.present(w.get(0), h.get(0))
         }
     }
 
     override fun destroy() {
-        driver.endRendering(defaultRenderTarget)
-        if (driver.defaultRenderTarget === defaultRenderTarget) driver.defaultRenderTarget = null
-        swapchain.close()
-        SDL_Vulkan_DestroySurface(driver.device.instance, swapchain.surface, null)
-        defaultRenderTarget.destroy()
+        val vkSurface = surface.swapchain.surface
+        surface.destroy()
+        SDL_Vulkan_DestroySurface(driver.device.instance, vkSurface, null)
     }
 }

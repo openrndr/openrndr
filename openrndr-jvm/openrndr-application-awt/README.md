@@ -19,10 +19,15 @@ properties, and change Swing or Compose state from a program with `SwingUtilitie
 * Otherwise programs are drawn with OpenGL through [lwjgl3-awt](https://github.com/LWJGLX/lwjgl3-awt)'s `AWTGLCanvas`,
   or with OpenGL ES on Windows and Linux. lwjgl3-awt does not create OpenGL ES contexts on macOS.
 
+* With `-Dorg.openrndr.awt.graphics=vulkan` programs are drawn with the Vulkan driver of openrndr-vulkan, which has to
+  be on the class path. On macOS the canvas gets a Metal layer through JAWT that MoltenVK presents to, on Windows and
+  Linux lwjgl3-awt makes the Vulkan surface of the canvas, on Linux for X11. All canvases draw with one device. The
+  default is `gl`, the two cases above.
+
 ## Not supported
 
-Child windows, fullscreen windows, moving the cursor, window hit tests, manual presentation, and resource and draw
-threads.
+Child windows, fullscreen windows, moving the cursor, window hit tests and manual presentation. Resource and draw
+threads are only supported with Vulkan.
 
 ## Demos
 

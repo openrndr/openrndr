@@ -11,6 +11,7 @@ import org.openrndr.internal.gl3.DriverGL3Configuration
 import org.openrndr.internal.gl3.DriverTypeGL
 import org.openrndr.platform.Platform
 import org.openrndr.platform.PlatformType
+import org.openrndr.Program
 import java.awt.Canvas
 
 /**
@@ -63,6 +64,10 @@ internal class GLCanvas(data: GLData) : AWTGLCanvas(data), CanvasSurface {
     init {
         ignoreRepaint = true
     }
+
+    private val target = TargetGL()
+
+    override fun bindTarget(program: Program) = target.bind(program, pixelWidth, pixelHeight)
 
     override fun initGL() {
         when (DriverGL3Configuration.driverType) {

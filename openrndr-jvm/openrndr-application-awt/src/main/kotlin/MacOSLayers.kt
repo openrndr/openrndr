@@ -28,12 +28,17 @@ internal object MacOSLayers {
     private const val AUTORESIZE_WIDTH_HEIGHT = 2L or 16L
 
     /**
-     * Creates a retained, empty CALayer of the given frame and contents scale, release it with [release]
+     * Creates a retained, empty layer of class [className] with the given frame and contents scale, release it with
+     * [release]
      */
-    fun createLayer(x: Double, y: Double, width: Double, height: Double, contentsScale: Double): Long {
-        val allocated = JNI.invokePPP(ObjCRuntime.objc_getClass("CALayer"), sel("alloc"), objc_msgSend)
+    fun createLayer(
+        x: Double, y: Double, width: Double, height: Double, contentsScale: Double, className: String = "CALayer"
+    ): Long {
+        val layerClass = ObjCRuntime.objc_getClass(className)
+        require(layerClass != NULL) { "no class $className" }
+        val allocated = JNI.invokePPP(layerClass, sel("alloc"), objc_msgSend)
         val layer = JNI.invokePPP(allocated, sel("init"), objc_msgSend)
-        require(layer != NULL) { "failed to create a CALayer" }
+        require(layer != NULL) { "failed to create a $className" }
         JNI.invokePPPV(layer, sel("setAutoresizingMask:"), AUTORESIZE_WIDTH_HEIGHT, objc_msgSend)
         // the layer is not part of a layer tree yet, it is configured on this thread
         invokeNow(layer, "setFrame:") { it.doubleBytes(x, y, width, height) }
