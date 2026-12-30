@@ -90,6 +90,9 @@ class VulkanDevice(
     /** the Vulkan version of [physicalDevice], see [VK_API_VERSION_MAJOR] and [VK_API_VERSION_MINOR] */
     val apiVersion: Int
     val deviceName: String
+
+    /** is the device a software implementation that runs on the CPU, as lavapipe and SwiftShader are? */
+    val softwareDevice: Boolean
     val limits: Limits
 
     /** the device extensions that were enabled */
@@ -334,6 +337,7 @@ class VulkanDevice(
             vkGetPhysicalDeviceProperties(physicalDevice, properties)
             apiVersion = properties.apiVersion()
             deviceName = properties.deviceNameString()
+            softwareDevice = properties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_CPU
             val l = properties.limits()
             limits = Limits(
                 maxImageDimension2D = l.maxImageDimension2D(),

@@ -107,7 +107,9 @@ class TestCacheVulkan {
         val kept = directory.resolve("pipelines").listFiles()!!
         assertEquals(1, kept.size)
         assertTrue(kept[0].length() > 0)
-        assertEquals(kept[0].length().toInt(), drawWithNewDriver())
+        // lavapipe keeps no pipelines, the data it gives is 20 bytes of a header of 32, which is not read
+        val size = kept[0].length().toInt()
+        assertEquals(if (size >= 32) size else 0, drawWithNewDriver())
     }
 
     @Test

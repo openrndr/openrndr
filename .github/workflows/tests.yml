@@ -36,5 +36,12 @@ jobs:
           swapon --show
           free -h
 
-      - name: Test openrndr-gl3
+      - name: Install a Vulkan driver
+        # the runners have no GPU, lavapipe of Mesa is a Vulkan driver that runs on the CPU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers vulkan-tools
+          vulkaninfo --summary
+
+      - name: Test
         run: xvfb-run ./gradlew check
