@@ -40,3 +40,13 @@ if (process.env.GITHUB_ACTIONS) {
         browsers: ['ChromeHeadlessWithWebGL']
     });
 }
+
+// Mocha fails a test after 2 seconds by default. Tests that start applications compile their shaders, which takes
+// longer than that on the software renderer of the CI runners.
+config.set({
+    client: {
+        mocha: {
+            timeout: 30000
+        }
+    }
+});
