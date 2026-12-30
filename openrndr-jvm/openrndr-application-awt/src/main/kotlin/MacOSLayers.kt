@@ -5,7 +5,11 @@ import org.lwjgl.system.MemoryStack
 import org.lwjgl.system.MemoryUtil.NULL
 import org.lwjgl.system.MemoryUtil.memAddress
 import org.lwjgl.system.macosx.ObjCRuntime
+import java.awt.AWTException
+import java.awt.Canvas
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.SwingUtilities
 
 /**
  * Core Animation layers for AWT components on macOS, through the Objective-C runtime.
@@ -108,5 +112,58 @@ internal object MacOSLayers {
         val buffer = malloc(8 * values.size)
         values.forEachIndexed { index, value -> buffer.putDouble(index * 8, value) }
         return buffer
+    }
+}
+
+/**
+ * The JAWT surface layers of [canvas] on macOS, read on AWT's event thread and taken by the render thread.
+ *
+ * The peer of a canvas that is being added to a user interface is not complete yet on other threads, JAWT crashes
+ * when it reads the drawing surface of such a canvas.
+ */
+internal class SurfaceLayers(private val canvas: Canvas) {
+    private val requested = AtomicBoolean(false)
+
+    /** the surface layers that were read, retained */
+    private var layers = 0L
+
+    /**
+     * The surface layers of the canvas, retained, release them with [MacOSLayers.release]. 0 when they are not read
+     * yet: the event thread is asked to read them, take them in a later frame.
+     */
+    fun take(): Long {
+        synchronized(this) {
+            if (layers != 0L) {
+                return layers.also { layers = 0L }
+            }
+        }
+        if (requested.compareAndSet(false, true)) {
+            SwingUtilities.invokeLater {
+                try {
+                    if (canvas.isDisplayable && canvas.isShowing) {
+                        val read = org.lwjgl.awt.AWT(canvas).use { MacOSLayers.retain(it.platformInfo) }
+                        synchronized(this) {
+                            discard()
+                            layers = read
+                        }
+                    }
+                } catch (e: AWTException) {
+                    // the canvas has no drawing surface yet, the render thread asks again
+                } finally {
+                    requested.set(false)
+                }
+            }
+        }
+        return 0L
+    }
+
+    /** forgets surface layers that were read and not taken, when the canvas is removed. Called on the event thread */
+    fun clear() = synchronized(this) { discard() }
+
+    private fun discard() {
+        if (layers != 0L) {
+            MacOSLayers.release(layers)
+            layers = 0L
+        }
     }
 }

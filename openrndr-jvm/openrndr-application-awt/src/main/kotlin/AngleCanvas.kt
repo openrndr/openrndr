@@ -1,7 +1,6 @@
 package org.openrndr.awt
 
 import io.github.oshai.kotlinlogging.KotlinLogging
-import org.lwjgl.awt.AWT
 import org.lwjgl.awt.MacOSX
 import org.lwjgl.egl.EGL15.*
 import org.lwjgl.opengles.GLES
@@ -87,6 +86,8 @@ internal class AngleCanvas(private val vsync: Boolean) : Canvas(), CanvasSurface
     @Volatile
     private var scale = 1.0
 
+    private val surfaceLayersOfCanvas = SurfaceLayers(this)
+
     /** the JAWT surface layers of the canvas, retained */
     private var surfaceLayers = 0L
 
@@ -126,6 +127,7 @@ internal class AngleCanvas(private val vsync: Boolean) : Canvas(), CanvasSurface
         synchronized(lock) {
             destroySurface()
         }
+        surfaceLayersOfCanvas.clear()
         super.removeNotify()
     }
 
@@ -159,13 +161,11 @@ internal class AngleCanvas(private val vsync: Boolean) : Canvas(), CanvasSurface
     }
 
     private fun createSurface(): Boolean {
-        val platformInfo = try {
-            AWT(this).use { MacOSLayers.retain(it.platformInfo) }
-        } catch (e: java.awt.AWTException) {
-            logger.debug(e) { "the canvas has no drawing surface yet" }
+        surfaceLayers = surfaceLayersOfCanvas.take()
+        if (surfaceLayers == 0L) {
+            // the event thread reads them
             return false
         }
-        surfaceLayers = platformInfo
         val frame = layerBounds(this)
         layer = MacOSLayers.createLayer(
             frame[0].toDouble(), frame[1].toDouble(), frame[2].toDouble(), frame[3].toDouble(), scale
