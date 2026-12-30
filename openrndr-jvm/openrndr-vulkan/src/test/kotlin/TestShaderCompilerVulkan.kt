@@ -86,6 +86,24 @@ class TestShaderCompilerVulkan {
     }
 
     @Test
+    fun `source larger than the LWJGL stack compiles`() {
+        // the stack of LWJGL holds 64 KiB by default, the source is not to pass through it
+        val functions = (0 until 4000).joinToString("\n") { "float f$it(float x) { return x * 0.5 + $it.0; }" }
+        // main comes last and calls the last function, so all of the source has to arrive
+        val source = "#version 450\n$functions\nout vec4 o_color;\nvoid main() { o_color = vec4(f3999(1.0)); }\n"
+        assertTrue(source.length > 128 * 1024, "the source is ${source.length} bytes")
+        ShaderCompilerVulkan(cached = false).use { uncached ->
+            val spirv = uncached.compile(source, ShaderType.FRAGMENT, "large")
+            assertEquals(0x07230203, spirv.getInt(0))
+            // the errors of a large shader are reported as those of a small one
+            val error = assertFailsWith<ShaderCompilationException> {
+                uncached.compile(source.replace("f3999(1.0)", "missing(1.0)"), ShaderType.FRAGMENT, "large-broken")
+            }
+            assertTrue("missing" in error.message!!, error.message)
+        }
+    }
+
+    @Test
     fun `geometry shaders are rejected`() {
         assertFailsWith<IllegalArgumentException> {
             @Suppress("DEPRECATION")

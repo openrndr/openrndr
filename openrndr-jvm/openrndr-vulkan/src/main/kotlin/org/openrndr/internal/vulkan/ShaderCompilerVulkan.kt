@@ -5,6 +5,8 @@ import org.lwjgl.util.shaderc.Shaderc.*
 import org.openrndr.draw.ShaderType
 import org.lwjgl.Version
 import org.lwjgl.system.MemoryStack.stackPush
+import org.lwjgl.system.MemoryUtil.memFree
+import org.lwjgl.system.MemoryUtil.memUTF8
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -45,6 +47,8 @@ class ShaderCompilerVulkan(private val cached: Boolean = true) : AutoCloseable {
         "spv ${version.get(0)}.${revision.get(0)}, lwjgl ${Version.getVersion()}, vulkan 1.2, relaxed, auto bind, auto map"
     }
 
+    private val entryPoint = memUTF8("main")
+
     /** how many shaders were read from the cache and how many were compiled */
     var cacheHits = 0
         private set
@@ -72,7 +76,16 @@ class ShaderCompilerVulkan(private val cached: Boolean = true) : AutoCloseable {
             }
         }
         compiles++
-        val result = shaderc_compile_into_spv(compiler, source, kind, name, "main", options)
+        // the source is encoded on the heap: given as a string LWJGL encodes it on its stack, which holds 64 KiB.
+        // shaderc takes the source by its length, the names end in a zero
+        val sourceBytes = memUTF8(source, false)
+        val nameBytes = memUTF8(name)
+        val result = try {
+            shaderc_compile_into_spv(compiler, sourceBytes, kind, nameBytes, entryPoint, options)
+        } finally {
+            memFree(sourceBytes)
+            memFree(nameBytes)
+        }
         require(result != 0L) { "shaderc failed to compile '$name'" }
         try {
             if (shaderc_result_get_compilation_status(result) != shaderc_compilation_status_success) {
@@ -100,5 +113,6 @@ class ShaderCompilerVulkan(private val cached: Boolean = true) : AutoCloseable {
     override fun close() {
         shaderc_compile_options_release(options)
         shaderc_compiler_release(compiler)
+        memFree(entryPoint)
     }
 }
