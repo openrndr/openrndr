@@ -54,8 +54,9 @@ suspend fun <R> awaitChoice(vararg options: ChoiceOption<*, R>): R = suspendCanc
     for (registration in registrations) {
         registration.register()
     }
-    // an event that triggered while the listeners were registered leaves the later listeners registered
-    if (resumed.load()) {
+    // an event that triggered while the listeners were registered leaves the later listeners registered, and so
+    // does a cancellation: its handler ran before the listeners were there. A timeout cancels from another thread.
+    if (resumed.load() || continuation.isCancelled) {
         unregisterAll()
     }
 }

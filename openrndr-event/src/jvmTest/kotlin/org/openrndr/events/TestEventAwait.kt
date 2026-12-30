@@ -2,6 +2,7 @@ package org.openrndr.events
 
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import kotlin.test.Test
@@ -64,6 +65,21 @@ class TestEventAwait {
         val waiting = async(start = CoroutineStart.UNDISPATCHED) { awaitChoice(a, b) }
         waiting.cancel()
         yield()
+        assertFalse(a.hasListeners)
+        assertFalse(b.hasListeners)
+    }
+
+    @Test
+    fun awaitInACancelledCoroutineLeavesNoListeners() = runBlocking {
+        val a = Event<Int>()
+        val b = Event<Int>()
+        // the cancellation is seen before the listeners are registered, as with a timeout that passes on another
+        // thread while awaitChoice is still registering
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+            coroutineContext.cancel()
+            awaitChoice(a, b)
+        }
+        waiting.join()
         assertFalse(a.hasListeners)
         assertFalse(b.hasListeners)
     }
