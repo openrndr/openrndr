@@ -22,14 +22,17 @@ if (process.env.GITHUB_ACTIONS) {
         customLaunchers: {
             ChromeHeadlessWithWebGPU: {
                 base: 'Chrome',
+                // --use-angle=swiftshader and --enable-features=Vulkan, which other set-ups use, leave Chrome on Linux
+                // without an answer to the request for an adapter. WebGL, which the comparison with WebGL needs, works
+                // without them.
+                // In an arm64 Ubuntu container these flags give a SwiftShader device, but every test that reads
+                // pixels back still fails there: mapAsync is rejected as if the GPU process was lost. They have not
+                // run on a GitHub runner yet.
                 flags: [
                     '--headless=new',
-                    '--use-angle=swiftshader',
                     '--use-webgpu-adapter=swiftshader',
                     '--enable-unsafe-webgpu',
                     '--enable-unsafe-swiftshader',
-                    '--enable-features=Vulkan',
-                    '--ignore-gpu-blocklist',
                     '--no-sandbox',
                     '--disable-dev-shm-usage'
                 ]
