@@ -76,7 +76,9 @@ class RewrittenGlsl(
  *
  * One rewriter is for one program, see [rewriteProgram].
  *
- * This works on the declarations at the top level of the source, one on a line, as the generators write them.
+ * This works on the declarations at the top level of the source. They can go over several lines, declare several
+ * names and have locations and qualifiers; what the `#ifdef`s of the shader leave out is not rewritten. Uniforms of
+ * struct types are not supported.
  */
 class GlslRewriter {
     /** the first location of what the vertex stage passes on, by name */
@@ -102,7 +104,7 @@ class GlslRewriter {
     ): Pair<RewrittenGlsl, RewrittenGlsl> {
         val identifiers = identifier.findAll(fragmentSource).groupingBy { it.value }.eachCount()
         // an input that is read is named at least once more than in its declaration
-        usedVaryings = fragmentSource.lines().mapNotNull { inOutDeclaration.find(it) }
+        usedVaryings = normalise(fragmentSource).filter { it.active }.mapNotNull { inOutDeclaration.find(it.text) }
             .filter { it.groupValues[2] == "in" }.map { it.groupValues[4] }
             .filter { (identifiers[it] ?: 0) > 1 }.toSet()
         val vertex = rewrite(vertexSource, ShaderStageWebGPU.VERTEX, vertexFirstBinding)
@@ -118,6 +120,119 @@ class GlslRewriter {
         // on one line, as the rest of the rewriting takes declarations
         val joined = source.replace(storageBlockSpanningLines) { it.value.replace(Regex("""\s*\n\s*"""), " ") }
         return rewrite(joined, ShaderStageWebGPU.COMPUTE, firstBinding)
+    }
+
+    /** a line of a shader, and whether the preprocessor keeps it */
+    private class Line(val text: String, val active: Boolean)
+
+    /** the locations that inputs and outputs are declared with, by name */
+    private val declaredLocations = mutableMapOf<String, Int>()
+
+    /** the interpolation qualifiers other than flat that inputs and outputs are declared with, by name */
+    private val declaredQualifiers = mutableMapOf<String, String>()
+
+    /**
+     * Brings the declarations of uniforms, inputs and outputs in the form the rewriting takes them in: one on a line,
+     * without a location, an initial value or a qualifier other than flat. Lines that the preprocessor drops, as far
+     * as that can be told from the `#ifdef`s of the shader, are marked and left as they are.
+     */
+    private fun normalise(source: String): List<Line> {
+        val result = mutableListOf<Line>()
+        val defined = mutableSetOf<String>()
+
+        // of every open #if: is the code around it kept, was one of its branches kept, is this one, and is its
+        // condition one that is understood here
+        class Conditional(val outer: Boolean, var taken: Boolean, var active: Boolean, val known: Boolean)
+        val conditionals = ArrayDeque<Conditional>()
+        fun active() = conditionals.lastOrNull()?.active ?: true
+        fun evaluate(condition: String): Boolean? {
+            val c = condition.trim()
+            definedCondition.matchEntire(c)?.let { return (it.groupValues[2] in defined) != it.groupValues[1].isNotEmpty() }
+            return when (c) {
+                "0" -> false
+                "1" -> true
+                else -> null
+            }
+        }
+
+        var pending: String? = null
+        var depth = 0
+        for (raw in source.lines()) {
+            val directive = directiveLine.find(raw)
+            if (directive != null) {
+                val (name, rest) = directive.destructured
+                when (name) {
+                    "define" -> if (active()) defined.add(rest.trim().substringBefore(' ').substringBefore('('))
+                    "undef" -> if (active()) defined.remove(rest.trim())
+                    "ifdef", "ifndef", "if" -> {
+                        val value = when (name) {
+                            "ifdef" -> rest.trim() in defined
+                            "ifndef" -> rest.trim() !in defined
+                            else -> evaluate(rest)
+                        }
+                        val outer = active()
+                        // a condition that is not understood keeps all of its branches, as before
+                        conditionals.addLast(Conditional(outer, value ?: true, outer && (value ?: true), value != null))
+                    }
+
+                    "elif", "else" -> conditionals.lastOrNull()?.let {
+                        val value = if (name == "else") true else evaluate(rest)
+                        if (!it.known || value == null) {
+                            it.active = it.outer
+                        } else {
+                            it.active = it.outer && !it.taken && value
+                            it.taken = it.taken || value
+                        }
+                    }
+
+                    "endif" -> conditionals.removeLastOrNull()
+                }
+                result.add(Line(raw, true))
+                continue
+            }
+            if (!active()) {
+                result.add(Line(raw, false))
+                continue
+            }
+            // a declaration that goes on on the next lines
+            var line = raw
+            if (pending != null) {
+                line = pending + " " + raw.trim()
+                pending = null
+            }
+            val top = depth == 0
+            if (top && declarationStart.containsMatchIn(line) && !line.contains(';') && !line.contains('{')) {
+                pending = line
+                continue
+            }
+            depth += line.count { it == '{' } - line.count { it == '}' }
+            val declaration = if (top) declaration.find(line) else null
+            if (declaration == null) {
+                result.add(Line(line, true))
+                continue
+            }
+            val (layout, qualifiers, kind, precisionAndType, declarators) = declaration.destructured
+            // images and storage blocks keep their layouts, they are rewritten as they are
+            if (kind == "uniform" && (layout.isNotEmpty() || qualifiers.isNotBlank())) {
+                result.add(Line(line, true))
+                continue
+            }
+            val location = locationInLayout.find(layout)?.groupValues?.get(1)?.toInt()
+            val flat = if (Regex("""\bflat\b""").containsMatchIn(qualifiers)) "flat " else ""
+            val other = qualifiers.split(Regex("""\s+""")).filter { it.isNotEmpty() && it != "flat" }.joinToString(" ")
+            // one line for every name that is declared, without its initial value
+            declarators.split(',').forEachIndexed { index, declarator ->
+                val name = declarator.substringBefore('=').trim()
+                val bare = name.substringBefore('[').trim()
+                if (kind != "uniform") {
+                    location?.let { declaredLocations[bare] = it + index }
+                    if (other.isNotEmpty()) declaredQualifiers[bare] = "$other "
+                }
+                result.add(Line(if (kind == "uniform") "uniform $precisionAndType $name;" else "$flat$kind $precisionAndType $name;", true))
+            }
+        }
+        pending?.let { result.add(Line(it, true)) }
+        return result
     }
 
     private fun rewrite(originalSource: String, stage: ShaderStageWebGPU, firstBinding: Int): RewrittenGlsl {
@@ -146,7 +261,12 @@ class GlslRewriter {
         var depth = 0
         var location = 0
 
-        for (line in source.lines()) {
+        for (normalised in normalise(source)) {
+            val line = normalised.text
+            if (!normalised.active) {
+                out.add(line)
+                continue
+            }
             val top = depth == 0
             depth += line.count { it == '{' } - line.count { it == '}' }
             if (extension.containsMatchIn(line)) continue
@@ -205,9 +325,13 @@ class GlslRewriter {
                 val (flat, direction, type, name) = inOut.destructured
                 val varying = (stage == ShaderStageWebGPU.VERTEX) == (direction == "out")
                 val columns = matrixColumns[type]
+                val qualifiers = declaredQualifiers[name] ?: ""
                 if (!varying) {
-                    attributes.add(GlslAttribute(type, name, location))
-                    out.add("layout(location = ${location++}) $flat$direction $type $name;")
+                    // the location it is declared with, as the outputs of a fragment shader for several targets are
+                    val declared = declaredLocations[name] ?: location
+                    location = maxOf(location, declared + 1)
+                    attributes.add(GlslAttribute(type, name, declared))
+                    out.add("layout(location = $declared) $qualifiers$flat$direction $type $name;")
                     continue
                 }
                 if (stage == ShaderStageWebGPU.VERTEX && usedVaryings?.contains(name) != false) {
@@ -219,7 +343,7 @@ class GlslRewriter {
                     // the fragment stage does not read it, or the vertex stage does not write it
                     out.add("$type $name;")
                 } else if (columns == null) {
-                    out.add("layout(location = $first) $flat$direction $type $name;")
+                    out.add("layout(location = $first) $qualifiers$flat$direction $type $name;")
                 } else {
                     for (column in 0 until columns) {
                         out.add("layout(location = ${first + column}) flat $direction vec$columns ${name}_$column;")
@@ -324,6 +448,13 @@ class GlslRewriter {
         private val imageDeclaration = Regex(
             """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:readonly\s+|writeonly\s+)*)uniform\s+((?:\w+\s+)*?)image2D\s+(\w+)\s*;"""
         )
+        private val directiveLine = Regex("""^\s*#\s*(\w+)(.*)$""")
+        private val definedCondition = Regex("""(!?)\s*defined\s*\(?\s*(\w+)\s*\)?""")
+        private val declarationStart = Regex("""^\s*(?:layout\s*\([^)]*\)\s*)?(?:(?:flat|smooth|noperspective|centroid)\s+)*(?:uniform|in|out)\s""")
+        private val declaration = Regex(
+            """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:(?:flat|smooth|noperspective|centroid|readonly|writeonly)\s+)*)(uniform|in|out)\s+((?:(?:highp|mediump|lowp)\s+)?\w+(?:\s*\[[^\]]*\])?)\s+([^;{]+);"""
+        )
+        private val locationInLayout = Regex("""location\s*=\s*(\d+)""")
         private val storageBlockSpanningLines =
             Regex("""layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+\w+\s*\{[^}]*\}\s*\w*\s*;""")
         private val fragCoord = Regex("""\bgl_FragCoord\b""")

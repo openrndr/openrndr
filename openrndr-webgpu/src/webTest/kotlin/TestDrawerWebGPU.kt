@@ -42,6 +42,9 @@ import org.openrndr.draw.shaderStorageBuffer
 import org.openrndr.draw.shaderStorageFormat
 import org.openrndr.draw.vertexBuffer
 import org.openrndr.draw.vertexFormat
+import org.openrndr.filter.color.Copy
+import org.openrndr.filter.color.Delinearize
+import org.openrndr.filter.color.HybridLogGamma
 import org.openrndr.filter.color.Linearize
 import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
@@ -458,6 +461,26 @@ class TestDrawerWebGPU {
             assertColor(gray55, color(5, 5))
             assertColor(gray55, color(195, 95))
         }
+    }
+
+    @Test
+    fun appliesTheOtherFiltersOfOpenrndrFilter() = frame({
+        val source = gray()
+        val delinearized = colorBuffer(4, 4)
+        val copied = colorBuffer(4, 4)
+        val logGamma = colorBuffer(4, 4)
+        Delinearize().apply(source, delinearized)
+        Copy().apply(delinearized, copied)
+        HybridLogGamma().apply(source, logGamma)
+        clear(clear)
+        image(copied, 0.0, 0.0, 100.0, 100.0)
+        image(logGamma, 100.0, 0.0, 100.0, 100.0)
+    }) { color ->
+        // sRGB 128 is 0.2158 linear, which delinearized is 0.5020, and that is shown as 128 of 255 by an sRGB
+        // color buffer that holds it as a linear value: 188
+        assertColor(ColorRGBa(188 / 255.0, 188 / 255.0, 188 / 255.0, 1.0), color(50, 50))
+        // something is drawn by the other filter, without an error of WebGPU
+        assertEquals(true, color(150, 50).r > 0.1)
     }
 
     @Test

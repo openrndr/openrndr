@@ -139,6 +139,67 @@ class TestGeneratedShaderWebGPU {
     }
 
     @Test
+    fun rewritesDeclarationsInOtherForms() {
+        val (vertex, fragment) = GlslRewriter().rewriteProgram(
+            """
+            #define OR_IN_OUT
+            #ifdef OR_IN_OUT
+            in vec3 a_position;
+            #else
+            attribute vec3 a_position;
+            #endif
+            layout(location = 3) in vec2 a_texCoord0; // with a comment
+            uniform mat4 projection,
+                view;
+            noperspective out vec2 v_texCoord0;
+            out float v_a, v_b;
+            void main() {
+                v_texCoord0 = a_texCoord0;
+                v_a = 1.0; v_b = 2.0;
+                gl_Position = projection * view * vec4(a_position, 1.0);
+            }
+            """.trimIndent(),
+            """
+            #define OR_IN_OUT
+            #ifdef OR_IN_OUT
+            noperspective in vec2 v_texCoord0;
+            #else
+            varying vec2 v_texCoord0;
+            #endif
+            in float v_a, v_b;
+            #ifdef SOMETHING_ELSE
+            uniform vec3 tint;
+            #else
+            uniform vec4 tint;
+            #endif
+            uniform float gain = 2.0, offsets[3];
+            layout(location = 1) out vec4 o_normal;
+            layout(location = 0) out vec4 o_color;
+            void main() {
+                o_color = vec4(v_texCoord0, v_a + v_b, 1.0) * tint * gain + offsets[0];
+                o_normal = vec4(0.0);
+            }
+            """.trimIndent()
+        )
+        // the branch the preprocessor keeps, the location that is declared, both names of a declaration
+        assertEquals(mapOf("a_position" to 0, "a_texCoord0" to 3), vertex.attributes.associate { it.name to it.location })
+        assertEquals(listOf("projection", "view"), vertex.uniforms.map { it.name }.take(2))
+        assertTrue("layout(location = 0) noperspective out vec2 v_texCoord0;" in vertex.source)
+        assertTrue("layout(location = 1) out float v_a;" in vertex.source)
+        assertTrue("layout(location = 2) out float v_b;" in vertex.source)
+        assertTrue("attribute vec3 a_position;" in vertex.source)
+
+        assertEquals(mapOf("o_normal" to 1, "o_color" to 0), fragment.attributes.associate { it.name to it.location })
+        assertEquals(listOf("tint" to "vec4", "gain" to "float"), fragment.uniforms.map { it.name to it.type })
+        assertEquals(listOf("offsets" to 3), fragment.arrays.map { it.name to it.arraySize })
+        assertTrue("layout(location = 0) noperspective in vec2 v_texCoord0;" in fragment.source)
+        assertTrue("layout(location = 2) in float v_b;" in fragment.source)
+        // what the preprocessor drops is left alone
+        assertTrue("uniform vec3 tint;" in fragment.source)
+        assertTrue("varying vec2 v_texCoord0;" in fragment.source)
+    }
+
+    @Test
     fun drawsWithTheGeneratedRectangleShader() = runTest {
         val width = 100
         val height = 80
