@@ -91,10 +91,8 @@ session storage of the page, so a page that is loaded again starts faster.
 WebGPU does not have these:
 
 - geometry and tessellation shaders
-- index buffers of 16 bit indices are not made, and index buffers are not read in shaders
 - reading a vertex buffer or a shader storage buffer back without waiting: `readSuspend` waits for it
 - wrap modes other than clamp to edge, repeat and mirrored repeat
-- vector font maps, and uniform blocks of shade styles
 - atomic counter buffers and buffer textures
 - resolving the depth of a multisampled render target
 - drawing on all layers of a texture at once (`attachLayered`), which takes a geometry shader
@@ -104,6 +102,8 @@ WebGPU does not have these:
 These are not done yet:
 
 - image bindings of anything but a level of a color buffer, and arrays of images
+- index buffers of 16 bit indices, and index buffers in shaders
+- vector font maps, and uniform blocks of shade styles
 - cubemaps of integers in shaders: WebGPU reads integers by the position of a pixel only, which a cubemap has not
 
 What is not supported fails with a message that says so.
