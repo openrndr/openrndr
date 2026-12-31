@@ -49,6 +49,12 @@ fun main() {
             "text" -> textDemo()
             "bench" -> benchDemo()
             "still" -> stillDemo()
+            // the programs of openrndr-webgl-js-demo
+            "webgl01" -> webGLDemo01()
+            "webgl02" -> webGLDemo02()
+            "webgl03" -> webGLDemo03()
+            "webgl04" -> webGLDemo04()
+            "webgl05" -> webGLDemo05()
             else -> shapesDemo()
         }
     }
