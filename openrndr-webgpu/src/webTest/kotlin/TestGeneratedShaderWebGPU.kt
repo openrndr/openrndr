@@ -128,7 +128,7 @@ class TestGeneratedShaderWebGPU {
             """.trimIndent()
         )
         assertTrue("layout(location = 3) flat out vec4 v_matrix_3;" in vertex.source)
-        assertTrue("    v_matrix_3 = v_matrix[3];\n}" in vertex.source)
+        assertTrue("    v_matrix_3 = v_matrix[3];\n    gl_Position.y = -gl_Position.y;\n}" in vertex.source)
         assertTrue("layout(location = 3) flat in vec4 v_matrix_3;" in fragment.source)
         assertTrue("#define v_matrix mat4(v_matrix_0, v_matrix_1, v_matrix_2, v_matrix_3)" in fragment.source)
     }
@@ -187,13 +187,12 @@ class TestGeneratedShaderWebGPU {
         val instanceBuffer = buffer(device, instances, GPUBufferUsage.Vertex)
 
         val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
-        // pixels with the origin in the top-left corner to the clip space of Vulkan, which the shaders are translated
-        // from: y down and a depth from 0 to 1
+        // pixels with the origin in the top-left corner to clip space with y up, as the projections of openrndr
         val projection = floatArrayOf(
             2f / width, 0f, 0f, 0f,
-            0f, 2f / height, 0f, 0f,
+            0f, -2f / height, 0f, 0f,
             0f, 0f, 0f, 0f,
-            -1f, -1f, 0.5f, 1f
+            -1f, 1f, 0.5f, 1f
         )
         val uniforms = mapOf(
             "u_modelNormalMatrix" to identity,

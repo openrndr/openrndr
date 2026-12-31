@@ -10,8 +10,11 @@ kotlin {
     sourceSets {
         getByName("webMain") {
             dependencies {
-                api(project(":openrndr-color"))
-                api(project(":openrndr-shape"))
+                api(project(":openrndr-application"))
+                api(project(":openrndr-draw"))
+                implementation(project(":openrndr-gl-common"))
+                // the buffer writer and the keyboard driver, which do not depend on WebGL
+                implementation(project(":openrndr-js:openrndr-webgl"))
                 api(libs.webgpu.browser)
                 implementation(libs.webgpu.descriptors)
                 implementation(libs.kotlin.coroutines)

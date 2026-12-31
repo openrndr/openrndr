@@ -225,7 +225,16 @@ class SurfaceWebGPU private constructor(
         adapter.close()
     }
 
+    /** the format of the views of the canvas that take linear colors and store them as sRGB */
+    val srgbFormat: GPUTextureFormat get() = srgbFormat(format)
+
     companion object {
+        private fun srgbFormat(format: GPUTextureFormat) = when (format) {
+            GPUTextureFormat.BGRA8Unorm -> GPUTextureFormat.BGRA8UnormSrgb
+            GPUTextureFormat.RGBA8Unorm -> GPUTextureFormat.RGBA8UnormSrgb
+            else -> format
+        }
+
         /**
          * Requests a WebGPU device and configures [canvas] for it.
          *
@@ -240,6 +249,8 @@ class SurfaceWebGPU private constructor(
                 SurfaceConfiguration(
                     device = device,
                     format = format,
+                    // the driver draws linear colors into a view that encodes them as sRGB
+                    viewFormats = setOf(srgbFormat(format)),
                     // copy source, to read the pixels of the canvas
                     usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc
                 )

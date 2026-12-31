@@ -1,0 +1,450 @@
+@file:Suppress("DEPRECATION")
+
+package org.openrndr.webgpu
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import org.graphiks.webgpu.GPUBlendFactor
+import org.graphiks.webgpu.GPUBlendOperation
+import org.graphiks.webgpu.GPUBuffer
+import org.graphiks.webgpu.GPUCommandEncoder
+import org.graphiks.webgpu.GPUDevice
+import org.graphiks.webgpu.GPULoadOp
+import org.graphiks.webgpu.GPUPrimitiveTopology
+import org.graphiks.webgpu.GPURenderPassEncoder
+import org.graphiks.webgpu.GPURenderPipeline
+import org.graphiks.webgpu.GPUStoreOp
+import org.graphiks.webgpu.GPUTextureView
+import org.graphiks.webgpu.GPUVertexFormat
+import org.graphiks.webgpu.GPUVertexStepMode
+import org.graphiks.webgpu.descriptors.BlendComponent
+import org.graphiks.webgpu.descriptors.BlendState
+import org.graphiks.webgpu.descriptors.Color
+import org.graphiks.webgpu.descriptors.ColorTargetState
+import org.graphiks.webgpu.descriptors.FragmentState
+import org.graphiks.webgpu.descriptors.PrimitiveState
+import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
+import org.graphiks.webgpu.descriptors.RenderPassDescriptor
+import org.graphiks.webgpu.descriptors.RenderPipelineDescriptor
+import org.graphiks.webgpu.descriptors.TextureViewDescriptor
+import org.graphiks.webgpu.descriptors.VertexAttribute
+import org.graphiks.webgpu.descriptors.VertexBufferLayout
+import org.graphiks.webgpu.descriptors.VertexState
+import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.*
+import org.openrndr.internal.*
+import org.openrndr.internal.glcommon.FontImageMapManager
+import org.openrndr.internal.glcommon.ShadeStyleManagerGLCommon
+import org.openrndr.internal.glcommon.ShaderGeneratorsGLCommon
+import org.openrndr.shape.Rectangle
+
+private val logger = KotlinLogging.logger { }
+
+internal fun unsupported(what: String): Nothing = error("$what: not supported by the WebGPU driver yet")
+
+/**
+ * The start of a driver that draws with WebGPU.
+ *
+ * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, as long as
+ * they have no textures. There are no color buffers, render targets, depth buffers or index buffers yet, creating
+ * one fails with a message that says so.
+ *
+ * What is drawn is recorded in a render pass and reaches the canvas with [submit], which the application calls at the
+ * end of a frame.
+ *
+ * @param surface the canvas and the device that draws on it
+ * @param translator translates the GLSL of openrndr to WGSL
+ */
+class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver {
+    val device: GPUDevice = surface.device
+
+    /** the bound render targets, the last one is drawn on */
+    internal val targets = ArrayDeque<RenderTarget>()
+
+    init {
+        logger.debug { "Creating WebGPU driver" }
+        Driver.driver = this
+    }
+
+    override val contextID: Long get() = 1L
+
+    override fun enableErrorChecking() {
+    }
+
+    override val shaderLanguage: ShaderLanguage = GLSL("450")
+
+    /**
+     * The preamble of the shaders of shade styles and filters: the GLSL of desktop OpenGL, which is what the translator
+     * to WGSL takes. OR_WEBGPU tells the driver apart.
+     */
+    override fun shaderConfiguration(type: ShaderType): String = """
+        #version 450
+        #define OR_IN_OUT
+        #define OR_GL
+        #define OR_WEBGPU
+    """.trimIndent()
+
+    override val shaderGenerators: ShaderGenerators by lazy { ShaderGeneratorsGLCommon() }
+    override val fontImageMapManager: FontMapManager by lazy { FontImageMapManager() }
+    override val fontVectorMapManager: FontMapManager get() = unsupported("vector font maps")
+
+    override val properties: DriverProperties by lazy {
+        DriverProperties(
+            maxRenderTargetSamples = 4,
+            maxTextureSamples = 4,
+            maxTextureSize = 8192,
+            hasComputeShaders = false,
+            hasCommandBuffers = false,
+            hasZeroToOneDepth = false
+        )
+    }
+
+    // -- resources
+
+    override fun createShader(
+        vsCode: String,
+        tcsCode: String?,
+        tesCode: String?,
+        gsCode: String?,
+        fsCode: String,
+        name: String,
+        session: Session?
+    ): Shader {
+        require(tcsCode == null && tesCode == null && gsCode == null) {
+            "WebGPU has vertex and fragment shaders only"
+        }
+        logger.debug { "Creating shader: $name" }
+        return ShaderWebGPU(this, vsCode, fsCode, name, session)
+    }
+
+    override fun createShadeStyleManager(
+        name: String,
+        vsGenerator: (ShadeStructure) -> String,
+        tcsGenerator: ((ShadeStructure) -> String)?,
+        tesGenerator: ((ShadeStructure) -> String)?,
+        gsGenerator: ((ShadeStructure) -> String)?,
+        fsGenerator: (ShadeStructure) -> String,
+        session: Session?
+    ): ShadeStyleManager {
+        require(tcsGenerator == null && tesGenerator == null && gsGenerator == null) {
+            "WebGPU has vertex and fragment shaders only"
+        }
+        return ShadeStyleManagerGLCommon(name, vsGenerator, tcsGenerator, tesGenerator, gsGenerator, fsGenerator)
+    }
+
+    override fun createDynamicVertexBuffer(format: VertexFormat, vertexCount: Int, session: Session?): VertexBuffer =
+        VertexBufferWebGPU(this, format, vertexCount, session)
+
+    override fun createComputeShader(code: String, name: String, session: Session?): ComputeShader =
+        unsupported("compute shaders")
+
+    override fun createComputeStyleManager(session: Session?): ComputeStyleManager = unsupported("compute styles")
+
+    override fun createRenderTarget(
+        width: Int, height: Int, contentScale: Double, multisample: BufferMultisample, session: Session?
+    ): RenderTarget = unsupported("render targets")
+
+    override fun createColorBuffer(
+        width: Int, height: Int, contentScale: Double, format: ColorFormat, type: ColorType,
+        multisample: BufferMultisample, levels: Int, session: Session?
+    ): ColorBuffer = unsupported("color buffers")
+
+    override fun createDepthBuffer(
+        width: Int, height: Int, format: DepthFormat, multisample: BufferMultisample, session: Session?
+    ): DepthBuffer = unsupported("depth buffers")
+
+    override fun createArrayCubemap(
+        width: Int, layers: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
+    ): ArrayCubemap = unsupported("array cubemaps")
+
+    override fun createArrayTexture(
+        width: Int, height: Int, layers: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
+    ): ArrayTexture = unsupported("array textures")
+
+    override fun createCubemap(
+        width: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
+    ): Cubemap = unsupported("cubemaps")
+
+    override fun createVolumeTexture(
+        width: Int, height: Int, depth: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
+    ): VolumeTexture = unsupported("volume textures")
+
+    override fun createBufferTexture(
+        elementCount: Int, format: ColorFormat, type: ColorType, session: Session?
+    ): BufferTexture = error("WebGPU has no buffer textures")
+
+    override fun createAtomicCounterBuffer(counterCount: Int, session: Session?): AtomicCounterBuffer =
+        error("WebGPU has no atomic counter buffers")
+
+    override fun createDynamicIndexBuffer(elementCount: Int, type: IndexType, session: Session?): IndexBuffer =
+        unsupported("index buffers")
+
+    override fun createShaderStorageBuffer(format: ShaderStorageFormat, session: Session?): ShaderStorageBuffer =
+        unsupported("shader storage buffers")
+
+    override fun createCommandBuffer(size: UInt, session: Session?): CommandBuffer<Command> =
+        unsupported("command buffers")
+
+    override fun createIndexedCommandBuffer(size: UInt, session: Session?): CommandBuffer<IndexedCommand> =
+        unsupported("command buffers")
+
+    override fun createCommand(vertexCount: UInt, instanceCount: UInt, baseVertex: Int, baseInstance: UInt): Command =
+        unsupported("command buffers")
+
+    override fun createIndexedCommand(
+        vertexCount: UInt, instanceCount: UInt, firstIndex: UInt, baseVertex: Int, baseInstance: UInt
+    ): IndexedCommand = unsupported("command buffers")
+
+    override fun createGpuTimer(): GpuTimer = UnsupportedGpuTimer()
+
+    override fun internalShaderResource(resourceId: String): String = unsupported("the shader resource $resourceId")
+
+    // -- the frame
+
+    private var encoder: GPUCommandEncoder? = null
+    private var pass: GPURenderPassEncoder? = null
+    private var view: GPUTextureView? = null
+
+    /** the color to clear the canvas with when the next render pass starts */
+    private var pendingClear: ColorRGBa? = null
+
+    /** the buffers of the uniforms of the recorded draws */
+    private val frameBuffers = mutableListOf<GPUBuffer>()
+
+    override val activeRenderTarget: RenderTarget
+        get() = targets.lastOrNull() ?: error("no render target is bound")
+
+    /** The render pass on the canvas, started when there is none. */
+    private fun pass(): GPURenderPassEncoder {
+        pass?.let { return it }
+        val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
+        val view = surface.surface.getCurrentTexture().texture.createView(TextureViewDescriptor(format = surface.srgbFormat))
+        this.view = view
+        // the color is linear, the view of the canvas encodes it as sRGB
+        val clear = pendingClear?.toLinear()
+        pendingClear = null
+        return encoder.beginRenderPass(
+            RenderPassDescriptor(
+                listOf(
+                    RenderPassColorAttachment(
+                        view = view,
+                        loadOp = if (clear != null) GPULoadOp.Clear else GPULoadOp.Load,
+                        storeOp = GPUStoreOp.Store,
+                        clearValue = clear?.let { Color(it.r, it.g, it.b, it.alpha) }
+                    )
+                )
+            )
+        ).also { pass = it }
+    }
+
+    /**
+     * Sends what is recorded to the GPU. The application does this at the end of a frame, the driver before it
+     * changes a buffer that recorded draws read.
+     */
+    fun submit() {
+        if (pendingClear != null) {
+            pass()
+        }
+        pass?.end()
+        pass = null
+        encoder?.let { device.queue.submit(listOf(it.finish())) }
+        encoder = null
+        view?.close()
+        view = null
+        frameBuffers.forEach { it.close() }
+        frameBuffers.clear()
+    }
+
+    override fun finish() = submit()
+
+    override fun clear(color: ColorRGBa) {
+        // a render pass clears when it starts, what is recorded stays below the clear
+        pass?.end()
+        pass = null
+        pendingClear = color
+    }
+
+    // -- draw state
+
+    private var blendMode = BlendMode.OVER
+    private var clip: Rectangle? = null
+
+    override fun setState(drawStyle: DrawStyle) {
+        blendMode = drawStyle.blendMode ?: activeRenderTarget.blendModes.firstOrNull() ?: BlendMode.OVER
+        clip = drawStyle.clip
+    }
+
+    private fun blendState(blendMode: BlendMode): BlendState? {
+        fun state(
+            source: GPUBlendFactor, destination: GPUBlendFactor, operation: GPUBlendOperation = GPUBlendOperation.Add
+        ) = BlendComponent(operation, source, destination).let { BlendState(it, it) }
+        return when (blendMode) {
+            BlendMode.OVER -> state(GPUBlendFactor.One, GPUBlendFactor.OneMinusSrcAlpha)
+            BlendMode.BLEND -> state(GPUBlendFactor.SrcAlpha, GPUBlendFactor.OneMinusSrcAlpha)
+            BlendMode.ADD -> state(GPUBlendFactor.One, GPUBlendFactor.One)
+            BlendMode.REPLACE -> null
+            BlendMode.MIN -> state(GPUBlendFactor.One, GPUBlendFactor.One, GPUBlendOperation.Min)
+            BlendMode.MAX -> state(GPUBlendFactor.One, GPUBlendFactor.One, GPUBlendOperation.Max)
+            else -> unsupported("the blend mode $blendMode")
+        }
+    }
+
+    // -- pipelines
+
+    /** what a render pipeline is made for */
+    private data class PipelineKey(
+        val shader: ShaderWebGPU,
+        val vertexFormats: List<VertexFormat>,
+        val instanceFormats: List<VertexFormat>,
+        val primitive: DrawPrimitive,
+        val blendMode: BlendMode
+    )
+
+    private val pipelines = mutableMapOf<PipelineKey, GPURenderPipeline>()
+
+    /** Closes the pipelines of a shader that is destroyed. */
+    internal fun forget(shader: ShaderWebGPU) {
+        pipelines.keys.filter { it.shader === shader }.forEach { pipelines.remove(it)?.close() }
+    }
+
+    private fun bufferLayout(shader: ShaderWebGPU, format: VertexFormat, instances: Boolean): VertexBufferLayout {
+        val prefix = if (instances) "i" else "a"
+        val attributes = format.items.mapNotNull { item ->
+            // padding has no attribute, and neither has what the shader does not declare
+            val location = shader.attributeLocations["${prefix}_${item.attribute}"]
+            if (item.attribute == "_" || location == null) return@mapNotNull null
+            require(item.arraySize == 1) { "the attribute ${item.attribute}: arrays are not supported yet" }
+            val vertexFormat = when (item.type) {
+                VertexElementType.FLOAT32 -> GPUVertexFormat.Float32
+                VertexElementType.VECTOR2_FLOAT32 -> GPUVertexFormat.Float32x2
+                VertexElementType.VECTOR3_FLOAT32 -> GPUVertexFormat.Float32x3
+                VertexElementType.VECTOR4_FLOAT32 -> GPUVertexFormat.Float32x4
+                else -> unsupported("vertex attributes of type ${item.type}")
+            }
+            VertexAttribute(vertexFormat, item.offset.toULong(), location.toUInt())
+        }
+        return VertexBufferLayout(
+            format.size.toULong(), attributes, if (instances) GPUVertexStepMode.Instance else GPUVertexStepMode.Vertex
+        )
+    }
+
+    private fun pipeline(key: PipelineKey): GPURenderPipeline = pipelines.getOrPut(key) {
+        val shader = key.shader
+        if (shader.hasTextures) unsupported("the textures of the shader ${shader.name}")
+        val topology = when (key.primitive) {
+            DrawPrimitive.TRIANGLES -> GPUPrimitiveTopology.TriangleList
+            DrawPrimitive.TRIANGLE_STRIP -> GPUPrimitiveTopology.TriangleStrip
+            DrawPrimitive.LINES -> GPUPrimitiveTopology.LineList
+            DrawPrimitive.LINE_STRIP -> GPUPrimitiveTopology.LineStrip
+            DrawPrimitive.POINTS -> GPUPrimitiveTopology.PointList
+            else -> unsupported("the primitive ${key.primitive}")
+        }
+        device.createRenderPipeline(
+            RenderPipelineDescriptor(
+                vertex = VertexState(
+                    module = shader.vertexModule,
+                    entryPoint = "main",
+                    buffers = key.vertexFormats.map { bufferLayout(shader, it, false) } +
+                            key.instanceFormats.map { bufferLayout(shader, it, true) }
+                ),
+                primitive = PrimitiveState(topology),
+                fragment = FragmentState(
+                    targets = listOf(ColorTargetState(surface.srgbFormat, blendState(key.blendMode))),
+                    module = shader.fragmentModule,
+                    entryPoint = "main"
+                ),
+                layout = shader.pipelineLayout,
+                label = shader.name
+            )
+        )
+    }
+
+    // -- draws
+
+    private fun draw(
+        shader: Shader,
+        vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>,
+        drawPrimitive: DrawPrimitive,
+        vertexOffset: Int,
+        vertexCount: Int,
+        instanceOffset: Int,
+        instanceCount: Int
+    ) {
+        shader as ShaderWebGPU
+        if (vertexCount == 0 || instanceCount == 0) return
+        val pipeline = pipeline(
+            PipelineKey(
+                shader, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
+                drawPrimitive, blendMode
+            )
+        )
+        val (bindGroup, buffers) = shader.createBindGroup()
+        frameBuffers.addAll(buffers)
+
+        val pass = pass()
+        pass.setPipeline(pipeline)
+        pass.setBindGroup(0u, bindGroup)
+        (vertexBuffers + instanceAttributes).forEachIndexed { index, buffer ->
+            pass.setVertexBuffer(index.toUInt(), (buffer as VertexBufferWebGPU).buffer)
+        }
+        val target = activeRenderTarget
+        val width = surface.width
+        val height = surface.height
+        val clip = clip
+        if (clip == null) {
+            pass.setScissorRect(0u, 0u, width.toUInt(), height.toUInt())
+        } else {
+            // the clip rectangle has its origin in the top-left corner, as the scissor rectangle of WebGPU
+            val scale = target.contentScale
+            val x0 = (clip.x * scale).toInt().coerceIn(0, width)
+            val y0 = (clip.y * scale).toInt().coerceIn(0, height)
+            val x1 = ((clip.x + clip.width) * scale).toInt().coerceIn(x0, width)
+            val y1 = ((clip.y + clip.height) * scale).toInt().coerceIn(y0, height)
+            pass.setScissorRect(x0.toUInt(), y0.toUInt(), (x1 - x0).toUInt(), (y1 - y0).toUInt())
+        }
+        pass.draw(vertexCount.toUInt(), instanceCount.toUInt(), vertexOffset.toUInt(), instanceOffset.toUInt())
+    }
+
+    override fun drawVertexBuffer(
+        shader: Shader, vertexBuffers: List<VertexBuffer>, drawPrimitive: DrawPrimitive, vertexOffset: Int,
+        vertexCount: Int, verticesPerPatch: Int
+    ) = draw(shader, vertexBuffers, emptyList(), drawPrimitive, vertexOffset, vertexCount, 0, 1)
+
+    override fun drawInstances(
+        shader: Shader, vertexBuffers: List<VertexBuffer>, instanceAttributes: List<VertexBuffer>,
+        drawPrimitive: DrawPrimitive, vertexOffset: Int, vertexCount: Int, instanceOffset: Int, instanceCount: Int,
+        verticesPerPatch: Int
+    ) = draw(
+        shader, vertexBuffers, instanceAttributes, drawPrimitive, vertexOffset, vertexCount, instanceOffset,
+        instanceCount
+    )
+
+    override fun drawIndexedVertexBuffer(
+        shader: Shader, indexBuffer: IndexBuffer, vertexBuffers: List<VertexBuffer>, drawPrimitive: DrawPrimitive,
+        indexOffset: Int, indexCount: Int, verticesPerPatch: Int
+    ) = unsupported("indexed draws")
+
+    override fun drawIndexedInstances(
+        shader: Shader, indexBuffer: IndexBuffer, vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>, drawPrimitive: DrawPrimitive, indexOffset: Int, indexCount: Int,
+        instanceOffset: Int, instanceCount: Int, verticesPerPatch: Int
+    ) = unsupported("indexed draws")
+
+    override fun drawCommandBuffer(
+        shader: Shader, commandBuffer: CommandBuffer<Command>, vertexBuffers: List<VertexBuffer>,
+        instanceAttributes: List<VertexBuffer>, drawPrimitive: DrawPrimitive, commandCount: Int,
+        commandBufferIndex: Int
+    ) = unsupported("command buffers")
+
+    override fun drawIndexedCommandBuffer(
+        shader: Shader, indexBuffer: IndexBuffer, commandBuffer: CommandBuffer<IndexedCommand>,
+        vertexBuffers: List<VertexBuffer>, instanceAttributes: List<VertexBuffer>, primitiveType: DrawPrimitive,
+        commandCount: Int, commandBufferIndex: Int
+    ) = unsupported("command buffers")
+
+    override fun memoryBarrier(barriers: Set<MemoryBarrier>) {
+    }
+
+    override fun destroyContext(context: Long) {
+    }
+}

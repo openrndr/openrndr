@@ -45,6 +45,7 @@ class RewrittenGlsl(
  * - inputs and outputs get locations, the same ones in both stages for what goes from one to the other
  * - a matrix that goes from the vertex to the fragment stage is passed as its columns
  *
+ * - the vertex stage keeps the clip space of OpenGL, with y up
  * - what the vertex stage passes on but the fragment stage does not read is dropped: WebGPU only guarantees 16
  *   locations between the stages, and the shaders of openrndr declare more than that
  *
@@ -168,13 +169,15 @@ class GlslRewriter {
             }
         }
         var text = out.joinToString("\n")
-        if (splits.isNotEmpty()) {
-            // the columns are copied at the end of main, which is the last function of the generated shaders
-            val copies = splits.joinToString("\n") { (name, columns) ->
-                (0 until columns).joinToString("\n") { "    ${name}_$it = $name[$it];" }
-            }
+        if (stage == ShaderStageWebGPU.VERTEX) {
+            // these go at the end of main, which is the last function of the generated shaders
+            val copies = splits.flatMap { (name, columns) ->
+                (0 until columns).map { "    ${name}_$it = $name[$it];" }
+            // the translator takes the shader for one of Vulkan, where y points down, and flips y. The shaders of
+            // openrndr are written for OpenGL, where y points up as in WebGPU, so this undoes the flip.
+            } + "    gl_Position.y = -gl_Position.y;"
             val end = text.lastIndexOf('}')
-            text = text.substring(0, end) + copies + "\n" + text.substring(end)
+            text = text.substring(0, end) + copies.joinToString("\n") + "\n" + text.substring(end)
         }
         // the names of Vulkan, where these are unsigned
         text = text.replace(instanceId, "int(gl_InstanceIndex)").replace(vertexId, "int(gl_VertexIndex)")
@@ -184,9 +187,10 @@ class GlslRewriter {
 
     private companion object {
         val identifier = Regex("""\b[A-Za-z_]\w*\b""")
+        // the generators for browsers write the precision qualifiers of OpenGL ES, which mean nothing here
         val extension = Regex("""^\s*#extension""")
-        val uniformDeclaration = Regex("""^\s*uniform\s+(\w+)\s*(\[[^\]]*\])?\s+(\w+)\s*(\[[^\]]*\])?\s*;""")
-        val inOutDeclaration = Regex("""^\s*(flat\s+)?(in|out)\s+(\w+)\s+(\w+)\s*;""")
+        val uniformDeclaration = Regex("""^\s*uniform\s+(?:(?:highp|mediump|lowp)\s+)?(\w+)\s*(\[[^\]]*\])?\s+(\w+)\s*(\[[^\]]*\])?\s*;""")
+        val inOutDeclaration = Regex("""^\s*(flat\s+)?(in|out)\s+(?:(?:highp|mediump|lowp)\s+)?(\w+)\s+(\w+)\s*;""")
         val opaqueType = Regex("""^(sampler|isampler|usampler|image|iimage|uimage|texture)""")
         val instanceId = Regex("""\bgl_InstanceID\b""")
         val vertexId = Regex("""\bgl_VertexID\b""")
