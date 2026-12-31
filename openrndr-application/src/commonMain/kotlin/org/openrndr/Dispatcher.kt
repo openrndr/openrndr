@@ -48,12 +48,30 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
         return if (first == Long.MAX_VALUE) null else (first - currentTimeMillis()).coerceAtLeast(0L)
     }
 
+    /** set by [stop] */
+    @kotlin.concurrent.Volatile
+    var stopped = false
+        private set
+
+    /**
+     * Stops the dispatcher: what is queued is dropped, also the tasks of the [execute] that is going on that did not
+     * run yet, and nothing that is dispatched afterwards runs. The coroutines that were waiting for it do not go on.
+     * For a program that is gone, as one of which the application is closed while other programs go on.
+     */
+    fun stop() {
+        stopped = true
+        synchronized(toRunLock) { toRun.clear() }
+        synchronized(toRunAfterLock) { toRunAfter.clear() }
+        synchronized(toContinueAfterLock) { toContinueAfter.clear() }
+    }
+
     override fun isDispatchNeeded(context: CoroutineContext): Boolean = true
     override fun toString(): String {
         return "MainCoroutineDispatcher"
     }
 
     override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
+        if (stopped) return
         synchronized(toContinueAfterLock) {
             if (logger.isTraceEnabled()) logger.trace { "scheduleResume $timeMillis $continuation" }
             toContinueAfter.add(Pair(currentTimeMillis() + timeMillis, continuation))
@@ -66,6 +84,7 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
         get() = this
 
      override fun dispatch(context: CoroutineContext, block: Runnable) {
+        if (stopped) return
         synchronized(toRunLock) {
             if (logger.isTraceEnabled()) logger.trace { "dispatching $block" }
             toRun.add(block)
@@ -89,6 +108,8 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
                 val copy = ArrayList(toRun)
                 toRun.clear()
                 for (i in copy.indices) {
+                    // a task can stop the dispatcher
+                    if (stopped) break
                     val runnable = copy[i]
                     if (logger.isTraceEnabled()) logger.trace { "running $runnable" }
                     runnable.run()
@@ -102,6 +123,7 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
                 val toDo = toRunAfter.filter { it.first <= time }
                 toRunAfter.removeAll { it.first <= time }
                 for ((_, runnable) in toDo) {
+                    if (stopped) break
                     if (logger.isTraceEnabled()) logger.trace { "running $runnable" }
                     runnable.run()
                 }
@@ -113,6 +135,7 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
                 val toDo = toContinueAfter.filter { it.first <= time }
                 toContinueAfter.removeAll { it.first <= time }
                 for ((_, continuation) in toDo) {
+                    if (stopped) break
                     with(continuation) {
                         if (logger.isTraceEnabled()) logger.trace { "resuming $continuation" }
                         @Suppress("EXPERIMENTAL_API_USAGE")
