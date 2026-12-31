@@ -28,7 +28,15 @@ private fun publishImageLoad(milliseconds: Double, width: Int, height: Int): Uni
 
 private fun now(): Double = js("performance.now()")
 
+/** the page of openrndr-web-demo, with a canvas for each of its ten programs */
+private fun isPageOfPrograms(): Boolean = js("!!document.getElementById('openrndr-canvas-0')")
+
 fun main() {
+    if (isPageOfPrograms()) {
+        // the ten applications of openrndr-web-demo
+        webDemo()
+        return
+    }
     val name = selectedProgramName()
     application {
         when (name) {
