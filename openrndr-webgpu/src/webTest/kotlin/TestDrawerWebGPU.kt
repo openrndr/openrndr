@@ -9,14 +9,17 @@ import org.openrndr.draw.CullTestPass
 import org.openrndr.draw.DepthRange
 import org.openrndr.draw.DepthTestPass
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
 import org.openrndr.draw.MinifyingFilter
 import org.openrndr.draw.colorBuffer
+import org.openrndr.draw.filterShaderFromCode
 import org.openrndr.draw.isolated
 import org.openrndr.draw.isolatedWithTarget
 import org.openrndr.draw.renderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.shadeStyle
+import org.openrndr.filter.color.Linearize
 import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
 import org.openrndr.shape.Rectangle
@@ -298,6 +301,71 @@ class TestDrawerWebGPU {
             assertColor(green, color(125, 50))
             assertColor(clear, color(175, 50))
         }
+    }
+
+    /** a color buffer of 4 by 4 of which every byte but alpha is 128 */
+    private fun gray() = colorBuffer(4, 4).apply {
+        val bytes = MPPBuffer.allocate(4 * 4 * 4)
+        repeat(4 * 4) {
+            repeat(3) { bytes.put(128.toByte()) }
+            bytes.put(255.toByte())
+        }
+        bytes.rewind()
+        write(bytes, ColorFormat.RGBa, ColorType.UINT8, 0, 0, 4, 4, 0)
+    }
+
+    private val gray128 = ColorRGBa(128 / 255.0, 128 / 255.0, 128 / 255.0, 1.0)
+    private val gray55 = ColorRGBa(55 / 255.0, 55 / 255.0, 55 / 255.0, 1.0)
+
+    @Test
+    fun appliesAFilterOfOpenrndrFilter() = runTest {
+        // an image is shown as it is stored
+        runFrame({
+            clear(clear)
+            image(gray(), 0.0, 0.0, 200.0, 100.0)
+        }) { color -> assertColor(gray128, color(100, 50)) }
+        // the linear value of sRGB 128 is 0.2158, or 55 of 255
+        runFrame({
+            val source = gray()
+            val result = colorBuffer(4, 4)
+            Linearize().apply(source, result)
+            clear(clear)
+            image(result, 0.0, 0.0, 200.0, 100.0)
+        }) { color ->
+            assertColor(gray55, color(100, 50))
+            assertColor(gray55, color(5, 5))
+            assertColor(gray55, color(195, 95))
+        }
+    }
+
+    @Test
+    fun appliesAFilterWithParameters() = frame({
+        val filter = Filter(
+            filterShaderFromCode(
+                """
+                in vec2 v_texCoord0;
+                uniform sampler2D tex0;
+                uniform float gain;
+                uniform vec4 tint;
+                out vec4 o_color;
+                void main() {
+                    // the left half of the input
+                    vec4 c = texture(tex0, v_texCoord0);
+                    o_color = v_texCoord0.x < 0.5 ? vec4(c.rgb * gain, 1.0) : tint;
+                }
+                """.trimIndent(), "test-filter"
+            )
+        )
+        filter.parameters["gain"] = 0.0
+        filter.parameters["tint"] = ColorRGBa(0.0, 1.0, 0.0, 1.0)
+        val result = colorBuffer(4, 4)
+        filter.apply(quadrants(), result)
+        clear(blue)
+        result.filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+        image(result, 0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(clear, color(25, 50))
+        assertColor(green, color(175, 50))
     }
 
     @Test
