@@ -275,6 +275,7 @@ class TestApplicationsWebGPU {
     @Test
     fun drawsTwoApplicationsOnTheirOwnCanvasWithOneDriver() = runTest {
         var shared: ColorBuffer? = null
+        var made = false
         val frames = IntArray(2)
         val colors = listOf(ColorRGBa.RED, ColorRGBa.GREEN)
         val applications = colors.mapIndexed { index, color ->
@@ -282,7 +283,8 @@ class TestApplicationsWebGPU {
             val program = ProgramImplementation()
             program.extend {
                 // made by the first program, drawn by the second
-                if (index == 0 && shared == null) {
+                if (index == 0 && !made) {
+                    made = true
                     shared = colorBuffer(16, 16).also { it.fill(ColorRGBa.BLUE) }
                 }
                 frames[index]++
@@ -314,7 +316,10 @@ class TestApplicationsWebGPU {
             repeat(3) { nextFrame() }
             assertTrue(frames[0] > before[0] && frames[1] > before[1])
 
-            // the second application draws on when the first one is gone
+            // the second application draws on when the first one is gone; without the color buffer that the first one
+            // made, which is destroyed with it
+            shared = null
+            nextFrame()
             applications[0].close()
             assertFalse(driver.closed)
             val previous = driver.makeCurrent(applications[1].canvasState!!)
