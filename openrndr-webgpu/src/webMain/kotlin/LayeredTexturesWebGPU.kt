@@ -30,6 +30,12 @@ import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.unsafeCast
 
+/** the width or the height of an image of the browser: an image, a canvas, a frame of a video, a bitmap */
+private fun imageSize(source: JsAny, width: Boolean): Int = js(
+    """(width ? (source.videoWidth || source.naturalWidth || source.displayWidth || source.width)
+              : (source.videoHeight || source.naturalHeight || source.displayHeight || source.height)) | 0"""
+)
+
 /** What a shader samples: a view of a texture and how it is sampled. */
 interface SampledWebGPU {
     val sampledView: GPUTextureView
@@ -206,9 +212,11 @@ class CubemapWebGPU(
         side: CubemapSide, source: TexImageSource, sourceFormat: ColorFormat, sourceType: ColorType,
         x: Int, y: Int, level: Int
     ) {
-        // the image covers the side from (x, y) on, up to its own size
+        // the image covers the side from (x, y) on, up to its own size and to the edges of the side
         val size = maxOf(1, width shr level)
-        layers.writeImage(side.ordinal, source, x, y, size - x, size - y, level)
+        val imageWidth = minOf(imageSize(source.unsafeCast<JsAny>(), true), size - x)
+        val imageHeight = minOf(imageSize(source.unsafeCast<JsAny>(), false), size - y)
+        if (imageWidth > 0 && imageHeight > 0) layers.writeImage(side.ordinal, source, x, y, imageWidth, imageHeight, level)
     }
 
     override fun copyTo(target: ColorBuffer, fromSide: CubemapSide, fromLevel: Int, toLevel: Int) =

@@ -188,7 +188,12 @@ class TestApplicationsWebGPU {
                         // closes its own application in the middle of its frame, and draws on
                         application.close()
                         program.drawer.clear(ColorRGBa.WHITE)
+                        // something that sends what is recorded to the GPU at once
+                        colorBuffer(8, 8).fill(ColorRGBa.RED)
                         program.drawer.circle(50.0, 30.0, 40.0)
+                        val target = renderTarget(8, 8) { colorBuffer() }
+                        program.drawer.isolatedWithTarget(target) { clear(ColorRGBa.WHITE) }
+                        program.drawer.clear(ColorRGBa.WHITE)
                     }
                 } else {
                     // does not clear: what another program left on this canvas would stay

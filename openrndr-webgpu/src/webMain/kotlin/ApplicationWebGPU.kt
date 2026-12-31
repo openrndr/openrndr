@@ -266,9 +266,19 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         val others = stack.toList()
         stack.clear()
         stack.addAll(sessions)
+        turns++
         try {
             return block()
         } finally {
+            turns--
+            if (turns == 0 && closedInTurn) {
+                // the program closed its own application and ran on: the driver records again, for the others
+                closedInTurn = false
+                if (!driver.closed) {
+                    driver.muted = false
+                    driver.discard()
+                }
+            }
             // not of an application that was closed meanwhile: its sessions are ended
             if (!closed) sessions = stack.toList()
             stack.clear()
@@ -276,6 +286,12 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             driver.makeCurrent(previous)
         }
     }
+
+    /** how many turns of this application are going on, one in another */
+    private var turns = 0
+
+    /** set when the application was closed by its own program, in one of its turns */
+    private var closedInTurn = false
 
     private suspend fun setupProgram(
         canvas: HTMLCanvasElement, driver: DriverWebGPU, setupStart: Double, deviceTime: Int, translatorTime: Int
@@ -346,10 +362,19 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     fun close() {
         if (closed) return
         closed = true
+        val inTurn = turns > 0
         // what the program and its drawer made, while the device is still there
         if (driver?.closed == false) turn { sessions.firstOrNull()?.end() }
         sessions = emptyList()
         canvasState?.let { driver?.removeCanvas(it) }
+        // A program that closes its own application runs on until its frame, listener or coroutine ends, with the
+        // canvas of another program current: until then nothing it draws is recorded.
+        driver?.let {
+            if (inTurn && !it.closed) {
+                closedInTurn = true
+                it.muted = true
+            }
+        }
     }
 
     companion object {
@@ -401,9 +426,7 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
                 // what the listeners and coroutines of a program that is not drawn recorded is sent to the GPU too
                 driver.submit()
             }
-            // What a program recorded after it closed its application is for another canvas by now, and can be of
-            // things that were destroyed: it is dropped.
-            if (closed && !driver.closed) driver.discard()
+
         }
         if (closed) return
         requestAnimationFrame {

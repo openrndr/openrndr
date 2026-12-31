@@ -772,6 +772,11 @@ class TestDrawerWebGPU {
     fun writesAnImageOfTheBrowserToASideOfACubemap() = frame({
         clear(clear)
         stroke = null
+        // an image that is smaller than the side it is written to
+        cubemap(16).write(
+            CubemapSide.POSITIVE_X, halfTransparentCanvas(4, 4).unsafeCast<TexImageSource>(), ColorFormat.RGBa,
+            ColorType.UINT8, 2, 2, 0
+        )
         val cube = cubemap(4)
         for (side in CubemapSide.entries) {
             cube.write(side, halfTransparentCanvas(4, 4).unsafeCast<TexImageSource>(), ColorFormat.RGBa, ColorType.UINT8, 0, 0, 0)
@@ -1661,6 +1666,29 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(green, color(50, 50))
         assertColor(clear, color(150, 50))
+    }
+
+    @Test
+    fun readsAVertexBufferInAShadeStyleAsItWasWhenTheDrawWasRecorded() = frame({
+        clear(clear)
+        stroke = null
+        val points = vertexBuffer(vertexFormat(BufferAlignment.STD430) { position(3); textureCoordinate(2) }, 1)
+        fun point(x: Double) = points.put {
+            write(Vector3(x, 0.0, 0.0)); write(0.0f); write(Vector2.ZERO); write(0.0f); write(0.0f)
+        }
+        val style = shadeStyle {
+            fragmentTransform = "x_fill = vec4(b_points.vertex[0].position.x, 0.0, 1.0 - b_points.vertex[0].position.x, 1.0);"
+            buffer("points", points)
+        }
+        // two rectangles in one frame, with the vertex written again in between
+        point(1.0)
+        shadeStyle = style
+        rectangle(0.0, 0.0, 100.0, 100.0)
+        point(0.0)
+        rectangle(100.0, 0.0, 100.0, 100.0)
+    }) { color ->
+        assertColor(red, color(50, 50))
+        assertColor(blue, color(150, 50))
     }
 
     @Test

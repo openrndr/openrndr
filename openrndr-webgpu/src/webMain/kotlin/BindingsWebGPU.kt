@@ -206,6 +206,9 @@ abstract class BindingsWebGPU internal constructor(
      */
     internal fun flushStorageBuffers() {
         if (storageBuffers.values.any { it.owner?.hasPending == true }) driver.submit()
+        // what is recorded now reads the vertex buffers of the views: vertices that are written before it is submitted
+        // go to the stream of the driver, as for the draws that draw the buffer
+        for (buffer in storageBuffers.values) buffer.owner?.let { it.usedEpoch = driver.epoch }
     }
 
     /** what a bind group is made for: a buffer of the uniform stream and the textures that are sampled */

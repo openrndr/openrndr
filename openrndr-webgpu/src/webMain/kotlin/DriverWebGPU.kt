@@ -504,12 +504,20 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     override val activeRenderTarget: RenderTarget
         get() = targets.lastOrNull() ?: error("no render target is bound")
 
+    /**
+     * Set while a program runs on after it closed its own application, until its turn ends: nothing is recorded,
+     * cleared or submitted then. The canvas that is current by then is that of another program.
+     */
+    internal var muted = false
+
     internal fun bind(target: RenderTarget) {
+        if (muted) return
         endPass()
         targets.addLast(target)
     }
 
     internal fun unbind(target: RenderTarget) {
+        if (muted) return
         require(targets.lastOrNull() === target) { "the render target is not the one that was bound last" }
         endPass()
         targets.removeLast()
@@ -602,7 +610,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
 
     /** Clears the depth and stencil buffer of [target]. */
     internal fun clearDepth(target: RenderTarget, depth: Double, stencil: Int) {
-        if (target.depthBuffer == null) return
+        if (muted || target.depthBuffer == null) return
         bind(target)
         pendingDepthClear = depth
         pendingStencilClear = stencil
@@ -611,6 +619,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
 
     /** Clears the color of [target], and not its depth and stencil buffer. */
     internal fun clearColor(target: RenderTarget, color: ColorRGBa) {
+        if (muted) return
         bind(target)
         pendingClear = color
         unbind(target)
@@ -638,6 +647,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     }
 
     private fun submit(check: Boolean) {
+        if (muted) return
         if (check) checkErrors()
         endPass()
         if (canvas.dirty) {
@@ -674,6 +684,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     override fun finish() = submit()
 
     override fun clear(color: ColorRGBa) {
+        if (muted) return
         // a render pass clears when it starts, what is recorded stays below the clear
         pass?.end()
         pass = null
@@ -951,7 +962,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         commandIndex: Int = 0
     ) {
         shader as ShaderWebGPU
-        if (vertexCount == 0 || instanceCount == 0) return
+        if (muted || vertexCount == 0 || instanceCount == 0) return
         if (commands != null) {
             if (commandCount == 0) return
             require(commandIndex >= 0 && commandIndex + commandCount <= commands.size.toInt()) {
