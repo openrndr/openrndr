@@ -103,3 +103,6 @@ that are read back, and one of them compares what is drawn with WebGPU with what
 Headless Chrome on Linux loses the device of its software WebGPU adapter when the texture of a canvas is asked for.
 On GitHub Actions the tests therefore draw on a texture instead of on the canvas (`SurfaceWebGPU.offscreen`), and the
 comparison with WebGL is left out. `OPENRNDR_WEBGPU_OFFSCREEN=true` does the same elsewhere.
+
+With the software adapter the two suites are run one after the other: run together in an Ubuntu container, both
+browsers stopped answering Karma halfway. Gradle runs them together when both are asked for in one build.
