@@ -30,7 +30,7 @@ class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val p
     override fun unbind() = driver.unbind(this)
 
     override fun clearColor(index: Int, color: ColorRGBa) = driver.clear(color)
-    override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth)
+    override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth, stencil)
 
     private fun attachments(): Nothing = unsupported("attachments of the canvas")
     override fun attach(colorBuffer: ColorBuffer, level: Int, name: String?, ownedByRenderTarget: Boolean) = attachments()
@@ -142,7 +142,7 @@ class RenderTargetWebGPU(
         colorBuffer.fill(color, level)
     }
 
-    override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth)
+    override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth, stencil)
 
     override fun detachColorAttachments() {
         driver.endPass()

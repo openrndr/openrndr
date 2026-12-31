@@ -21,6 +21,8 @@ import org.openrndr.draw.isolated
 import org.openrndr.draw.isolatedWithTarget
 import org.openrndr.draw.renderTarget
 import org.openrndr.draw.Session
+import org.openrndr.draw.StencilOperation
+import org.openrndr.draw.StencilTest
 import org.openrndr.draw.shadeStyle
 import org.openrndr.filter.color.Linearize
 import org.openrndr.internal.Driver
@@ -484,6 +486,52 @@ class TestDrawerWebGPU {
         assertEquals(0, lit(0..199, 62..99), "below the baseline")
         assertEquals(0, lit(0..38, 0..99), "left of the text")
         assertEquals(0, lit(0..199, 0..30), "above the text")
+    }
+
+    /** a circle in the stencil buffer, and a rectangle over all of the target that is only drawn where the circle is */
+    private fun Drawer.masked() {
+        stroke = null
+        fill = clear
+        drawStyle.stencil.stencilFunc(StencilTest.ALWAYS, 1, 0xff)
+        drawStyle.stencil.stencilOp(StencilOperation.KEEP, StencilOperation.KEEP, StencilOperation.REPLACE)
+        circle(100.0, 50.0, 30.0)
+        fill = red
+        drawStyle.stencil.stencilFunc(StencilTest.EQUAL, 1, 0xff)
+        drawStyle.stencil.stencilOp(StencilOperation.KEEP, StencilOperation.KEEP, StencilOperation.KEEP)
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }
+
+    @Test
+    fun testsStencilOnTheCanvas() = frame({
+        clear(clear)
+        masked()
+    }) { color ->
+        assertColor(red, color(100, 50))
+        assertColor(red, color(100, 25))
+        assertColor(clear, color(100, 15))
+        assertColor(clear, color(60, 50))
+        assertColor(clear, color(10, 10))
+    }
+
+    @Test
+    fun testsStencilOnARenderTarget() = frame({
+        val target = renderTarget(200, 100) {
+            colorBuffer()
+            depthBuffer()
+        }
+        isolatedWithTarget(target) {
+            ortho(target)
+            clear(clear)
+            masked()
+        }
+        clear(blue)
+        image(target.colorBuffer(0))
+    }) { color ->
+        assertColor(red, color(100, 50))
+        assertColor(red, color(100, 25))
+        assertColor(clear, color(100, 15))
+        assertColor(clear, color(60, 50))
+        assertColor(clear, color(10, 10))
     }
 
     @Test

@@ -18,6 +18,7 @@ import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPUPrimitiveTopology
 import org.graphiks.webgpu.GPURenderPassEncoder
 import org.graphiks.webgpu.GPURenderPipeline
+import org.graphiks.webgpu.GPUStencilOperation
 import org.graphiks.webgpu.GPUStoreOp
 import org.graphiks.webgpu.GPUTextureFormat
 import org.graphiks.webgpu.GPUTextureView
@@ -35,6 +36,7 @@ import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
 import org.graphiks.webgpu.descriptors.RenderPassDepthStencilAttachment
 import org.graphiks.webgpu.descriptors.RenderPassDescriptor
 import org.graphiks.webgpu.descriptors.RenderPipelineDescriptor
+import org.graphiks.webgpu.descriptors.StencilFaceState
 import org.graphiks.webgpu.descriptors.TextureViewDescriptor
 import org.graphiks.webgpu.descriptors.VertexAttribute
 import org.graphiks.webgpu.descriptors.VertexBufferLayout
@@ -55,8 +57,8 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * The start of a driver that draws with WebGPU.
  *
  * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, which can
- * sample color buffers, and on render targets with color and depth buffers. There are no stencil tests yet, what is
- * not supported fails with a message that says so.
+ * sample color buffers, and on render targets with color, depth and stencil buffers. What is not supported fails
+ * with a message that says so.
  *
  * Vertices and uniforms that change between the draws of a frame are kept in streams, memory that every draw gets
  * a part of, so that the draws of a frame are recorded together.
@@ -283,6 +285,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     /** the depth to clear the depth buffer of the active render target with when the next render pass starts */
     private var pendingDepthClear: Double? = null
+    private var pendingStencilClear = 0
 
     /** how many times recorded work was sent to the GPU, for measurements */
     var submitCount = 0L
@@ -350,6 +353,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                     RenderPassDepthStencilAttachment(
                         view = it.view,
                         depthClearValue = depthClear?.toFloat(),
+                        stencilClearValue = pendingStencilClear.toUInt(),
                         depthLoadOp = loadOp,
                         depthStoreOp = GPUStoreOp.Store,
                         stencilLoadOp = loadOp.takeIf { _ -> it.hasStencil },
@@ -370,10 +374,11 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     }
 
     /** Clears the depth and stencil buffer of [target]. */
-    internal fun clearDepth(target: RenderTarget, depth: Double) {
+    internal fun clearDepth(target: RenderTarget, depth: Double, stencil: Int) {
         if (target.depthBuffer == null) return
         bind(target)
         pendingDepthClear = depth
+        pendingStencilClear = stencil
         unbind(target)
     }
 
@@ -412,6 +417,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         pendingClear = color
         // depth and stencil are cleared with the color, as the other drivers do
         pendingDepthClear = 1.0
+        pendingStencilClear = 0
     }
 
     // -- draw state
@@ -422,6 +428,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     private var depthTestPass = DepthTestPass.ALWAYS
     private var cullTestPass = CullTestPass.ALWAYS
     private var depthRange = DepthRange.MINUS_ONE_TO_ONE
+    private var frontStencil = StencilStyle()
+    private var backStencil = StencilStyle()
+    private var stencilReference = 0
 
     override fun setState(drawStyle: DrawStyle) {
         blendMode = drawStyle.blendMode ?: activeRenderTarget.blendModes.firstOrNull() ?: BlendMode.OVER
@@ -430,6 +439,11 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         depthTestPass = drawStyle.depthTestPass
         cullTestPass = drawStyle.cullTestPass
         depthRange = drawStyle.depthRange
+        // the reference is set for a draw, the rest is a part of the pipeline. WebGPU has one reference and one
+        // pair of masks for both faces, those of the front face are used
+        stencilReference = drawStyle.frontStencil.stencilTestReference
+        frontStencil = drawStyle.frontStencil.copy(stencilTestReference = 0)
+        backStencil = drawStyle.backStencil.copy(stencilTestReference = 0)
     }
 
     private fun blendState(blendMode: BlendMode): BlendState? {
@@ -461,16 +475,52 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         val depthWrite: Boolean,
         val depthTestPass: DepthTestPass,
         val cullTestPass: CullTestPass,
+        val frontStencil: StencilStyle,
+        val backStencil: StencilStyle,
         /** drawn on a texture, where the vertex stage keeps the flip of y */
         val offscreen: Boolean
     )
 
     private val pipelines = mutableMapOf<PipelineKey, GPURenderPipeline>()
+    private val disabledStencil = StencilStyle()
+
+    /** a disabled test passes and keeps the stencil buffer as it is, whatever its operations are */
+    private fun stencilStyle(style: StencilStyle) =
+        if (style.stencilTest == StencilTest.DISABLED) disabledStencil else style
 
     /** Closes the pipelines of a shader that is destroyed. */
     internal fun forget(shader: ShaderWebGPU) {
         shaders.remove(shader)
         pipelines.keys.filter { it.shader === shader }.forEach { pipelines.remove(it)?.close() }
+    }
+
+    private fun stencilState(style: StencilStyle): StencilFaceState {
+        fun operation(operation: StencilOperation) = when (operation) {
+            StencilOperation.KEEP -> GPUStencilOperation.Keep
+            StencilOperation.ZERO -> GPUStencilOperation.Zero
+            StencilOperation.REPLACE -> GPUStencilOperation.Replace
+            StencilOperation.INCREASE -> GPUStencilOperation.IncrementClamp
+            StencilOperation.INCREASE_WRAP -> GPUStencilOperation.IncrementWrap
+            StencilOperation.DECREASE -> GPUStencilOperation.DecrementClamp
+            StencilOperation.DECREASE_WRAP -> GPUStencilOperation.DecrementWrap
+            StencilOperation.INVERT -> GPUStencilOperation.Invert
+        }
+        return StencilFaceState(
+            compare = when (style.stencilTest) {
+                StencilTest.NEVER -> GPUCompareFunction.Never
+                StencilTest.LESS -> GPUCompareFunction.Less
+                StencilTest.LESS_OR_EQUAL -> GPUCompareFunction.LessEqual
+                StencilTest.GREATER -> GPUCompareFunction.Greater
+                StencilTest.GREATER_OR_EQUAL -> GPUCompareFunction.GreaterEqual
+                StencilTest.EQUAL -> GPUCompareFunction.Equal
+                StencilTest.NOT_EQUAL -> GPUCompareFunction.NotEqual
+                // without a test nothing is written either, see the pipeline key
+                StencilTest.ALWAYS, StencilTest.DISABLED -> GPUCompareFunction.Always
+            },
+            failOp = operation(style.stencilFailOperation),
+            depthFailOp = operation(style.depthFailOperation),
+            passOp = operation(style.depthPassOperation)
+        )
     }
 
     private fun bufferLayout(shader: ShaderWebGPU, format: VertexFormat, instances: Boolean): VertexBufferLayout {
@@ -524,8 +574,15 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                     }
                 ),
                 depthStencil = key.depthFormat?.let {
+                    // the faces are turned around with the flip of y for textures
+                    val front = stencilState(if (key.offscreen) key.backStencil else key.frontStencil)
+                    val back = stencilState(if (key.offscreen) key.frontStencil else key.backStencil)
                     DepthStencilState(
                         format = it,
+                        stencilFront = if (key.offscreen) back else front,
+                        stencilBack = if (key.offscreen) front else back,
+                        stencilReadMask = key.frontStencil.stencilTestMask.toUInt(),
+                        stencilWriteMask = key.frontStencil.stencilWriteMask.toUInt(),
                         depthWriteEnabled = key.depthWrite,
                         depthCompare = when (key.depthTestPass) {
                             DepthTestPass.ALWAYS -> GPUCompareFunction.Always
@@ -590,11 +647,16 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         }
         val target = activeRenderTarget
         val offscreen = target is RenderTargetWebGPU
+        val depthBuffer = target.depthBuffer as DepthBufferWebGPU?
+        val stencil = depthBuffer?.hasStencil == true
         val pipeline = pipeline(
             PipelineKey(
                 shader, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
                 primitive, blendMode, targetFormats(target),
-                (target.depthBuffer as DepthBufferWebGPU?)?.textureFormat, depthWrite, depthTestPass, cullTestPass,
+                depthBuffer?.textureFormat, depthWrite, depthTestPass, cullTestPass,
+                // a disabled test keeps the stencil buffer as it is, and so does a depth buffer without stencil
+                if (stencil) stencilStyle(frontStencil) else disabledStencil,
+                if (stencil) stencilStyle(backStencil) else disabledStencil,
                 offscreen
             )
         )
@@ -635,6 +697,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         drawCount++
         val pass = pass()
         pass.setPipeline(pipeline)
+        if (stencil) pass.setStencilReference(stencilReference.toUInt())
         shader.bind(pass)
         (vertexBuffers + instanceAttributes).forEachIndexed { index, buffer ->
             val (source, offset) = sources[index]!!
