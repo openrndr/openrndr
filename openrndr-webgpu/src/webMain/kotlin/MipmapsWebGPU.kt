@@ -3,6 +3,7 @@ package org.openrndr.webgpu
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUColorWrite
+import org.graphiks.webgpu.GPUFeatureName
 import org.graphiks.webgpu.GPUFilterMode
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPURenderPipeline
@@ -104,6 +105,7 @@ internal class MipmapsWebGPU(private val driver: DriverWebGPU) {
      */
     fun generateVolume(texture: GPUTexture, format: GPUTextureFormat, levels: Int, depth: Int) {
         if (levels < 2) return
+        requireFilterable(format)
         // the first level is as the recorded draws and writes leave it
         driver.submit()
         val pipeline = volumePipelines.getOrPut(format) {
@@ -150,9 +152,18 @@ internal class MipmapsWebGPU(private val driver: DriverWebGPU) {
         levelViews.forEach { it.close() }
     }
 
+    /** Fails for the formats of which a level can not be made by averaging the level above it. */
+    private fun requireFilterable(format: GPUTextureFormat) {
+        if (format.name.endsWith("Uint") || format.name.endsWith("Sint")) unsupported("mipmaps of textures of integers")
+        if (format.name.endsWith("32Float") && GPUFeatureName.Float32Filterable !in driver.surface.features) {
+            unsupported("mipmaps of 32 bit float textures in a browser without the float32-filterable feature of WebGPU")
+        }
+    }
+
     /** Makes the levels after the first of every layer of [texture] from the level above it. */
     fun generate(texture: GPUTexture, format: GPUTextureFormat, levels: Int, layers: Int = 1) {
         if (levels < 2) return
+        requireFilterable(format)
         // the first level is as the recorded draws and writes leave it
         driver.submit()
         val pipeline = pipelines.getOrPut(format) {

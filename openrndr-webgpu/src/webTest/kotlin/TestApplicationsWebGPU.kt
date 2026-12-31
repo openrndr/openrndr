@@ -14,6 +14,10 @@ import org.openrndr.draw.ProgramRenderTarget
 import org.openrndr.draw.RenderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.colorBuffer
+import kotlinx.coroutines.yield
+import org.openrndr.launch
+import org.openrndr.draw.isolatedWithTarget
+import org.openrndr.draw.renderTarget
 import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.SurfaceWebGPU
@@ -125,8 +129,69 @@ class TestApplicationsWebGPU {
             assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
             assertEquals(emptyList(), driver.surface.errors.take())
             assertFalse(driver.closed)
+
+            // the other way around: the application that drew text first is closed, from a listener of its own
+            // program in the middle of its frame, and a new one that came after it draws on
+            createCanvas("openrndr-canvas-2")
+            val program = ProgramImplementation()
+            var third = 0
+            program.extend {
+                third++
+                program.drawer.clear(ColorRGBa.BLUE)
+                program.drawer.text("text", 10.0, 50.0)
+            }
+            val late = ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-2" })
+            late.setup()
+            late.loop()
+            repeat(3) { nextFrame() }
+            val firstFrames = frames[0]
+            applications[0].program.launch { applications[0].close() }
+            driver.device.pushErrorScope(GPUErrorFilter.Validation)
+            val thirdBefore = third
+            repeat(4) { nextFrame() }
+            // the closed program was not drawn again, not in the frame in which it was closed either
+            assertEquals(firstFrames, frames[0])
+            assertTrue(third > thirdBefore)
+            assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
+            assertEquals(emptyList(), driver.surface.errors.take())
+            assertFalse(driver.closed)
+            late.close()
+            assertTrue(driver.closed)
         } finally {
             applications.forEach { it.close() }
+            closeDriver()
+        }
+    }
+
+    @Test
+    fun submitsWhatAProgramOutOfViewRecorded() = runTest {
+        val canvas = createCanvas("openrndr-canvas-0")
+        canvas.setAttribute("style", "position: absolute; top: 20000px; width: 100px; height: 60px")
+        val program = ProgramImplementation()
+        val application = ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-0" })
+        try {
+            application.setup()
+            repeat(5) { nextFrame() }
+            application.loop()
+            val driver = application.driver!!
+            // a coroutine of the program that draws on a render target in every frame, also out of view
+            val target = renderTarget(16, 16) { colorBuffer() }
+            var rounds = 0
+            program.launch {
+                while (rounds < 1000) {
+                    program.drawer.isolatedWithTarget(target) { clear(ColorRGBa.RED) }
+                    rounds++
+                    yield()
+                }
+            }
+            val submitsBefore = driver.submitCount
+            repeat(6) { nextFrame() }
+            assertTrue(rounds >= 3, "the coroutine ran $rounds times")
+            // what it recorded was sent in the frames, not kept until the canvas is in view
+            assertTrue(driver.submitCount - submitsBefore >= 3, "${driver.submitCount - submitsBefore} submits")
+            Session.root.end()
+        } finally {
+            application.close()
             closeDriver()
         }
     }

@@ -540,18 +540,20 @@ class GlslRewriter {
             // structs are defined by then, with what they are defined with. Not when an array uniform was declared
             // before it, which what lies in between can read: the block then goes with the others, and the
             // definitions of the structs it has, and of those they have, are moved in front of it.
-            val late = structUniformLine >= 0 && !arrayBeforeStructUniform
+            // Also not when a struct that the block has is defined after that place, as that of a second uniform of a
+            // struct type can be.
+            val needed = mutableSetOf<String>()
+            fun need(type: String) {
+                val members = structs[type] ?: return
+                members.forEach { need(it.type) }
+                needed.add(type)
+            }
+            arrays.forEach { need(it.type) }
+            val definitions = needed.flatMap { structDefinitions[it] ?: emptyList() }
+            val late = structUniformLine >= 0 && !arrayBeforeStructUniform && definitions.all { it < structUniformLine }
             if (late) out[structUniformLine] = arraysBlock
             val moved = if (late) emptyList() else {
-                val needed = mutableSetOf<String>()
-                fun need(type: String) {
-                    val members = structs[type] ?: return
-                    members.forEach { need(it.type) }
-                    needed.add(type)
-                }
-                arrays.forEach { need(it.type) }
-                needed.flatMap { structDefinitions[it] ?: emptyList() }.filter { it > blockLine }.sorted()
-                    .map { index -> out[index].also { out[index] = "" } }
+                definitions.filter { it > blockLine }.sorted().map { index -> out[index].also { out[index] = "" } }
             }
             out[blockLine] = buildString {
                 moved.forEach { appendLine(it) }

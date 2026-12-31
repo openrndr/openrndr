@@ -269,7 +269,8 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         try {
             return block()
         } finally {
-            sessions = stack.toList()
+            // not of an application that was closed meanwhile: its sessions are ended
+            if (!closed) sessions = stack.toList()
             stack.clear()
             stack.addAll(others)
             driver.makeCurrent(previous)
@@ -371,9 +372,10 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             // events and launched coroutines are processed every frame, also when the program is not drawn
             deliverEvents()
             program.dispatcher.execute()
-            // a requested frame is drawn once the canvas is in view
+            // a requested frame is drawn once the canvas is in view; not when a listener or a coroutine closed the
+            // application
             val inView = canvasInView || configuration.drawOutOfView
-            if (inView && (presentationMode == PresentationMode.AUTOMATIC || drawRequested)) {
+            if (!closed && inView && (presentationMode == PresentationMode.AUTOMATIC || drawRequested)) {
                 drawRequested = false
                 val size = windowSize
                 program.width = size.x.toInt()
@@ -384,7 +386,7 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
                 program.drawer.ortho()
                 val frameStart = performance.now().toKotlinDouble()
                 program.drawImpl()
-                driver.submit()
+                if (!closed) driver.submit()
                 if (firstFrame) {
                     // the first frame makes the shaders and pipelines of what the program draws
                     firstFrame = false
@@ -394,8 +396,12 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
                                 (translator?.let { ", ${it.translationTime.toInt()} of them for ${it.translationCount} shaders that were translated and ${it.cachedCount} of which the translation was kept" } ?: "")
                     }
                 }
+            } else if (!closed && !driver.closed) {
+                // what the listeners and coroutines of a program that is not drawn recorded is sent to the GPU too
+                driver.submit()
             }
         }
+        if (closed) return
         requestAnimationFrame {
             loop()
         }

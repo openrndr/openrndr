@@ -321,6 +321,22 @@ class TestGeneratedShaderWebGPU {
         assertTrue(source.indexOf("struct Light") < source.indexOf("OrArrays_fragment"))
         assertTrue(source.indexOf("OrUniforms_fragment") < source.indexOf("#define COUNT 2"))
 
+        // a second struct that is defined after the first uniform of a struct type: its definition is in front of
+        // the block that has both uniforms
+        val (_, two) = GlslRewriter().rewriteProgram(
+            "in vec3 a_position;\nvoid main() { gl_Position = vec4(a_position, 1.0); }",
+            """
+            out vec4 o_color;
+            struct Light { vec3 color; };
+            uniform Light light;
+            struct Material { float gloss; };
+            uniform Material material;
+            void main() { o_color = vec4(light.color, material.gloss); }
+            """.trimIndent()
+        )
+        assertTrue(two.source.indexOf("struct Material") < two.source.indexOf("OrArrays_fragment"))
+        assertTrue(two.source.indexOf("struct Light") < two.source.indexOf("OrArrays_fragment"))
+
         // a member that is not understood fails, and so does an array of which the size is not a number
         for (member in listOf("float values[COUNT];", "float a = 1.0;")) {
             assertFailsWith<IllegalStateException> {

@@ -449,6 +449,9 @@ class TestDrawerWebGPU {
             }
             assertEquals(listOf(255, 0, 0, 255), pixel(0, 1))
             assertEquals(listOf(0, 0, 255, 255), pixel(1, 1))
+            // integers are not averaged
+            val integers = Driver.instance.createVolumeTexture(2, 2, 2, ColorFormat.RGBa, ColorType.UINT8_INT, 2, Session.active)
+            assertFailsWith<IllegalStateException> { integers.generateMipmaps() }
             val smallest = pixel(0, 2)
             assertTrue(smallest[0] in 126..129 && smallest[2] in 126..129 && smallest[1] == 0, "half red, half blue: $smallest")
         }) { }
@@ -563,6 +566,36 @@ class TestDrawerWebGPU {
         assertColor(blue, color(20, 70))
         assertColor(blue, color(120, 70))
         assertColor(clear, color(70, 70))
+    }
+
+    @Test
+    fun drawsIndexedCommandsFromAVertexThatWasNotWrittenAgain() = frame({
+        clear(clear)
+        stroke = null
+        // two squares of four vertices each, at x 10 and at x 110, and the indices of one square
+        val corners = vertexBuffer(vertexFormat { position(3) }, 8)
+        fun square(x: Double, first: Int) = corners.put(first) {
+            for ((dx, dy) in listOf(0 to 0, 0 to 20, 20 to 0, 20 to 20)) write(Vector3(x + dx, 10.0 + dy, 0.0))
+        }
+        square(10.0, 0)
+        square(110.0, 4)
+        val indices = indexBuffer(6, IndexType.INT32)
+        (indices as IndexBufferWebGPU).write(intArrayOf(0, 1, 2, 2, 1, 3), 6)
+        fill = red
+        vertexBuffer(indices, listOf(corners), DrawPrimitive.TRIANGLES)
+        // the first square is written again while its draw is recorded, lower on the canvas; a command then draws
+        // the second square, of which the vertices are not among the ones that were written
+        corners.put(0) {
+            for ((dx, dy) in listOf(0 to 0, 0 to 20, 20 to 0, 20 to 20)) write(Vector3(10.0 + dx, 60.0 + dy, 0.0))
+        }
+        val commands = indexedCommandBuffer(1u)
+        commands.write(listOf(indexedCommand(6u, baseVertex = 4, firstIndex = 0u)))
+        fill = blue
+        vertexBufferCommands(indices, listOf(corners), emptyList(), DrawPrimitive.TRIANGLES, commands, 1)
+    }) { color ->
+        assertColor(red, color(20, 20))
+        assertColor(blue, color(120, 20))
+        assertColor(clear, color(20, 70))
     }
 
     @Test

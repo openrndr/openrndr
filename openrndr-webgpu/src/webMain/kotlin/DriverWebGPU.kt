@@ -80,6 +80,9 @@ class CanvasWebGPU internal constructor(
     internal var depth: DepthBufferWebGPU? = null
     internal var samples: ColorBufferWebGPU? = null
 
+    /** see [DriverWebGPU.shareGroupID] */
+    internal val shareGroupID = nextContextID++
+
     /** the images of the fonts that are drawn on the canvas */
     internal val fontMaps: FontMapManager by lazy { FontImageMapManager() }
 
@@ -186,7 +189,10 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
 
     /** every driver has a device of its own, with which it shares nothing */
     override val contextID: Long = nextContextID++
-    override val shareGroupID: Long get() = contextID
+    // What openrndr keeps per share group is of the application that made it, and ends with its sessions: the default
+    // font, the images of fonts, the shaders of shade style filters. Every canvas is a group of its own for that,
+    // though what is made for one canvas can be drawn on every other.
+    override val shareGroupID: Long get() = canvas.shareGroupID
 
     private var errorChecking = false
 
@@ -987,16 +993,22 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         // where the vertices and the instances of the draw are read
         fun sources() = vertexBuffers.map {
             it as VertexBufferWebGPU
-            if (indexBuffer == null) {
+            if (commands != null) {
+                // a command can draw any of the vertices, from the vertex it starts at
+                it.source(0, it.vertexCount * it.vertexFormat.size)
+            } else if (indexBuffer == null) {
                 it.source(vertexOffset * it.vertexFormat.size, (vertexOffset + vertexCount) * it.vertexFormat.size)
             } else {
                 // the vertices up to the highest index that is in the index buffer
                 it.source(0, minOf(indexBuffer.vertexCount, it.vertexCount) * it.vertexFormat.size)
             }
         } + instanceAttributes.map {
-            (it as VertexBufferWebGPU).source(
-                instanceOffset * it.vertexFormat.size, (instanceOffset + instanceCount) * it.vertexFormat.size
-            )
+            it as VertexBufferWebGPU
+            if (commands != null) {
+                it.source(0, it.vertexCount * it.vertexFormat.size)
+            } else {
+                it.source(instanceOffset * it.vertexFormat.size, (instanceOffset + instanceCount) * it.vertexFormat.size)
+            }
         }
         var sources = sources()
         var indexSource = indexBuffer?.source(firstIndex, vertexCount)
