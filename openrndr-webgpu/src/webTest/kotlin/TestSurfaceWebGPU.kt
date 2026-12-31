@@ -4,10 +4,14 @@ import org.openrndr.shape.Rectangle
 import org.openrndr.webgpu.SurfaceWebGPU
 import web.dom.document
 import web.html.HTMLCanvasElement
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class TestSurfaceWebGPU {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
 
     private fun createCanvas(width: Int, height: Int): HTMLCanvasElement {
         val canvas = document.createElement("canvas") as HTMLCanvasElement

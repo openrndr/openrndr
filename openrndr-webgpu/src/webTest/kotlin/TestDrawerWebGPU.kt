@@ -57,6 +57,7 @@ import org.openrndr.webgpu.ShaderStorageBufferWebGPU
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -65,6 +66,9 @@ import kotlin.test.assertNull
  * The drawer of a program on the WebGPU driver.
  */
 class TestDrawerWebGPU {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
 
     private val clear = ColorRGBa(0.0, 0.0, 0.0, 1.0)
     private val red = ColorRGBa(1.0, 0.0, 0.0, 1.0)

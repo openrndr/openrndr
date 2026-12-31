@@ -14,10 +14,12 @@ import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgl.ApplicationWebGL
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.DriverWebGPU
+import org.openrndr.webgpu.SurfaceWebGPU
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
 import kotlin.math.abs
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -44,6 +46,9 @@ private fun canvasPixelsJs(canvas: HTMLCanvasElement): (Int) -> Int = js(
  * The same scenes drawn with WebGPU and with WebGL give the same pixels, but for some pixels on the edges of shapes.
  */
 class TestAgainstWebGL {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
     private val width = 200
     private val height = 100
 
@@ -222,6 +227,9 @@ class TestAgainstWebGL {
 
     @Test
     fun drawsTheSameAsWebGL() = runTest {
+        // not where the tests draw off-screen, which is on the runners of GitHub Actions: headless Chrome has WebGPU
+        // there with flags that leave its WebGL without working shaders
+        if (SurfaceWebGPU.offscreen) return@runTest
         val report = mutableListOf<String>()
         for ((name, draw) in scenes) {
             val gpu = webgpu(name, draw)

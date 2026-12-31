@@ -25,9 +25,9 @@ if (process.env.GITHUB_ACTIONS) {
                 // --use-angle=swiftshader and --enable-features=Vulkan, which other set-ups use, leave Chrome on Linux
                 // without an answer to the request for an adapter. WebGL, which the comparison with WebGL needs, works
                 // without them.
-                // In an arm64 Ubuntu container these flags give a SwiftShader device, but every test that reads
-                // pixels back still fails there: mapAsync is rejected as if the GPU process was lost. They have not
-                // run on a GitHub runner yet.
+                // With these flags Chrome has a SwiftShader device in an arm64 Ubuntu container, but loses it as soon
+                // as the texture of a canvas is asked for. The tests draw on a texture of their own instead, see
+                // openrndrWebGPUOffscreen below. They have not run on a GitHub runner yet.
                 flags: [
                     '--headless=new',
                     '--use-webgpu-adapter=swiftshader',
@@ -42,10 +42,15 @@ if (process.env.GITHUB_ACTIONS) {
     });
 }
 
+// Mocha fails a test after 2 seconds by default, and Karma gives up on a browser that is silent for 30. The tests that
+// draw many scenes take minutes with the software renderer of the CI runners.
 config.set({
+    browserNoActivityTimeout: 600000,
     client: {
+        // read by the tests, see OffscreenCanvas.kt
+        openrndrWebGPUOffscreen: !!(process.env.GITHUB_ACTIONS || process.env.OPENRNDR_WEBGPU_OFFSCREEN),
         mocha: {
-            timeout: 30000
+            timeout: process.env.GITHUB_ACTIONS ? 300000 : 30000
         }
     }
 });

@@ -15,6 +15,7 @@ import org.openrndr.webgpu.DriverWebGPU
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -24,6 +25,9 @@ import kotlin.test.assertTrue
  * driver or of WebGPU, and lights about as many pixels as its shape has.
  */
 class TestPrimitivesWebGPU {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
     @Test
     fun drawsThePrimitivesOfTheDrawer() = runTest {
         // the number of pixels that are lit, on a canvas of 200 by 100

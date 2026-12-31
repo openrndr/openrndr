@@ -12,6 +12,7 @@ import org.openrndr.webgpu.DriverWebGPU
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -32,6 +33,9 @@ private fun restoreAdapter(original: JsAny): Unit = js("navigator.gpu.requestAda
  * Which application draws a program.
  */
 class TestFallbackWebGPU {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
 
     private fun canvas(configuration: Configuration) {
         document.getElementById(ElementId(configuration.canvasId))?.remove()

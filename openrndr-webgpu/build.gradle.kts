@@ -58,14 +58,6 @@ tasks.named("jsNodeTest") {
     enabled = false
 }
 
-// Not on GitHub Actions for now. In an arm64 Ubuntu container with the flags of karma.config.d/chrome.js, Chrome gets
-// a SwiftShader device, but every test that reads pixels back fails: mapAsync is rejected with "A valid external
-// Instance reference no longer exists", as if the GPU process was lost. Whether the x86-64 runners of GitHub do the
-// same is not known. Switch the tests on again when that is found out. They run, and pass, on macOS.
-tasks.named("jsBrowserTest") {
-    enabled = System.getenv("GITHUB_ACTIONS") == null
-}
-
 tasks.named("wasmJsNodeTest") {
     enabled = false
 }

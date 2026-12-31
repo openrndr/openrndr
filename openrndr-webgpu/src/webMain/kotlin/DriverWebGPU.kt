@@ -374,7 +374,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         }
         // the samples of the canvas are resolved to its texture, of which the view encodes linear colors as sRGB
         val resolveView = if (target is RenderTargetWebGPU) null else
-            surface.surface.getCurrentTexture().texture.createView(TextureViewDescriptor(format = surface.srgbFormat))
+            surface.currentTexture().createView(TextureViewDescriptor(format = surface.srgbFormat))
         require(targetViews.isNotEmpty()) { "the render target has no color attachments" }
         views.addAll(targetViews)
         resolveView?.let { views.add(it) }

@@ -26,6 +26,7 @@ import org.openrndr.webgpu.SurfaceWebGPU
 import org.openrndr.webgpu.UniformBlockLayoutWebGPU
 import web.dom.document
 import web.html.HTMLCanvasElement
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -35,6 +36,9 @@ import kotlin.test.assertTrue
  * The rectangle shader that openrndr generates as GLSL, translated to WGSL in the browser and drawn with WebGPU.
  */
 class TestGeneratedShaderWebGPU {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
 
     private fun assertColor(expected: ColorRGBa, actual: ColorRGBa) {
         assertEquals(expected.r, actual.r, 1.0 / 255.0)

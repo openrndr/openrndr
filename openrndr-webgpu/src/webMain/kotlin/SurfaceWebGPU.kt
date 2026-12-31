@@ -10,6 +10,7 @@ import org.graphiks.webgpu.GPUMapMode
 import org.graphiks.webgpu.GPURenderPassEncoder
 import org.graphiks.webgpu.GPURenderPipeline
 import org.graphiks.webgpu.GPUStoreOp
+import org.graphiks.webgpu.GPUTexture
 import org.graphiks.webgpu.GPUTextureFormat
 import org.graphiks.webgpu.GPUTextureUsage
 import org.graphiks.webgpu.GPUVertexFormat
@@ -28,6 +29,8 @@ import org.graphiks.webgpu.descriptors.RenderPassDescriptor
 import org.graphiks.webgpu.descriptors.RenderPipelineDescriptor
 import org.graphiks.webgpu.descriptors.ShaderModuleDescriptor
 import org.graphiks.webgpu.descriptors.TexelCopyBufferInfo
+import org.graphiks.webgpu.descriptors.TextureDescriptor
+import org.graphiks.webgpu.descriptors.TextureViewDescriptor
 import org.graphiks.webgpu.descriptors.TexelCopyTextureInfo
 import org.graphiks.webgpu.descriptors.VertexAttribute
 import org.graphiks.webgpu.descriptors.VertexBufferLayout
@@ -125,6 +128,32 @@ class SurfaceWebGPU private constructor(
     val width: Int get() = canvas.width
     val height: Int get() = canvas.height
 
+    /** drawn on in place of the canvas, see [offscreen] */
+    private var offscreenTexture: GPUTexture? = null
+    private val drawsOffscreen = offscreen
+
+    /**
+     * The texture that is drawn on for the frame: that of the canvas, or one of the size of the canvas when the
+     * surface was created with [offscreen] set.
+     */
+    fun currentTexture(): GPUTexture {
+        if (!drawsOffscreen) return surface.getCurrentTexture().texture
+        offscreenTexture?.let {
+            if (it.width.toInt() == width && it.height.toInt() == height) return it
+            it.close()
+        }
+        // in the sRGB format itself: the software adapter does not encode what is drawn through an sRGB view of a
+        // texture of the other format
+        return device.createTexture(
+            TextureDescriptor(
+                size = Extent3D(width.toUInt(), height.toUInt()),
+                format = srgbFormat,
+                usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc,
+                viewFormats = listOf(format)
+            )
+        ).also { offscreenTexture = it }
+    }
+
     /**
      * Clears the canvas with [clearColor] and draws [rectangles] over it, in pixels with the origin in the top-left
      * corner.
@@ -167,7 +196,8 @@ class SurfaceWebGPU private constructor(
     /** Clears the canvas with [clearColor] and submits what [draw] puts in a render pass on it. */
     fun pass(clearColor: ColorRGBa, draw: (GPURenderPassEncoder) -> Unit) {
         val clear = clearColor.toSRGB()
-        val view = surface.getCurrentTexture().texture.createView()
+        // the colors of this pass are sRGB already
+        val view = currentTexture().createView(TextureViewDescriptor(format = format))
         val encoder = device.createCommandEncoder()
         val pass = encoder.beginRenderPass(
             RenderPassDescriptor(
@@ -203,7 +233,7 @@ class SurfaceWebGPU private constructor(
         )
         val encoder = device.createCommandEncoder()
         encoder.copyTextureToBuffer(
-            TexelCopyTextureInfo(surface.getCurrentTexture().texture),
+            TexelCopyTextureInfo(currentTexture()),
             TexelCopyBufferInfo(buffer, bytesPerRow = bytesPerRow.toUInt(), rowsPerImage = height.toUInt()),
             Extent3D(width.toUInt(), height.toUInt())
         )
@@ -233,6 +263,15 @@ class SurfaceWebGPU private constructor(
     val srgbFormat: GPUTextureFormat get() = srgbFormat(format)
 
     companion object {
+        /**
+         * Set to draw on a texture instead of on the canvas, for surfaces that are created afterwards. Nothing is
+         * shown then, [readPixels] reads what is drawn.
+         *
+         * This is for browsers that lose the device when a canvas is presented, as headless Chrome on Linux does with
+         * the software adapter of WebGPU.
+         */
+        var offscreen = false
+
         private fun srgbFormat(format: GPUTextureFormat) = when (format) {
             GPUTextureFormat.BGRA8Unorm -> GPUTextureFormat.BGRA8UnormSrgb
             GPUTextureFormat.RGBA8Unorm -> GPUTextureFormat.RGBA8UnormSrgb

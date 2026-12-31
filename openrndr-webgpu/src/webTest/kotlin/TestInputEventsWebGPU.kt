@@ -12,6 +12,7 @@ import org.openrndr.webgpu.ApplicationWebGPU
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -35,6 +36,9 @@ private fun dispatchKey(canvas: HTMLCanvasElement, type: String, key: String, co
  * them.
  */
 class TestInputEventsWebGPU {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
 
     private suspend fun withApplication(test: (ApplicationWebGPU, HTMLCanvasElement) -> Unit) {
         val configuration = Configuration()
