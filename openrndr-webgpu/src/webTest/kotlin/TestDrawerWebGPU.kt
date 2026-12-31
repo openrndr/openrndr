@@ -1,3 +1,5 @@
+import js.buffer.ArrayBufferLike
+import js.buffer.ArrayBufferView
 import kotlinx.coroutines.test.runTest
 import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.Configuration
@@ -251,6 +253,43 @@ class TestDrawerWebGPU {
         bytes.rewind()
         write(bytes, ColorFormat.RGBa, ColorType.UINT8, 0, 0, 2, 2, 0)
         filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+    }
+
+    @Test
+    fun readsColorBuffers() = runTest {
+        @Suppress("UNCHECKED_CAST")
+        suspend fun ColorBuffer.bytes(level: Int = 0): List<Int> {
+            val levelWidth = maxOf(1, effectiveWidth shr level)
+            val levelHeight = maxOf(1, effectiveHeight shr level)
+            val target = MPPBuffer.allocate(levelWidth * levelHeight * 4)
+            readSuspend(target.dataView as ArrayBufferView<ArrayBufferLike>, 0, 0, levelWidth, levelHeight, level)
+            return List(levelWidth * levelHeight * 4) { target.dataView.getUint8(it).toInt() }
+        }
+        runFrame({ clear(clear) }, prepare = {
+            // what was written
+            assertEquals(
+                listOf(255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255), quadrants().bytes()
+            )
+            // a level of the mipmaps: the average of the four pixels in linear values, encoded as sRGB
+            val mipmapped = colorBuffer(2, 2, levels = 2)
+            quadrants().copyTo(mipmapped)
+            mipmapped.generateMipmaps()
+            assertEquals(listOf(188, 188, 188, 255), mipmapped.bytes(1))
+            // what was drawn: the first row is the bottom row
+            val target = renderTarget(3, 2) { colorBuffer() }
+            val drawer = Drawer(Driver.instance)
+            drawer.isolatedWithTarget(target) {
+                ortho(target)
+                clear(blue)
+                stroke = null
+                fill = red
+                rectangle(0.0, 0.0, 1.0, 1.0)
+            }
+            assertEquals(
+                listOf(0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255),
+                target.colorBuffer(0).bytes()
+            )
+        }) { }
     }
 
     @Test

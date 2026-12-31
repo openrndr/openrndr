@@ -4,10 +4,13 @@ package org.openrndr.webgpu
 
 import js.buffer.ArrayBufferLike
 import js.buffer.ArrayBufferView
+import js.buffer.DataView
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUAddressMode
+import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUFilterMode
 import org.graphiks.webgpu.GPULoadOp
+import org.graphiks.webgpu.GPUMapMode
 import org.graphiks.webgpu.GPUMipmapFilterMode
 import org.graphiks.webgpu.GPUSampler
 import org.graphiks.webgpu.GPUStoreOp
@@ -15,12 +18,14 @@ import org.graphiks.webgpu.GPUTexture
 import org.graphiks.webgpu.GPUTextureFormat
 import org.graphiks.webgpu.GPUTextureUsage
 import org.graphiks.webgpu.GPUTextureView
+import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.graphiks.webgpu.descriptors.Color
 import org.graphiks.webgpu.descriptors.Extent3D
 import org.graphiks.webgpu.descriptors.Origin3D
 import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
 import org.graphiks.webgpu.descriptors.RenderPassDescriptor
 import org.graphiks.webgpu.descriptors.SamplerDescriptor
+import org.graphiks.webgpu.descriptors.TexelCopyBufferInfo
 import org.graphiks.webgpu.descriptors.TexelCopyBufferLayout
 import org.graphiks.webgpu.descriptors.TexelCopyTextureInfo
 import org.graphiks.webgpu.descriptors.TextureDescriptor
@@ -169,7 +174,38 @@ class ColorBufferWebGPU(
 
     // the browser only gives the contents of a texture through a promise
     override fun read(target: ArrayBufferView<ArrayBufferLike>, x: Int, y: Int, width: Int, height: Int, level: Int) =
-        unsupported("reading color buffers")
+        error("a color buffer can not be read without waiting with WebGPU, use readSuspend")
+
+    override suspend fun readSuspend(
+        target: ArrayBufferView<ArrayBufferLike>, x: Int, y: Int, width: Int, height: Int, level: Int
+    ) {
+        require(sampleCount == 1) { "multisampled color buffers can not be read, resolve them first" }
+        require(target.byteLength >= width * height * bytesPerPixel) {
+            "the target has ${target.byteLength} bytes, $width by $height pixels need ${width * height * bytesPerPixel}"
+        }
+        driver.submit()
+        // the rows of a copy from a texture to a buffer are aligned to 256 bytes
+        val rowBytes = width * bytesPerPixel
+        val bytesPerRow = (rowBytes + 255) / 256 * 256
+        val buffer = driver.device.createBuffer(
+            BufferDescriptor((bytesPerRow * height).toULong(), GPUBufferUsage.CopyDst or GPUBufferUsage.MapRead)
+        )
+        val encoder = driver.device.createCommandEncoder()
+        encoder.copyTextureToBuffer(
+            TexelCopyTextureInfo(texture, level.toUInt(), Origin3D(x.toUInt(), y.toUInt())),
+            TexelCopyBufferInfo(buffer, bytesPerRow = bytesPerRow.toUInt(), rowsPerImage = height.toUInt()),
+            Extent3D(width.toUInt(), height.toUInt())
+        )
+        driver.device.queue.submit(listOf(encoder.finish()))
+        buffer.mapAsync(GPUMapMode.Read).getOrThrow()
+        val padded = buffer.getMappedRange().toByteArray()
+        buffer.unmap()
+        buffer.close()
+        val bytes = DataView(target.buffer.unsafeCast<js.buffer.ArrayBuffer>(), target.byteOffset, target.byteLength)
+        for (row in 0 until height) {
+            for (i in 0 until rowBytes) bytes.setInt8(row * rowBytes + i, padded[row * bytesPerRow + i])
+        }
+    }
 
     override fun fill(color: ColorRGBa, level: Int) {
         driver.submit()
