@@ -23,11 +23,16 @@ modules that it only uses in Node.js.
 
 [openrndr-webgpu-js-demo](../openrndr-js/openrndr-webgpu-js-demo) has programs to try, run it with
 `./gradlew :openrndr-js:openrndr-webgpu-js-demo:jsBrowserDevelopmentRun`.
+[openrndr-webgpu-wasmjs-demo](../openrndr-js/openrndr-webgpu-wasmjs-demo) has the same programs as WebAssembly.
+
+The application logs how long it took to set up and to draw its first frame. Translated shaders are kept in the
+session storage of the page, so a page that is loaded again starts faster.
 
 ## What differs from WebGL
 
-- Compute shaders and compute styles, shader storage buffers, image bindings, array textures, index buffers and 32 bit
-  float color buffers work.
+- Compute shaders and compute styles, shader storage buffers, image bindings, cubemaps drawn on, array textures, index
+  buffers and 32 bit float color buffers work. A compute shader can write the vertices of a vertex buffer through
+  `shaderStorageBufferView()`.
 - A color buffer can not be read without waiting: `read` fails, `readSuspend` reads. The same holds for shader storage
   buffers, `ShaderStorageBufferWebGPU` has a `readSuspend`.
 - Points are one pixel, whatever their size is set to.
@@ -35,6 +40,9 @@ modules that it only uses in Node.js.
   `UINT8`, `FLOAT16` or `FLOAT32` color buffers, and are declared `readonly` or `writeonly` in the shader: WebGPU
   reads and writes one image only for a few formats with one channel.
 - The canvas always has 4 samples per pixel, as the canvas of the WebGL application has by the browser.
+- WebGPU does not fail the call that asks for something invalid, it reports the error a moment later. The driver logs
+  every such error once. After `Driver.instance.enableErrorChecking()` it also fails, when the draws of a frame are
+  submitted.
 
 ## What is not supported
 
@@ -44,14 +52,14 @@ WebGPU does not have these:
 - atomic counter buffers and buffer textures
 - resolving the depth of a multisampled render target
 
+- vertex attributes that are arrays
+
 These are not done yet:
 
 - volume textures and array cubemaps
 - command buffers
-- integer and matrix vertex attributes, and integer samplers
-- `ShaderStorageBuffer.put` and `shadow`: write arrays of floats or integers
-- copies between color buffers of different sizes or formats, and of parts of them
-- writing images of the browser (`TexImageSource`) to color buffers
+- integer samplers
+- image bindings of anything but color buffers
 - uniforms of struct types
 - more than one application with WebGPU on a page
 
@@ -67,7 +75,8 @@ things in other ways may not be rewritten correctly; the error of the translator
 
 ## Tests
 
-`./gradlew :openrndr-webgpu:jsBrowserTest` runs the tests in headless Chrome. They draw frames and compare the pixels
+`./gradlew :openrndr-webgpu:jsBrowserTest :openrndr-webgpu:wasmJsBrowserTest` runs the tests in headless Chrome, as
+JavaScript and as WebAssembly. They draw frames and compare the pixels
 that are read back, and one of them compares what is drawn with WebGPU with what is drawn with WebGL.
 
 Headless Chrome on Linux loses the device of its software WebGPU adapter when the texture of a canvas is asked for.
