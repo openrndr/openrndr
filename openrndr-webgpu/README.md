@@ -49,9 +49,11 @@ session storage of the page, so a page that is loaded again starts faster.
   numbers and constructors: `vec3(1.0, 0.5, 0.2)`, `mat3(1.0)`, `float[2](0.5, 2.0)`. Another expression is left out
   with a warning, and the uniform starts at zero.
 - A color attachment that the fragment shader has no output for is left as it is.
-- Textures of integers are color buffers of format `R`, `RG` or `RGBa`, and volume textures, with the 8, 16 and 32
-  bit integer types. Shaders read them with `texelFetch` from `isampler2D`, `usampler2D`, `isampler3D` and
-  `usampler3D`.
+- Textures of integers are color buffers of format `R`, `RG` or `RGBa`, array textures and volume textures, with the
+  8, 16 and 32 bit integer types. Shaders read them with `texelFetch` from `isampler2D`, `usampler2D`,
+  `isampler2DArray`, `usampler2DArray`, `isampler3D` and `usampler3D`.
+- `texelFetch` from an array texture is rewritten, the translator only takes it in one form. That is done for a
+  sampler uniform that is named in the call, not for a sampler that a function gets as a parameter.
 - Volume textures and array cubemaps have nothing to write them with in the interface of openrndr for the browser.
   They are drawn on through a render target, an array cubemap is copied to from a cubemap, and `VolumeTextureWebGPU`
   and `ArrayCubemapWebGPU` have `write` and `fill` of their own.
@@ -90,9 +92,7 @@ WebGPU does not have these:
 
 These are not done yet:
 
-- mipmaps of volume textures
-- `texelFetch` from array textures: the translator of the shaders stops on it. Array textures of integers can
-  therefore not be read, and `isampler2DArray` and `usampler2DArray` are not taken
+- `textureSize` of array textures: the translator of the shaders does not take it
 - cubemaps of integers in shaders: WebGPU reads integers by the position of a pixel only, which a cubemap has not
 - image bindings of anything but color buffers
 

@@ -285,7 +285,7 @@ class ArrayCubemapWebGPU(
  * A volume texture: a texture of three dimensions.
  *
  * The interface of the browser has nothing to write one with: its layers are drawn on through a render target, or
- * written with [write] and [fill] of this class. Mipmaps are not generated.
+ * written with [write] and [fill] of this class.
  */
 class VolumeTextureWebGPU(
     private val driver: DriverWebGPU,
@@ -407,9 +407,7 @@ class VolumeTextureWebGPU(
             driver.device.queue.submit(listOf(encoder.finish()))
         }
 
-    override fun generateMipmaps() {
-        if (levels > 1) unsupported("mipmaps of volume textures")
-    }
+    override fun generateMipmaps() = driver.mipmaps.generateVolume(texture, textureFormat, levels, depth)
 
     private var destroyed = false
     override fun destroy() {

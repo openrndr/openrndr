@@ -430,6 +430,31 @@ class TestDrawerWebGPU {
     }
 
     @Test
+    fun makesTheMipmapsOfAVolumeTexture() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            // four layers of 4 by 4: two red ones and two blue ones, of which the second level has a red layer and a
+            // blue one, and the third level one pixel that is half red and half blue
+            val volume = Driver.instance.createVolumeTexture(4, 4, 4, ColorFormat.RGBa, ColorType.UINT8, 3, Session.active)
+                    as VolumeTextureWebGPU
+            for (layer in 0 until 4) volume.fill(if (layer < 2) red else blue, layer)
+            volume.generateMipmaps()
+            @Suppress("UNCHECKED_CAST")
+            suspend fun pixel(layer: Int, level: Int): List<Int> {
+                val size = 4 shr level
+                val copy = colorBuffer(size, size)
+                volume.copyTo(copy, layer, level, 0)
+                val bytes = MPPBuffer.allocate(size * size * 4)
+                copy.readSuspend(bytes.dataView as ArrayBufferView<ArrayBufferLike>)
+                return List(4) { bytes.dataView.getUint8(it).toInt() and 0xff }
+            }
+            assertEquals(listOf(255, 0, 0, 255), pixel(0, 1))
+            assertEquals(listOf(0, 0, 255, 255), pixel(1, 1))
+            val smallest = pixel(0, 2)
+            assertTrue(smallest[0] in 126..129 && smallest[2] in 126..129 && smallest[1] == 0, "half red, half blue: $smallest")
+        }) { }
+    }
+
+    @Test
     fun copiesALayerOfAVolumeTexture() = runTest {
         runFrame({ clear(clear) }, prepare = {
             val volume = Driver.instance.createVolumeTexture(2, 2, 3, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
@@ -608,6 +633,24 @@ class TestDrawerWebGPU {
         }
         rectangle(50.0, 0.0, 40.0, 100.0)
 
+        // the second layer of an array texture of unsigned bytes, copied from a color buffer; at a position that is a
+        // constant and at one that is a variable
+        val layer = colorBuffer(1, 1, type = ColorType.UINT8_INT)
+        layer.write(bytes(5, 6, 7, 8), ColorFormat.RGBa, ColorType.UINT8_INT, 0, 0, 1, 1, 0)
+        val layers = arrayTexture(1, 1, 2, type = ColorType.UINT8_INT)
+        layer.copyTo(layers, 1)
+        shadeStyle = shadeStyle {
+            fragmentTransform = """
+                uvec4 v = texelFetch(p_layers, ivec3(0, 0, 1), 0);
+                ivec3 position = ivec3(0, 0, p_layer);
+                uvec4 w = texelFetch( p_layers , position, 0);
+                x_fill = vec4(v.x == 5u ? 1.0 : 0.0, v.y == 6u && v.z == 7u ? 1.0 : 0.0, w == v && v.w == 8u ? 1.0 : 0.0, 1.0);
+            """.trimIndent()
+            parameter("layers", layers)
+            parameter("layer", 1)
+        }
+        rectangle(150.0, 0.0, 40.0, 100.0)
+
         // the second layer of a volume texture of signed bytes
         val volume = Driver.instance.createVolumeTexture(1, 1, 2, ColorFormat.RGBa, ColorType.SINT8_INT, 1, Session.active)
                 as VolumeTextureWebGPU
@@ -621,7 +664,7 @@ class TestDrawerWebGPU {
         }
         rectangle(100.0, 0.0, 40.0, 100.0)
     }) { color ->
-        for (x in listOf(20, 70, 120)) assertColor(ColorRGBa.WHITE, color(x, 50))
+        for (x in listOf(20, 70, 120, 170)) assertColor(ColorRGBa.WHITE, color(x, 50))
         assertColor(clear, color(45, 50))
     }
 

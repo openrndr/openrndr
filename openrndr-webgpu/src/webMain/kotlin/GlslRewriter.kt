@@ -435,8 +435,7 @@ class GlslRewriter {
             if (uniform != null) {
                 val (type, typeArray, name, nameArray) = uniform.destructured
                 if (opaqueType.containsMatchIn(type)) {
-                    // integers are read with texelFetch, which the translator does not take for array textures, and
-                    // WebGPU has for no cubemap
+                    // not the cubemaps of integers: integers are read with texelFetch, which no cubemap has
                     val texture = textureTypes[type] ?: error("a $type uniform can not be drawn with WebGPU yet")
                     textures.add(GlslTexture(type, name, binding, binding + 1))
                     out.add("layout(set = 0, binding = ${binding++}) uniform $texture ${name}_texture;")
@@ -558,6 +557,13 @@ class GlslRewriter {
                     appendLine("};")
                 }
                 if (!late) append(arraysBlock)
+                if (textures.any { it.type.endsWith("2DArray") }) {
+                    // The translator only takes texelFetch from an array texture with a position that is put
+                    // together where it is used, and not one that is a variable or a constant: the position is put
+                    // together again, with something that is not a constant in it.
+                    appendLine("ivec2 or_noConstant = ivec2(0);")
+                    appendLine("#define or_texelFetchArray(or_s, or_p, or_l) texelFetch(or_s, ivec3((or_p).xy + or_noConstant, (or_p).z), or_l)")
+                }
                 if (stage == ShaderStageWebGPU.VERTEX) {
                     appendLine("float or_pointSize;")
                 }
@@ -574,6 +580,9 @@ class GlslRewriter {
             }
         }
         var text = out.joinToString("\n")
+        for (texture in textures.filter { it.type.endsWith("2DArray") }) {
+            text = text.replace(Regex("""\btexelFetch\s*\(\s*${texture.name}\s*,"""), "or_texelFetchArray(${texture.name},")
+        }
         if (stage == ShaderStageWebGPU.VERTEX) {
             // these go after main, also when it returns early
             require(mainFunction.containsMatchIn(text)) { "the vertex shader has no main function" }
@@ -678,6 +687,8 @@ class GlslRewriter {
             "sampler2DArray" to "texture2DArray",
             "isampler2D" to "itexture2D",
             "usampler2D" to "utexture2D",
+            "isampler2DArray" to "itexture2DArray",
+            "usampler2DArray" to "utexture2DArray",
             "isampler3D" to "itexture3D",
             "usampler3D" to "utexture3D",
             "sampler2DMS" to "texture2DMS"
