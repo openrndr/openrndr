@@ -1,0 +1,154 @@
+import kotlinx.coroutines.test.runTest
+import org.graphiks.webgpu.GPUErrorFilter
+import org.openrndr.Configuration
+import org.openrndr.ProgramImplementation
+import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.Drawer
+import org.openrndr.draw.Session
+import org.openrndr.draw.shadeStyle
+import org.openrndr.internal.Driver
+import org.openrndr.shape.Rectangle
+import org.openrndr.webgpu.ApplicationWebGPU
+import org.openrndr.webgpu.DriverWebGPU
+import org.openrndr.webgpu.PixelsWebGPU
+import web.dom.ElementId
+import web.dom.document
+import web.html.HTMLCanvasElement
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+
+/**
+ * The drawer of a program on the WebGPU driver.
+ */
+class TestDrawerWebGPU {
+
+    private val clear = ColorRGBa(0.0, 0.0, 0.0, 1.0)
+    private val red = ColorRGBa(1.0, 0.0, 0.0, 1.0)
+    private val green = ColorRGBa(0.0, 1.0, 0.0, 1.0)
+    private val blue = ColorRGBa(0.0, 0.0, 1.0, 1.0)
+
+    /**
+     * Sets up an application on a canvas of 200 by 100, draws a frame with [draw] and gives the pixels of the canvas
+     * to [check], which looks them up in the coordinates of the drawer.
+     */
+    private fun frame(draw: Drawer.() -> Unit, check: ((Int, Int) -> ColorRGBa) -> Unit) = runTest {
+        val configuration = Configuration()
+        document.getElementById(ElementId(configuration.canvasId))?.remove()
+        val canvas = document.createElement("canvas") as HTMLCanvasElement
+        canvas.id = ElementId(configuration.canvasId)
+        canvas.setAttribute("style", "width: 200px; height: 100px")
+        document.body.appendChild(canvas)
+
+        val program = ProgramImplementation()
+        val application = ApplicationWebGPU(program, configuration)
+        try {
+            application.setup()
+            val driver = Driver.instance as DriverWebGPU
+            // WebGPU reports what it rejects to the device, not to the call
+            driver.device.pushErrorScope(GPUErrorFilter.Validation)
+
+            @Suppress("DEPRECATION")
+            program.drawer.reset()
+            program.drawer.ortho()
+            program.drawer.draw()
+            driver.submit()
+            val pixels: PixelsWebGPU = driver.surface.readPixels()
+            assertNull(driver.device.popErrorScope().getOrThrow()?.message)
+
+            val scale = program.window.contentScale
+            assertEquals((200 * scale).toInt(), pixels.width)
+            assertEquals((100 * scale).toInt(), pixels.height)
+            // the center of the pixel of the drawer
+            check { x, y -> pixels.color(((x + 0.5) * scale).toInt(), ((y + 0.5) * scale).toInt()) }
+        } finally {
+            Session.root.end()
+            Driver.driver = null
+        }
+    }
+
+    private fun assertColor(expected: ColorRGBa, actual: ColorRGBa) {
+        assertEquals(expected.r, actual.r, 1.5 / 255.0)
+        assertEquals(expected.g, actual.g, 1.5 / 255.0)
+        assertEquals(expected.b, actual.b, 1.5 / 255.0)
+        assertEquals(expected.alpha, actual.alpha, 1.5 / 255.0)
+    }
+
+    @Test
+    fun clears() = frame({
+        clear(blue)
+    }) { color ->
+        assertColor(blue, color(0, 0))
+        assertColor(blue, color(199, 99))
+    }
+
+    @Test
+    fun drawsRectangles() = frame({
+        clear(clear)
+        stroke = null
+        fill = red
+        rectangle(10.0, 20.0, 30.0, 40.0)
+        // a second draw with the same buffers and other vertices
+        fill = green
+        rectangle(160.0, 0.0, 40.0, 10.0)
+    }) { color ->
+        assertColor(red, color(11, 21))
+        assertColor(red, color(38, 58))
+        assertColor(clear, color(8, 21))
+        assertColor(clear, color(11, 18))
+        assertColor(clear, color(41, 58))
+        assertColor(clear, color(38, 61))
+        // the origin is in the top-left corner
+        assertColor(green, color(198, 1))
+        assertColor(green, color(161, 8))
+        assertColor(clear, color(158, 1))
+        assertColor(clear, color(198, 11))
+    }
+
+    @Test
+    fun drawsACircle() = frame({
+        clear(clear)
+        stroke = null
+        fill = green
+        circle(100.0, 50.0, 30.0)
+    }) { color ->
+        assertColor(green, color(100, 50))
+        assertColor(green, color(100, 22))
+        assertColor(green, color(128, 50))
+        assertColor(clear, color(100, 18))
+        assertColor(clear, color(132, 50))
+        // outside of the circle, inside of its bounds
+        assertColor(clear, color(72, 22))
+    }
+
+    @Test
+    fun drawsWithAShadeStyle() = frame({
+        clear(clear)
+        stroke = null
+        fill = red
+        shadeStyle = shadeStyle {
+            fragmentTransform = "x_fill.rgb = vec3(p_amount, c_boundsPosition.x > 0.5 ? 1.0 : 0.0, 0.0);"
+            parameter("amount", 0.0)
+        }
+        rectangle(Rectangle(0.0, 0.0, 200.0, 100.0))
+    }) { color ->
+        assertColor(clear, color(50, 50))
+        assertColor(green, color(150, 50))
+    }
+
+    @Test
+    fun clipsToARectangle() = frame({
+        clear(clear)
+        stroke = null
+        fill = red
+        drawStyle.clip = Rectangle(50.0, 25.0, 100.0, 50.0)
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(red, color(51, 26))
+        assertColor(red, color(148, 73))
+        assertColor(clear, color(48, 26))
+        assertColor(clear, color(51, 23))
+        assertColor(clear, color(151, 73))
+        assertColor(clear, color(148, 76))
+    }
+}

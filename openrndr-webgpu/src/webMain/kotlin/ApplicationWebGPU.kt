@@ -1,0 +1,173 @@
+package org.openrndr.webgpu
+
+import io.github.oshai.kotlinlogging.KotlinLogging
+import js.numbers.JsNumbers.toKotlinDouble
+import org.openrndr.*
+import org.openrndr.draw.Drawer
+import org.openrndr.internal.Driver
+import org.openrndr.internal.KeyboardDriver
+import org.openrndr.math.Vector2
+import org.openrndr.webgl.KeyboardDriverWebGL
+import web.animations.requestAnimationFrame
+import web.device.devicePixelRatio
+import web.dom.ElementId
+import web.dom.document
+import web.html.HTMLCanvasElement
+import web.performance.performance
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+
+private val logger = KotlinLogging.logger { }
+
+/**
+ * An application that draws its program on a canvas with WebGPU.
+ *
+ * This is the start of it: the program is set up and drawn every frame, and the canvas follows the size it has on the
+ * page. Input events, fonts and images are not connected yet, and a page can have one such application.
+ */
+class ApplicationWebGPU(override var program: Program, override var configuration: Configuration) : Application() {
+    init {
+        program.application = this
+    }
+
+    var canvas: HTMLCanvasElement? = null
+        private set
+    var driver: DriverWebGPU? = null
+        private set
+    private var drawRequested = true
+    private var referenceTime = 0.0
+
+    /** Gives the canvas the number of pixels it covers on the page. */
+    private fun resizeCanvas() {
+        val canvas = canvas ?: return
+        val scale = windowContentScale
+        val width = max(1.0, floor(canvas.clientWidth * scale)).toInt()
+        val height = max(1.0, floor(canvas.clientHeight * scale)).toInt()
+        if (canvas.width != width || canvas.height != height) {
+            canvas.width = width
+            canvas.height = height
+        }
+    }
+
+    override suspend fun setup() {
+        val canvas = document.getElementById(ElementId(configuration.canvasId)) as? HTMLCanvasElement
+            ?: error("failed to get canvas #${configuration.canvasId}")
+        this.canvas = canvas
+        resizeCanvas()
+
+        logger.debug { "requesting a WebGPU device" }
+        val surface = SurfaceWebGPU.create(canvas)
+        // the translators of the shaders are fetched here, so that shaders can be created without waiting
+        val driver = DriverWebGPU(surface, ShaderTranslatorGlslangNaga.load())
+        this.driver = driver
+        if (KeyboardDriver.driver == null) {
+            KeyboardDriver.driver = KeyboardDriverWebGL()
+        }
+
+        program.drawer = Drawer(Driver.instance)
+        referenceTime = performance.now().toKotlinDouble()
+        windowTitle = configuration.title
+        ProgramRenderTargetWebGPU(driver, program).bind()
+
+        val size = windowSize
+        program.width = size.x.toInt()
+        program.height = size.y.toInt()
+        program.setup()
+    }
+
+    override fun loop() {
+        // launched coroutines are processed every frame, also when the program is not drawn
+        program.dispatcher.execute()
+        if (presentationMode == PresentationMode.AUTOMATIC || drawRequested) {
+            drawRequested = false
+            resizeCanvas()
+            val size = windowSize
+            program.width = size.x.toInt()
+            program.height = size.y.toInt()
+
+            @Suppress("DEPRECATION")
+            program.drawer.reset()
+            program.drawer.ortho()
+            program.drawImpl()
+            driver?.submit()
+        }
+        requestAnimationFrame {
+            loop()
+        }
+    }
+
+    override fun requestDraw() {
+        drawRequested = true
+    }
+
+    override fun requestFocus() {
+        canvas?.focus()
+    }
+
+    override fun exit() {
+        logger.warn { "an application in a browser does not exit" }
+    }
+
+    override val seconds: Double
+        get() = (performance.now().toKotlinDouble() - referenceTime) / 1000.0
+
+    override var presentationMode: PresentationMode = PresentationMode.AUTOMATIC
+
+    override var windowTitle: String
+        get() = document.title
+        set(text) {
+            document.title = text
+        }
+
+    override var windowSize: Vector2
+        get() = Vector2(canvas?.clientWidth?.toDouble() ?: 0.0, canvas?.clientHeight?.toDouble() ?: 0.0)
+        set(_) {
+            error("the size of the canvas is set by the page")
+        }
+
+    override var windowContentScale: Double
+        get() = min(configuration.maxContentScale, devicePixelRatio)
+        set(_) {}
+
+    override var windowPosition: Vector2
+        get() = Vector2.ZERO
+        set(_) {}
+
+    override var windowMultisample: WindowMultisample
+        get() = WindowMultisample.Disabled
+        set(_) {
+            logger.warn { "multisampling is not supported yet" }
+        }
+
+    override var windowResizable: Boolean
+        get() = false
+        set(_) {}
+
+    override var windowHitTest: ((Vector2) -> Hit)?
+        get() = null
+        set(_) {
+            logger.warn { "window hit test is not supported" }
+        }
+
+    override fun windowClose() {
+    }
+
+    override fun windowMaximize() {
+    }
+
+    override fun windowMinimize() {
+    }
+
+    override fun windowFullscreen(mode: Fullscreen) {
+    }
+
+    override var clipboardContents: String?
+        get() = null
+        set(_) {}
+
+    override var cursorPosition: Vector2 = Vector2.ZERO
+    override var cursorVisible: Boolean = true
+    override var cursorHideMode: MouseCursorHideMode = MouseCursorHideMode.HIDE
+    override var cursorType: CursorType = CursorType.ARROW_CURSOR
+}
