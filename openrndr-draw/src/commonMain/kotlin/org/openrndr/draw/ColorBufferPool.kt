@@ -1,6 +1,7 @@
 package org.openrndr.draw
 
 import org.openrndr.internal.Driver
+import org.openrndr.internal.onShareGroupReleased
 import org.openrndr.internal.shareGroupID
 
 /**
@@ -87,7 +88,9 @@ inline fun <T> ColorBufferPool.borrow(
 fun ColorBufferPool(): ColorBufferPool = ColorBufferPoolImpl()
 
 /** the shared pools, one per [share group][Driver.shareGroupID], dropped when the driver changes */
-private val sharedPools = mutableMapOf<Long, ColorBufferPool>()
+private val sharedPools = mutableMapOf<Long, ColorBufferPool>().also { pools ->
+    onShareGroupReleased { shareGroupID -> pools.remove(shareGroupID)?.destroy() }
+}
 private var sharedPoolsDriver: Driver? = null
 
 /**

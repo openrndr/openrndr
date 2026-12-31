@@ -4,6 +4,7 @@ package org.openrndr.draw
 
 import org.openrndr.color.ColorRGBa
 import org.openrndr.internal.Driver
+import org.openrndr.internal.onShareGroupReleased
 import org.openrndr.internal.shareGroupID
 import org.openrndr.math.*
 import org.openrndr.math.transforms.ortho
@@ -14,7 +15,9 @@ import org.openrndr.shape.Rectangle
  * changes. It is not tracked by a session: ending the session it was created in, for example by closing a
  * child window, must not destroy it.
  */
-private val filterQuads = mutableMapOf<Long, List<VertexBuffer>>()
+private val filterQuads = mutableMapOf<Long, List<VertexBuffer>>().also { quads ->
+    onShareGroupReleased { shareGroupID -> quads.remove(shareGroupID)?.forEach { it.destroy() } }
+}
 private var filterQuadDriver: Driver? = null
 
 /** the names of the uniforms of the inputs of filters */

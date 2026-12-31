@@ -2,13 +2,16 @@ package org.openrndr.draw
 
 import org.openrndr.color.ColorRGBa
 import org.openrndr.internal.Driver
+import org.openrndr.internal.onShareGroupReleased
 import org.openrndr.internal.shareGroupID
 import org.openrndr.shape.Rectangle
 
 /**
  * The shade style managers of shade style filters, one per [share group][Driver.shareGroupID]
  */
-private val shadeStyleManagers = mutableMapOf<Long, ShadeStyleManager>()
+private val shadeStyleManagers = mutableMapOf<Long, ShadeStyleManager>().also { managers ->
+    onShareGroupReleased { shareGroupID -> managers.remove(shareGroupID) }
+}
 
 private val shadeStyleManager: ShadeStyleManager
     get() = shadeStyleManagers.getOrPut(Driver.instance.shareGroupID) {

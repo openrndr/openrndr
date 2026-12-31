@@ -1,6 +1,7 @@
 package org.openrndr.draw
 
 import org.openrndr.internal.Driver
+import org.openrndr.internal.onShareGroupReleased
 import org.openrndr.internal.shareGroupID
 import org.openrndr.shape.IntRectangle
 import kotlin.jvm.JvmRecord
@@ -96,7 +97,11 @@ data class FontImageMapDescriptor(
     val shareGroupID: Long = 0L
 )
 
-private val fontImageMaps: MutableMap<FontImageMapDescriptor, FontImageMap> = mutableMapOf()
+private val fontImageMaps: MutableMap<FontImageMapDescriptor, FontImageMap> =
+    mutableMapOf<FontImageMapDescriptor, FontImageMap>().also { maps ->
+        // the images are of the session they were made in, only the entries are dropped
+        onShareGroupReleased { shareGroupID -> maps.keys.removeAll { it.shareGroupID == shareGroupID } }
+    }
 
 /**
  * Clears all cached font image maps. This only exists as a temporary measure
