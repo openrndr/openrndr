@@ -214,7 +214,14 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         return DepthBufferWebGPU(this, width, height, format, session, multisample)
     }
 
+    /**
+     * The number of samples of a pixel of the canvas. The canvas is multisampled, as the canvas of the WebGL
+     * application is by the browser.
+     */
+    val canvasSampleCount = 4
+
     private var canvasDepth: DepthBufferWebGPU? = null
+    private var canvasSamples: ColorBufferWebGPU? = null
 
     /** The depth and stencil buffer of the canvas, made again when the canvas has another size. */
     internal fun canvasDepthBuffer(): DepthBufferWebGPU {
@@ -223,8 +230,26 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             endPass()
             it.destroy()
         }
-        return DepthBufferWebGPU(this, surface.width, surface.height, DepthFormat.DEPTH24_STENCIL8, null)
-            .also { canvasDepth = it }
+        return DepthBufferWebGPU(
+            this, surface.width, surface.height, DepthFormat.DEPTH24_STENCIL8, null,
+            BufferMultisample.SampleCount(canvasSampleCount)
+        ).also { canvasDepth = it }
+    }
+
+    /**
+     * What is drawn on the canvas: its samples, which are resolved to the texture of the canvas at the end of every
+     * render pass. Made again when the canvas has another size.
+     */
+    private fun canvasSampleBuffer(): ColorBufferWebGPU {
+        canvasSamples?.let {
+            if (it.width == surface.width && it.height == surface.height) return it
+            endPass()
+            it.destroy()
+        }
+        return ColorBufferWebGPU(
+            this, surface.width, surface.height, 1.0, ColorFormat.RGBa, ColorType.UINT8_SRGB, 1, null,
+            BufferMultisample.SampleCount(canvasSampleCount), surface.srgbFormat
+        ).also { canvasSamples = it }
     }
 
     override fun createArrayCubemap(
@@ -329,13 +354,14 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         val target = activeRenderTarget
         val targetViews = when (target) {
             is RenderTargetWebGPU -> target.colorBuffers.map { (colorBuffer, level) -> colorBuffer.levelView(level) }
-            // the view of the canvas encodes linear colors as sRGB
-            else -> listOf(
-                surface.surface.getCurrentTexture().texture.createView(TextureViewDescriptor(format = surface.srgbFormat))
-            )
+            else -> listOf(canvasSampleBuffer().levelView(0))
         }
+        // the samples of the canvas are resolved to its texture, of which the view encodes linear colors as sRGB
+        val resolveView = if (target is RenderTargetWebGPU) null else
+            surface.surface.getCurrentTexture().texture.createView(TextureViewDescriptor(format = surface.srgbFormat))
         require(targetViews.isNotEmpty()) { "the render target has no color attachments" }
         views.addAll(targetViews)
+        resolveView?.let { views.add(it) }
         // the color is linear, sRGB textures encode it
         val clear = pendingClear?.toLinear()
         val depthClear = pendingDepthClear
@@ -349,6 +375,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                         view = view,
                         loadOp = if (clear != null) GPULoadOp.Clear else GPULoadOp.Load,
                         storeOp = GPUStoreOp.Store,
+                        resolveTarget = resolveView,
                         clearValue = clear?.let { Color(it.r, it.g, it.b, it.alpha) }
                     )
                 },
@@ -681,7 +708,8 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                 // a disabled test keeps the stencil buffer as it is, and so does a depth buffer without stencil
                 if (stencil) stencilStyle(frontStencil) else disabledStencil,
                 if (stencil) stencilStyle(backStencil) else disabledStencil,
-                (target as? RenderTargetWebGPU)?.sampleCount ?: 1, alphaToCoverage, channelWriteMask,
+                if (target is RenderTargetWebGPU) target.sampleCount else canvasSampleCount, alphaToCoverage,
+                channelWriteMask,
                 offscreen
             )
         )

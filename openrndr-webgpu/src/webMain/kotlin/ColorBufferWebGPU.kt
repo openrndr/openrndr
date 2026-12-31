@@ -68,7 +68,9 @@ class ColorBufferWebGPU(
     override val type: ColorType,
     override val levels: Int,
     override val session: Session?,
-    override val multisample: BufferMultisample = BufferMultisample.Disabled
+    override val multisample: BufferMultisample = BufferMultisample.Disabled,
+    /** the format of the texture when it is not the one of [format] and [type], as for the samples of the canvas */
+    formatOverride: GPUTextureFormat? = null
 ) : ColorBuffer() {
 
     /** the number of samples of a pixel: WebGPU has 1 and 4 */
@@ -83,7 +85,7 @@ class ColorBufferWebGPU(
 
     init {
         val (textureFormat, bytesPerPixel) = textureFormat(format, type)
-        this.textureFormat = textureFormat
+        this.textureFormat = formatOverride ?: textureFormat
         this.bytesPerPixel = bytesPerPixel
     }
 

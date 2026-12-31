@@ -39,8 +39,9 @@ class TestPrimitivesWebGPU {
             "circle stroke" to 3100..3500,
             "circles batch" to 2400..2900,
             "rectangles batch" to 1800..2100,
-            "point" to 1..1,
-            "points" to 2..2,
+            // on the corner of four pixels of the multisampled canvas
+            "point" to 1..4,
+            "points" to 2..8,
             "lineSegment 3d" to 300..600,
             "vertexBuffer fan" to 14400..14400,
             "vertexBuffer strip" to 14400..14400,

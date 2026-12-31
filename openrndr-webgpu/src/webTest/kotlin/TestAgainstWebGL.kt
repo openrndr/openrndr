@@ -236,9 +236,9 @@ class TestAgainstWebGL {
                 if (gl[offset] + gl[offset + 1] + gl[offset + 2] > 25) lit++
             }
             assertTrue(lit > 0 || name == "cull back", "$name: nothing is drawn with WebGL")
-            // the canvas of WebGL is multisampled by the browser and that of WebGPU is not, so the hard edges of
-            // geometry differ: at most a hundredth of the pixels in these scenes
-            if (different > width * height / 100) {
+            // both canvases are multisampled, but the samples of a pixel are not in the same places: edges of
+            // geometry that pass exactly through them are covered differently, in the triangle fan
+            if (different > width * height / 200) {
                 val examples = (0 until width * height).filter { pixel ->
                     (0 until 4).any { abs(gpu[pixel * 4 + it] - gl[pixel * 4 + it]) > 25 }
                 }.take(3).joinToString { pixel ->
