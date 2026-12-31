@@ -5,6 +5,7 @@ This directory contains modules that are only relevant to the Kotlin/JS and Kotl
 | module                                                                       | description
 |------------------------------------------------------------------------------|---------------------------------------
 | [openrndr-webgl](openrndr-webgl)                                             | WebGL graphics back-end
+| [openrndr-webgpu](../openrndr-webgpu)                                        | WebGPU graphics back-end, in the root of the repository
 | [openrndr-image-driver-browser](openrndr-image-driver-browser)               | Image driver, images decoded and encoded by the browser
 | [openrndr-fontdriver-harfbuzzjs](openrndr-fontdriver-harfbuzzjs)             | Font driver backed by [harfbuzzjs](https://github.com/harfbuzz/harfbuzzjs)
 | [openrndr-textshapingdriver-harfbuzzjs](openrndr-textshapingdriver-harfbuzzjs) | Text shaping driver backed by harfbuzzjs

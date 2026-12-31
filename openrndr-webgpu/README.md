@@ -1,0 +1,75 @@
+# openrndr-webgpu
+
+A graphics back-end for browsers that draws with WebGPU. It is new: see what is not supported below.
+
+It is built on [Graphiks WebGPU](https://github.com/Graphiks-org/WebGPU), a Kotlin library for the WebGPU API, of
+which it uses the browser implementation.
+
+## Using it
+
+Add the module to a Kotlin/JS or Kotlin/Wasm application next to `openrndr-application` and `openrndr-draw`. With it
+in the build, `application { }` draws with WebGPU. In a browser that has no WebGPU, or no adapter for it, the program
+is drawn with WebGL: the module brings `openrndr-webgl` with it.
+
+The shaders of openrndr are written in GLSL, WebGPU takes WGSL. They are translated in the browser, by
+[glslang](https://github.com/KhronosGroup/glslang) (through the `glslang-wasm` package) and
+[naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) (through `naga-wasm`), both as WebAssembly, about 4 MB together
+and 1.4 MB compressed. They are fetched when the application starts.
+
+Applications built with webpack need the configuration in
+[webpack.config.d/glslang.js](webpack.config.d/glslang.js): copy it to the `webpack.config.d` of the application. It
+gives the module the Emscripten module of `glslang-wasm`, which the package does not export, and leaves out the Node.js
+modules that it only uses in Node.js.
+
+[openrndr-webgpu-js-demo](../openrndr-js/openrndr-webgpu-js-demo) has programs to try, run it with
+`./gradlew :openrndr-js:openrndr-webgpu-js-demo:jsBrowserDevelopmentRun`.
+
+## What differs from WebGL
+
+- Compute shaders and compute styles, shader storage buffers, image bindings, array textures, index buffers and 32 bit
+  float color buffers work.
+- A color buffer can not be read without waiting: `read` fails, `readSuspend` reads. The same holds for shader storage
+  buffers, `ShaderStorageBufferWebGPU` has a `readSuspend`.
+- Points are one pixel, whatever their size is set to.
+- An sRGB color buffer, which is what `colorBuffer()` makes by default, can not be bound as an image. Images are
+  `UINT8`, `FLOAT16` or `FLOAT32` color buffers, and are declared `readonly` or `writeonly` in the shader: WebGPU
+  reads and writes one image only for a few formats with one channel.
+- The canvas always has 4 samples per pixel, as the canvas of the WebGL application has by the browser.
+
+## What is not supported
+
+WebGPU does not have these:
+
+- geometry and tessellation shaders
+- atomic counter buffers and buffer textures
+- resolving the depth of a multisampled render target
+
+These are not done yet:
+
+- volume textures and array cubemaps
+- command buffers
+- integer and matrix vertex attributes, and integer samplers
+- `ShaderStorageBuffer.put` and `shadow`: write arrays of floats or integers
+- copies between color buffers of different sizes or formats, and of parts of them
+- writing images of the browser (`TexImageSource`) to color buffers
+- uniforms of struct types
+- more than one application with WebGPU on a page
+
+What is not supported fails with a message that says so.
+
+## How shaders are rewritten
+
+The GLSL that openrndr generates leaves bindings and locations to the compiler and has uniforms outside of blocks,
+which WebGPU does not. `GlslRewriter` rewrites the declarations of a shader before it is translated: uniforms go into a
+uniform block, samplers are split into a texture and a sampler, inputs and outputs get locations. It works on the
+declarations at the top level of the source and follows `#ifdef`, `#ifndef` and `#if defined()`. Shaders that declare
+things in other ways may not be rewritten correctly; the error of the translator then names the line.
+
+## Tests
+
+`./gradlew :openrndr-webgpu:jsBrowserTest` runs the tests in headless Chrome. They draw frames and compare the pixels
+that are read back, and one of them compares what is drawn with WebGPU with what is drawn with WebGL.
+
+Headless Chrome on Linux loses the device of its software WebGPU adapter when the texture of a canvas is asked for.
+On GitHub Actions the tests therefore draw on a texture instead of on the canvas (`SurfaceWebGPU.offscreen`), and the
+comparison with WebGL is left out. `OPENRNDR_WEBGPU_OFFSCREEN=true` does the same elsewhere.
