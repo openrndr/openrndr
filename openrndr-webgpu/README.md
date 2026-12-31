@@ -23,7 +23,7 @@ modules that it only uses in Node.js.
 
 [openrndr-webgpu-js-demo](../openrndr-js/openrndr-webgpu-js-demo) has programs to try, run it with
 `./gradlew :openrndr-js:openrndr-webgpu-js-demo:jsBrowserDevelopmentRun`.
-[openrndr-webgpu-wasmjs-demo](../openrndr-js/openrndr-webgpu-wasmjs-demo) has the same programs as WebAssembly.
+[openrndr-webgpu-wasmjs-demo](../openrndr-js/openrndr-webgpu-wasmjs-demo) has some of them as WebAssembly.
 
 A production build of the programs of the demo is 1.4 MB of JavaScript, or 1.3 MB of WebAssembly with 0.1 MB of
 JavaScript, next to the translators; a development build is 16 MB and 8 MB. Gradle does not build the development and
@@ -77,6 +77,8 @@ session storage of the page, so a page that is loaded again starts faster.
   set up or drawn. Closing an application ends them, which destroys what its program and its drawer made, also when
   another program was still drawing it.
   What openrndr keeps per share group, as the default font and the images of fonts, is kept per application too.
+  The coroutines of the program do not go on after that, and what the program draws in the rest of the frame in
+  which it closed its own application is not drawn.
 - The commands of a command buffer are each drawn with an indirect draw, WebGPU has no draw of several. A first
   instance other than 0 needs the `indirect-first-instance` feature of WebGPU, and the index of an instance in a
   shader then counts from that first instance. `read` gives the commands that were written, not what a compute
@@ -93,21 +95,21 @@ session storage of the page, so a page that is loaded again starts faster.
 WebGPU does not have these:
 
 - geometry and tessellation shaders
-- reading a vertex buffer or a shader storage buffer back without waiting: `readSuspend` waits for it
+- reading a color buffer or a shader storage buffer back without waiting: `readSuspend` waits for it
 - wrap modes other than clamp to edge, repeat and mirrored repeat
 - atomic counter buffers and buffer textures
 - arrays of images
 - resolving the depth of a multisampled render target
 - drawing on all layers of a texture at once (`attachLayered`), which takes a geometry shader
-
 - vertex attributes that are arrays
+- cubemaps of integers in shaders: integers are read by the position of a pixel only, which a cubemap has not
 
 These are not done yet:
 
 - image bindings of cubemaps and array cubemaps as a whole, and of a single layer of an array or volume texture
 - index buffers in shaders
 - uniform blocks of shade styles; and vector font maps, which no driver of openrndr has
-- cubemaps of integers in shaders: WebGPU reads integers by the position of a pixel only, which a cubemap has not
+- reading vertex buffers back
 
 What is not supported fails with a message that says so.
 

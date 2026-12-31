@@ -1738,6 +1738,24 @@ class TestDrawerWebGPU {
     }
 
     @Test
+    fun drawsPointsOfOnePixel() = frame({
+        clear(clear)
+        // two points far apart, each inside a pixel: also on a canvas with twice the pixels
+        val points = vertexBuffer(vertexFormat { position(3) }, 2)
+        points.put { write(Vector3(50.75, 50.75, 0.0)); write(Vector3(150.75, 20.75, 0.0)) }
+        fill = red
+        vertexBuffer(points, DrawPrimitive.POINTS)
+    }) { color ->
+        // on a canvas with more pixels than the drawer has a point covers a part of a pixel of the drawer: what is
+        // around it stays as it was cleared
+        assertColor(red, color(50, 50))
+        assertColor(red, color(150, 20))
+        assertColor(clear, color(53, 50))
+        assertColor(clear, color(50, 53))
+        assertColor(clear, color(100, 50))
+    }
+
+    @Test
     fun drawsWithAnIndexBufferOf16BitIndices() = frame({
         clear(clear)
         stroke = null
