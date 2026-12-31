@@ -29,6 +29,7 @@ import org.openrndr.draw.IndexType
 import org.openrndr.draw.indexBuffer
 import org.openrndr.webgpu.IndexBufferWebGPU
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.DepthFormat
 import org.openrndr.draw.parameter
 import org.openrndr.draw.Struct
 import org.openrndr.draw.Filter
@@ -1191,6 +1192,66 @@ class TestDrawerWebGPU {
         assertColor(red, color(20, 20))
         assertColor(red, color(150, 10))
         assertColor(clear, color(190, 90))
+    }
+
+    @Test
+    fun computesVerticesThatWereWrittenAfterADraw() = frame({
+        clear(clear)
+        val vertices = vertexBuffer(vertexFormat(BufferAlignment.STD430) { position(3); textureCoordinate(2) }, 3)
+        fun triangle(y: Double) = vertices.put {
+            for ((px, py) in listOf(0.0 to y, 50.0 to y, 0.0 to y + 50.0)) {
+                write(Vector3(px, py, 0.0)); write(0.0f); write(Vector2.ZERO); write(0.0f); write(0.0f)
+            }
+        }
+        // a triangle in the lower left, drawn
+        triangle(50.0)
+        fill = red
+        vertexBuffer(vertices, DrawPrimitive.TRIANGLES)
+        // one in the upper left that is written while the draw of the first one is recorded, and moved to the right
+        // by a compute shader before it is drawn: the shader has to see the vertices that were written last
+        triangle(0.0)
+        val style = computeStyle {
+            computeTransform = "b_vertices.vertex[gl_GlobalInvocationID.x].position.x += 100.0;"
+            buffer("vertices", vertices)
+        }
+        style.execute(3, 1, 1)
+        fill = green
+        vertexBuffer(vertices, DrawPrimitive.TRIANGLES)
+    }) { color ->
+        assertColor(red, color(10, 60))
+        assertColor(green, color(110, 10))
+        assertColor(clear, color(10, 10))
+        assertColor(clear, color(110, 60))
+    }
+
+    @Test
+    fun endsWhatASessionMade() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            val driver = Driver.instance
+            val session = Session.active.fork()
+            driver.createColorBuffer(4, 4, 1.0, ColorFormat.RGBa, ColorType.UINT8, BufferMultisample.Disabled, 1, session)
+            driver.createDepthBuffer(4, 4, DepthFormat.DEPTH24_STENCIL8, BufferMultisample.Disabled, session)
+            driver.createRenderTarget(4, 4, 1.0, BufferMultisample.Disabled, session)
+            driver.createDynamicVertexBuffer(vertexFormat { position(3) }, 3, session)
+            driver.createCubemap(4, ColorFormat.RGBa, ColorType.UINT8, 1, session)
+            driver.createArrayTexture(4, 4, 2, ColorFormat.RGBa, ColorType.UINT8, 1, session)
+            assertEquals(
+                listOf(1, 1, 1, 1, 1, 1),
+                listOf(
+                    session.colorBuffers.size, session.depthBuffers.size, session.renderTargets.size,
+                    session.vertexBuffers.size, session.cubemaps.size, session.arrayTextures.size
+                )
+            )
+            // the end of the session destroys them, which takes them out of it
+            Session.endActive()
+            assertEquals(
+                listOf(0, 0, 0, 0, 0, 0),
+                listOf(
+                    session.colorBuffers.size, session.depthBuffers.size, session.renderTargets.size,
+                    session.vertexBuffers.size, session.cubemaps.size, session.arrayTextures.size
+                )
+            )
+        }) { }
     }
 
     @Test
