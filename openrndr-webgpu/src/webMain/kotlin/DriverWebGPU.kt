@@ -53,6 +53,8 @@ import org.openrndr.shape.Rectangle
 
 private val logger = KotlinLogging.logger { }
 
+private var nextContextID = 1L
+
 internal fun unsupported(what: String): Nothing = error("$what: not supported by the WebGPU driver yet")
 
 /**
@@ -71,7 +73,8 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * @param surface the canvas and the device that draws on it
  * @param translator translates the GLSL of openrndr to WGSL
  */
-class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver, IndexBufferWriter {
+class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver, IndexBufferWriter,
+    ShareGroups {
     val device: GPUDevice = surface.device
 
     /** the bound render targets, the last one is drawn on */
@@ -82,7 +85,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         Driver.driver = this
     }
 
-    override val contextID: Long get() = 1L
+    /** every driver has a device of its own, with which it shares nothing */
+    override val contextID: Long = nextContextID++
+    override val shareGroupID: Long get() = contextID
 
     override fun enableErrorChecking() {
     }
