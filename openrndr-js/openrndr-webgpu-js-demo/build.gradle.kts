@@ -21,6 +21,8 @@ kotlin {
                 implementation(project(":openrndr-draw"))
                 implementation(project(":openrndr-filter"))
                 implementation(project(":openrndr-webgpu"))
+                // to compare with, see the bench program
+                implementation(project(":openrndr-js:openrndr-webgl"))
                 implementation(libs.kotlin.coroutines)
                 implementation(libs.kotlin.logging)
             }

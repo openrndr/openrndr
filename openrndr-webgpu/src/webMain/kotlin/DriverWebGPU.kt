@@ -252,6 +252,14 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     /** the depth to clear the depth buffer of the active render target with when the next render pass starts */
     private var pendingDepthClear: Double? = null
 
+    /** how many times recorded work was sent to the GPU, for measurements */
+    var submitCount = 0L
+        private set
+
+    /** how many draws were recorded, for measurements */
+    var drawCount = 0L
+        private set
+
     /** the buffers of the uniforms and the indices of the recorded draws */
     private val frameBuffers = mutableListOf<GPUBuffer>()
 
@@ -343,7 +351,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
      */
     fun submit() {
         endPass()
-        encoder?.let { device.queue.submit(listOf(it.finish())) }
+        encoder?.let {
+            device.queue.submit(listOf(it.finish()))
+            submitCount++
+        }
         encoder = null
         views.forEach { it.close() }
         views.clear()
@@ -553,6 +564,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         val (bindGroup, buffers) = shader.createBindGroup()
         frameBuffers.addAll(buffers)
 
+        drawCount++
         val pass = pass()
         pass.setPipeline(pipeline)
         pass.setBindGroup(0u, bindGroup)

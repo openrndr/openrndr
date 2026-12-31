@@ -1,5 +1,6 @@
 import org.openrndr.ApplicationBuilder
 import org.openrndr.application
+import org.openrndr.applicationBaseFunc
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.Filter
 import org.openrndr.draw.colorBuffer
@@ -8,9 +9,12 @@ import org.openrndr.draw.isolatedWithTarget
 import org.openrndr.draw.loadImageSuspend
 import org.openrndr.draw.renderTarget
 import org.openrndr.draw.shadeStyle
+import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
 import org.openrndr.shape.Circle
 import org.openrndr.shape.contour
+import org.openrndr.webgl.ApplicationBaseWebGL
+import org.openrndr.webgpu.DriverWebGPU
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -21,13 +25,83 @@ import kotlin.math.sin
 private fun selectedProgramName(): String? =
     js("new URLSearchParams(window.location.search).get('program')") as? String
 
+private fun selectedDriver(): String? =
+    js("new URLSearchParams(window.location.search).get('driver')") as? String
+
+/** what the bench program measured, for whoever looks at `window.openrndrBench` */
+private fun publish(json: String): Unit = js("window.openrndrBench = JSON.parse(json)")
+
+private fun publishImageLoad(milliseconds: Double, width: Int, height: Int): Unit =
+    js("window.openrndrImageLoad = { milliseconds: milliseconds, width: width, height: height }")
+
+private fun now(): Double = js("performance.now()") as Double
+
 fun main() {
     val name = selectedProgramName()
+    // `driver=webgl` draws with WebGL in a browser that has WebGPU, to compare the two
+    if (selectedDriver() == "webgl") {
+        applicationBaseFunc = ::ApplicationBaseWebGL
+    }
     application {
         when (name) {
             "image" -> imageDemo()
             "text" -> textDemo()
+            "bench" -> benchDemo()
             else -> shapesDemo()
+        }
+    }
+}
+
+/**
+ * Many small draws in a frame: circles, rectangles, line strips and texts that are each drawn on their own. It
+ * publishes the time between frames, the time the program takes to draw one, and what the WebGPU driver counted.
+ */
+private fun ApplicationBuilder.benchDemo() {
+    program {
+        var frames = 0
+        var drawTime = 0.0
+        var since = now()
+        var submits = 0L
+        var draws = 0L
+        extend {
+            val start = now()
+            drawer.clear(ColorRGBa.BLACK)
+            drawer.stroke = null
+            for (i in 0 until 1500) {
+                drawer.fill = ColorRGBa((i % 7) / 6.0, (i % 11) / 10.0, (i % 13) / 12.0, 1.0)
+                drawer.circle(
+                    width * (0.5 + 0.45 * cos(i * 0.37 + seconds * 0.2)), height * (0.5 + 0.45 * sin(i * 0.61)), 6.0
+                )
+            }
+            for (i in 0 until 300) {
+                drawer.fill = ColorRGBa((i % 5) / 4.0, 0.5, (i % 3) / 2.0, 1.0)
+                drawer.rectangle(20.0 + (i % 30) * 22.0, 20.0 + (i / 30) * 22.0, 18.0, 18.0)
+            }
+            drawer.fill = null
+            drawer.stroke = ColorRGBa.WHITE
+            for (i in 0 until 60) {
+                drawer.lineStrip((0 until 20).map { Vector2(40.0 + it * 30.0, 300.0 + i * 6.0 + 10.0 * sin(it + seconds + i)) })
+            }
+            drawer.fill = ColorRGBa.YELLOW
+            for (i in 0 until 20) {
+                drawer.text("line of text $i", 700.0, 40.0 + i * 18.0)
+            }
+            drawTime += now() - start
+            frames++
+            if (frames == 120) {
+                val elapsed = now() - since
+                val driver = Driver.instance as? DriverWebGPU
+                val json = "{\"driver\": \"${if (driver != null) "webgpu" else "webgl"}\", " +
+                        "\"frameIntervalMs\": ${elapsed / frames}, \"drawMs\": ${drawTime / frames}, " +
+                        "\"submitsPerFrame\": ${driver?.let { (it.submitCount - submits) / frames.toDouble() }}, " +
+                        "\"drawsPerFrame\": ${driver?.let { (it.drawCount - draws) / frames.toDouble() }}}"
+                publish(json)
+                submits = driver?.submitCount ?: 0L
+                draws = driver?.drawCount ?: 0L
+                frames = 0
+                drawTime = 0.0
+                since = now()
+            }
         }
     }
 }
@@ -78,7 +152,9 @@ private fun ApplicationBuilder.shapesDemo() {
 /** A loaded image, the same image through a filter, and both drawn again from a render target. */
 private fun ApplicationBuilder.imageDemo() {
     program {
+        val loadStart = now()
         val image = loadImageSuspend("rgba-8_8_8_8.png")
+        publishImageLoad(now() - loadStart, image.width, image.height)
         val filtered = colorBuffer(image.width, image.height)
         val waves = Filter(
             filterShaderFromCode(
