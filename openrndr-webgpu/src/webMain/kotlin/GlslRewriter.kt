@@ -52,6 +52,9 @@ class RewrittenGlsl(
  *
  * - the vertex stage gets a uniform, [FLIP_Y_UNIFORM], with which the driver chooses which way up it draws
  * - and another, [CONVERT_DEPTH_UNIFORM], with which the driver chooses the range of depth of clip space
+ * - the fragment stage reads the position of a fragment and the derivatives over y as OpenGL has them, through
+ *   [FRAGMENT_Y_UNIFORM]
+ * - the size of points is not written, it is one pixel in WebGPU
  * - what the vertex stage passes on but the fragment stage does not read is dropped: WebGPU only guarantees 16
  *   locations between the stages, and the shaders of openrndr declare more than that
  *
@@ -91,7 +94,15 @@ class GlslRewriter {
         return vertex to fragment
     }
 
-    private fun rewrite(source: String, stage: ShaderStageWebGPU, firstBinding: Int): RewrittenGlsl {
+    private fun rewrite(originalSource: String, stage: ShaderStageWebGPU, firstBinding: Int): RewrittenGlsl {
+        // what the shader reads and writes of OpenGL that WebGPU has differently or not at all
+        val readsFragment = stage == ShaderStageWebGPU.FRAGMENT &&
+                (fragCoord.containsMatchIn(originalSource) || originalSource.contains("dFdy"))
+        val source = when (stage) {
+            // the size of a point is always one pixel in WebGPU
+            ShaderStageWebGPU.VERTEX -> originalSource.replace(pointSize, "or_pointSize")
+            ShaderStageWebGPU.FRAGMENT -> originalSource.replace(fragCoord, "or_fragCoord()")
+        }
         val uniforms = mutableListOf<GlslUniform>()
         val arrays = mutableListOf<GlslUniform>()
         val textures = mutableListOf<GlslTexture>()
@@ -179,6 +190,10 @@ class GlslRewriter {
             uniforms.add(GlslUniform("float", FLIP_Y_UNIFORM, null))
             uniforms.add(GlslUniform("float", CONVERT_DEPTH_UNIFORM, null))
         }
+        if (readsFragment) {
+            require(blockLine >= 0) { "the fragment shader has no inputs or outputs" }
+            uniforms.add(GlslUniform("vec2", FRAGMENT_Y_UNIFORM, null))
+        }
         if (blockLine >= 0) {
             out[blockLine] = buildString {
                 if (uniforms.isNotEmpty()) {
@@ -195,22 +210,38 @@ class GlslRewriter {
                     }
                     appendLine("};")
                 }
+                if (stage == ShaderStageWebGPU.VERTEX) {
+                    appendLine("float or_pointSize;")
+                }
+                if (readsFragment) {
+                    // the y of a fragment goes up from the bottom row in OpenGL and down from the top row in WebGPU
+                    appendLine("vec4 or_fragCoord() {")
+                    appendLine("    return vec4(gl_FragCoord.x, gl_FragCoord.y * $FRAGMENT_Y_UNIFORM.x + $FRAGMENT_Y_UNIFORM.y, gl_FragCoord.zw);")
+                    appendLine("}")
+                    appendLine("#define dFdy(or_value) ($FRAGMENT_Y_UNIFORM.x * dFdy(or_value))")
+                }
             }
         }
         var text = out.joinToString("\n")
         if (stage == ShaderStageWebGPU.VERTEX) {
-            // these go at the end of main, which is the last function of the generated shaders
-            val copies = splits.flatMap { (name, columns) ->
-                (0 until columns).map { "    ${name}_$it = $name[$it];" }
-            // the translator takes the shader for one of Vulkan, where y points down, and flips y. The shaders of
-            // openrndr are written for OpenGL, where y points up as in WebGPU, so the driver undoes the flip with
-            // -1 for the canvas. With 1 the flip stays, which puts the bottom row of what is drawn in the first row
-            // of a texture, where OpenGL has it.
-            } + "    gl_Position.y *= $FLIP_Y_UNIFORM;" +
-                    // the depth of OpenGL goes from -1 to 1, that of WebGPU from 0 to 1
-                    "    gl_Position.z = mix(gl_Position.z, (gl_Position.z + gl_Position.w) * 0.5, $CONVERT_DEPTH_UNIFORM);"
-            val end = text.lastIndexOf('}')
-            text = text.substring(0, end) + copies.joinToString("\n") + "\n" + text.substring(end)
+            // these go after main, also when it returns early
+            require(mainFunction.containsMatchIn(text)) { "the vertex shader has no main function" }
+            text = text.replace(mainFunction, "void or_main()") + buildString {
+                appendLine()
+                appendLine("void main() {")
+                appendLine("    or_main();")
+                for ((name, columns) in splits) {
+                    for (column in 0 until columns) appendLine("    ${name}_$column = $name[$column];")
+                }
+                // the translator takes the shader for one of Vulkan, where y points down, and flips y. The shaders of
+                // openrndr are written for OpenGL, where y points up as in WebGPU, so the driver undoes the flip with
+                // -1 for the canvas. With 1 the flip stays, which puts the bottom row of what is drawn in the first
+                // row of a texture, where OpenGL has it.
+                appendLine("    gl_Position.y *= $FLIP_Y_UNIFORM;")
+                // the depth of OpenGL goes from -1 to 1, that of WebGPU from 0 to 1
+                appendLine("    gl_Position.z = mix(gl_Position.z, (gl_Position.z + gl_Position.w) * 0.5, $CONVERT_DEPTH_UNIFORM);")
+                appendLine("}")
+            }
         }
         // the names of Vulkan, where these are unsigned
         text = text.replace(instanceId, "int(gl_InstanceIndex)").replace(vertexId, "int(gl_VertexIndex)")
@@ -230,6 +261,16 @@ class GlslRewriter {
          * then converts, and to 0 for a depth from 0 to 1
          */
         const val CONVERT_DEPTH_UNIFORM = "or_convertDepth"
+
+        /**
+         * the uniform of the fragment stage that holds the factor and the offset that make the y of a fragment in
+         * OpenGL of its y in WebGPU: -1 and the height of the canvas, 1 and 0 for a texture
+         */
+        const val FRAGMENT_Y_UNIFORM = "or_fragmentY"
+
+        private val fragCoord = Regex("""\bgl_FragCoord\b""")
+        private val pointSize = Regex("""\bgl_PointSize\b""")
+        private val mainFunction = Regex("""\bvoid\s+main\s*\(\s*(void)?\s*\)""")
 
         private val identifier = Regex("""\b[A-Za-z_]\w*\b""")
         // the generators for browsers write the precision qualifiers of OpenGL ES, which mean nothing here

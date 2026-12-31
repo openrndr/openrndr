@@ -3,14 +3,17 @@
 package org.openrndr.webgpu
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBlendFactor
 import org.graphiks.webgpu.GPUBlendOperation
 import org.graphiks.webgpu.GPUBuffer
+import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUCommandEncoder
 import org.graphiks.webgpu.GPUCompareFunction
 import org.graphiks.webgpu.GPUCullMode
 import org.graphiks.webgpu.GPUDevice
 import org.graphiks.webgpu.GPUFrontFace
+import org.graphiks.webgpu.GPUIndexFormat
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPUPrimitiveTopology
 import org.graphiks.webgpu.GPURenderPassEncoder
@@ -22,6 +25,7 @@ import org.graphiks.webgpu.GPUVertexFormat
 import org.graphiks.webgpu.GPUVertexStepMode
 import org.graphiks.webgpu.descriptors.BlendComponent
 import org.graphiks.webgpu.descriptors.BlendState
+import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.graphiks.webgpu.descriptors.Color
 import org.graphiks.webgpu.descriptors.ColorTargetState
 import org.graphiks.webgpu.descriptors.DepthStencilState
@@ -248,7 +252,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     /** the depth to clear the depth buffer of the active render target with when the next render pass starts */
     private var pendingDepthClear: Double? = null
 
-    /** the buffers of the uniforms of the recorded draws */
+    /** the buffers of the uniforms and the indices of the recorded draws */
     private val frameBuffers = mutableListOf<GPUBuffer>()
 
     override val activeRenderTarget: RenderTarget
@@ -506,12 +510,32 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     ) {
         shader as ShaderWebGPU
         if (vertexCount == 0 || instanceCount == 0) return
+        // WebGPU has no triangle fans or line loops, they are drawn as triangles and line strips with indices
+        val (primitive, indices) = when (drawPrimitive) {
+            DrawPrimitive.TRIANGLE_FAN -> {
+                if (vertexCount < 3) return
+                DrawPrimitive.TRIANGLES to IntArray((vertexCount - 2) * 3) {
+                    vertexOffset + when (it % 3) {
+                        0 -> 0
+                        1 -> it / 3 + 1
+                        else -> it / 3 + 2
+                    }
+                }
+            }
+
+            DrawPrimitive.LINE_LOOP -> {
+                if (vertexCount < 2) return
+                DrawPrimitive.LINE_STRIP to IntArray(vertexCount + 1) { vertexOffset + it % vertexCount }
+            }
+
+            else -> drawPrimitive to null
+        }
         val target = activeRenderTarget
         val offscreen = target is RenderTargetWebGPU
         val pipeline = pipeline(
             PipelineKey(
                 shader, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
-                drawPrimitive, blendMode, targetFormats(target),
+                primitive, blendMode, targetFormats(target),
                 (target.depthBuffer as DepthBufferWebGPU?)?.textureFormat, depthWrite, depthTestPass, cullTestPass,
                 offscreen
             )
@@ -520,6 +544,12 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         shader.uniform(
             GlslRewriter.CONVERT_DEPTH_UNIFORM, if (depthRange == DepthRange.MINUS_ONE_TO_ONE) 1.0f else 0.0f
         )
+        // textures are drawn on with their bottom row first, as in OpenGL
+        if (offscreen) {
+            shader.uniform(GlslRewriter.FRAGMENT_Y_UNIFORM, 1.0f, 0.0f)
+        } else {
+            shader.uniform(GlslRewriter.FRAGMENT_Y_UNIFORM, -1.0f, surface.height.toFloat())
+        }
         val (bindGroup, buffers) = shader.createBindGroup()
         frameBuffers.addAll(buffers)
 
@@ -547,7 +577,17 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             }
             pass.setScissorRect(x0.toUInt(), y0.toUInt(), (x1 - x0).toUInt(), (y1 - y0).toUInt())
         }
-        pass.draw(vertexCount.toUInt(), instanceCount.toUInt(), vertexOffset.toUInt(), instanceOffset.toUInt())
+        if (indices == null) {
+            pass.draw(vertexCount.toUInt(), instanceCount.toUInt(), vertexOffset.toUInt(), instanceOffset.toUInt())
+        } else {
+            val indexBuffer = device.createBuffer(
+                BufferDescriptor((indices.size * 4).toULong(), GPUBufferUsage.Index or GPUBufferUsage.CopyDst)
+            )
+            device.queue.writeBuffer(indexBuffer, 0uL, ArrayBuffer.of(indices))
+            frameBuffers.add(indexBuffer)
+            pass.setIndexBuffer(indexBuffer, GPUIndexFormat.Uint32)
+            pass.drawIndexed(indices.size.toUInt(), instanceCount.toUInt(), 0u, 0, instanceOffset.toUInt())
+        }
     }
 
     override fun drawVertexBuffer(
