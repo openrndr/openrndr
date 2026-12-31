@@ -1,4 +1,5 @@
 import org.openrndr.ApplicationBuilder
+import org.openrndr.PresentationMode
 import org.openrndr.application
 import org.openrndr.preferredApplicationBaseFunc
 import org.openrndr.color.ColorRGBa
@@ -47,6 +48,7 @@ fun main() {
             "image" -> imageDemo()
             "text" -> textDemo()
             "bench" -> benchDemo()
+            "still" -> stillDemo()
             else -> shapesDemo()
         }
     }
@@ -211,5 +213,21 @@ private fun ApplicationBuilder.textDemo() {
             drawer.fill = ColorRGBa.fromHex("#ff004d")
             drawer.text(typed + "_", 40.0, 140.0)
         }
+    }
+}
+
+/** Draws one frame and then nothing: what was drawn stays on the canvas. */
+private fun ApplicationBuilder.stillDemo() {
+    program {
+        window.presentationMode = PresentationMode.MANUAL
+        var frames = 0
+        extend {
+            frames++
+            drawer.clear(ColorRGBa.fromHex("#008751"))
+            drawer.fill = ColorRGBa.WHITE
+            drawer.text("frame $frames, drawn once: click to draw again", 40.0, 60.0)
+            drawer.circle(drawer.bounds.center, 100.0)
+        }
+        mouse.buttonDown.listen { window.requestDraw() }
     }
 }

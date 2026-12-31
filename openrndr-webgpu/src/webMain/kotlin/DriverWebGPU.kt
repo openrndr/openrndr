@@ -254,33 +254,49 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     private var canvasDepth: DepthBufferWebGPU? = null
     private var canvasSamples: ColorBufferWebGPU? = null
 
-    /** The depth and stencil buffer of the canvas, made again when the canvas has another size. */
-    internal fun canvasDepthBuffer(): DepthBufferWebGPU {
-        canvasDepth?.let {
-            if (it.width == surface.width && it.height == surface.height) return it
-            endPass()
-            it.destroy()
-        }
-        return DepthBufferWebGPU(
+    /**
+     * Makes the buffers of the canvas again when the canvas has another size. What is recorded is submitted first,
+     * it was drawn on the buffers of the old size; a clear that waits for the next render pass keeps waiting.
+     */
+    private fun canvasBuffers() {
+        val depth = canvasDepth
+        val samples = canvasSamples
+        if (depth != null && samples != null && depth.width == surface.width && depth.height == surface.height) return
+        val clear = pendingClear
+        val depthClear = pendingDepthClear
+        pendingClear = null
+        pendingDepthClear = null
+        // not for the first buffers, nothing was drawn on the canvas then
+        if (depth != null || samples != null) submit()
+        canvasDepth = null
+        canvasSamples = null
+        depth?.destroy()
+        samples?.destroy()
+        canvasDepth = DepthBufferWebGPU(
             this, surface.width, surface.height, DepthFormat.DEPTH24_STENCIL8, null,
             BufferMultisample.SampleCount(canvasSampleCount)
-        ).also { canvasDepth = it }
+        )
+        canvasSamples = ColorBufferWebGPU(
+            this, surface.width, surface.height, 1.0, ColorFormat.RGBa, ColorType.UINT8_SRGB, 1, null,
+            BufferMultisample.SampleCount(canvasSampleCount), surface.srgbFormat
+        )
+        pendingClear = clear
+        pendingDepthClear = depthClear
+    }
+
+    /** The depth and stencil buffer of the canvas, of the size the canvas has now. */
+    internal fun canvasDepthBuffer(): DepthBufferWebGPU {
+        canvasBuffers()
+        return canvasDepth!!
     }
 
     /**
      * What is drawn on the canvas: its samples, which are resolved to the texture of the canvas at the end of every
-     * render pass. Made again when the canvas has another size.
+     * render pass. Of the size the canvas has now.
      */
     private fun canvasSampleBuffer(): ColorBufferWebGPU {
-        canvasSamples?.let {
-            if (it.width == surface.width && it.height == surface.height) return it
-            endPass()
-            it.destroy()
-        }
-        return ColorBufferWebGPU(
-            this, surface.width, surface.height, 1.0, ColorFormat.RGBa, ColorType.UINT8_SRGB, 1, null,
-            BufferMultisample.SampleCount(canvasSampleCount), surface.srgbFormat
-        ).also { canvasSamples = it }
+        canvasBuffers()
+        return canvasSamples!!
     }
 
     override fun createArrayCubemap(
@@ -381,8 +397,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     /** The render pass on the active render target, started when there is none. */
     private fun pass(): GPURenderPassEncoder {
         pass?.let { return it }
-        val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
         val target = activeRenderTarget
+        // before the encoder is taken: buffers of another size submit what is recorded
+        if (target !is RenderTargetWebGPU) canvasBuffers()
+        val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
         val targetViews = when (target) {
             is RenderTargetWebGPU -> target.targets.map { it.view() }
             else -> listOf(canvasSampleBuffer().levelView(0))

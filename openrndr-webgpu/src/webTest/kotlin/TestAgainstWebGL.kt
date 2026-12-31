@@ -24,24 +24,6 @@ import kotlin.test.Test
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** the pixels of [canvas] as the browser shows them: red, green, blue and alpha bytes in rows from the top */
-private fun canvasPixels(canvas: HTMLCanvasElement): IntArray {
-    val values = canvasPixelsJs(canvas)
-    return IntArray(canvas.width * canvas.height * 4) { values(it) }
-}
-
-private fun canvasPixelsJs(canvas: HTMLCanvasElement): (Int) -> Int = js(
-    """(function () {
-        var copy = document.createElement('canvas');
-        copy.width = canvas.width;
-        copy.height = canvas.height;
-        var context = copy.getContext('2d');
-        context.drawImage(canvas, 0, 0);
-        var data = context.getImageData(0, 0, canvas.width, canvas.height).data;
-        return function (index) { return data[index]; };
-    })()"""
-)
-
 /**
  * The same scenes drawn with WebGPU and with WebGL give the same pixels, but for some pixels on the edges of shapes.
  */
