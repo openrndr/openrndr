@@ -248,7 +248,10 @@ class SurfaceWebGPU private constructor(
         suspend fun create(canvas: HTMLCanvasElement): SurfaceWebGPU {
             val adapter = requestAdapter().getOrThrow()
             // float textures with 32 bits can only be filtered and blended with these
-            val features = listOf(GPUFeatureName.Float32Filterable, GPUFeatureName.Float32Blendable)
+            // and draw commands start at another instance than the first one with this
+            val features = listOf(
+                GPUFeatureName.Float32Filterable, GPUFeatureName.Float32Blendable, GPUFeatureName.IndirectFirstInstance
+            )
                 .filter { it in adapter.features }
             // WebGPU reports what it rejects to the device, not to the call that asked for it
             val errors = ErrorsWebGPU()

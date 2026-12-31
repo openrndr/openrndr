@@ -218,7 +218,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
             maxTextureSamples = 4,
             maxTextureSize = 8192,
             hasComputeShaders = true,
-            hasCommandBuffers = false,
+            hasCommandBuffers = true,
             hasZeroToOneDepth = true
         )
     }
@@ -449,17 +449,17 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         ShaderStorageBufferWebGPU(this, format, session).also { session?.track(it) }
 
     override fun createCommandBuffer(size: UInt, session: Session?): CommandBuffer<Command> =
-        unsupported("command buffers")
+        CommandBufferWebGPU(this, size, session, Command::class).also { session?.track(it) }
 
     override fun createIndexedCommandBuffer(size: UInt, session: Session?): CommandBuffer<IndexedCommand> =
-        unsupported("command buffers")
+        CommandBufferWebGPU(this, size, session, IndexedCommand::class).also { session?.track(it) }
 
     override fun createCommand(vertexCount: UInt, instanceCount: UInt, baseVertex: Int, baseInstance: UInt): Command =
-        unsupported("command buffers")
+        CommandWebGPU(vertexCount, instanceCount, baseVertex, baseInstance)
 
     override fun createIndexedCommand(
         vertexCount: UInt, instanceCount: UInt, firstIndex: UInt, baseVertex: Int, baseInstance: UInt
-    ): IndexedCommand = unsupported("command buffers")
+    ): IndexedCommand = IndexedCommandWebGPU(vertexCount, instanceCount, firstIndex, baseVertex, baseInstance)
 
     override fun createGpuTimer(): GpuTimer = UnsupportedGpuTimer()
 
@@ -899,10 +899,23 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         instanceOffset: Int,
         instanceCount: Int,
         indexBuffer: IndexBufferWebGPU? = null,
-        firstIndex: Int = 0
+        firstIndex: Int = 0,
+        /** the commands to draw instead of one draw, [commandCount] of them from [commandIndex] on */
+        commands: CommandBufferWebGPU<*>? = null,
+        commandCount: Int = 0,
+        commandIndex: Int = 0
     ) {
         shader as ShaderWebGPU
         if (vertexCount == 0 || instanceCount == 0) return
+        if (commands != null) {
+            if (commandCount == 0) return
+            require(commandIndex >= 0 && commandIndex + commandCount <= commands.size.toInt()) {
+                "the commands $commandIndex to ${commandIndex + commandCount} are not all in a buffer of ${commands.size} commands"
+            }
+            if (drawPrimitive == DrawPrimitive.TRIANGLE_FAN || drawPrimitive == DrawPrimitive.LINE_LOOP) {
+                unsupported("$drawPrimitive with a command buffer")
+            }
+        }
         if (indexBuffer != null && (drawPrimitive == DrawPrimitive.TRIANGLE_FAN || drawPrimitive == DrawPrimitive.LINE_LOOP)) {
             unsupported("$drawPrimitive with an index buffer")
         }
@@ -979,7 +992,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
             indexSource = indexBuffer?.source(firstIndex, vertexCount)
         }
 
-        drawCount++
+        drawCount += if (commands != null) commandCount else 1
         val pass = pass()
         pass.setPipeline(pipeline)
         if (stencil) pass.setStencilReference(stencilReference.toUInt())
@@ -1010,7 +1023,18 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
             }
             pass.setScissorRect(x0.toUInt(), y0.toUInt(), (x1 - x0).toUInt(), (y1 - y0).toUInt())
         }
-        if (indexBuffer != null) {
+        if (commands != null) {
+            // every command is a draw of its own, WebGPU has no draw of several
+            if (indexBuffer != null) {
+                val (source, offset) = indexSource!!
+                indexBuffer.usedEpoch = epoch
+                pass.setIndexBuffer(source, GPUIndexFormat.Uint32, offset.toULong())
+            }
+            for (command in commandIndex until commandIndex + commandCount) {
+                val at = (command * commands.stride).toULong()
+                if (indexBuffer != null) pass.drawIndexedIndirect(commands.buffer, at) else pass.drawIndirect(commands.buffer, at)
+            }
+        } else if (indexBuffer != null) {
             val (source, offset) = indexSource!!
             indexBuffer.usedEpoch = epoch
             pass.setIndexBuffer(source, GPUIndexFormat.Uint32, offset.toULong())
@@ -1060,17 +1084,26 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         indexBuffer as IndexBufferWebGPU, indexOffset
     )
 
+    // all of the buffers is what the commands can draw
     override fun drawCommandBuffer(
         shader: Shader, commandBuffer: CommandBuffer<Command>, vertexBuffers: List<VertexBuffer>,
         instanceAttributes: List<VertexBuffer>, drawPrimitive: DrawPrimitive, commandCount: Int,
         commandBufferIndex: Int
-    ) = unsupported("command buffers")
+    ) = draw(
+        shader, vertexBuffers, instanceAttributes, drawPrimitive, 0, vertexBuffers.minOfOrNull { it.vertexCount } ?: 1,
+        0, instanceAttributes.minOfOrNull { it.vertexCount } ?: 1,
+        commands = commandBuffer as CommandBufferWebGPU<*>, commandCount = commandCount, commandIndex = commandBufferIndex
+    )
 
     override fun drawIndexedCommandBuffer(
         shader: Shader, indexBuffer: IndexBuffer, commandBuffer: CommandBuffer<IndexedCommand>,
         vertexBuffers: List<VertexBuffer>, instanceAttributes: List<VertexBuffer>, primitiveType: DrawPrimitive,
         commandCount: Int, commandBufferIndex: Int
-    ) = unsupported("command buffers")
+    ) = draw(
+        shader, vertexBuffers, instanceAttributes, primitiveType, 0, indexBuffer.indexCount,
+        0, instanceAttributes.minOfOrNull { it.vertexCount } ?: 1, indexBuffer as IndexBufferWebGPU, 0,
+        commandBuffer as CommandBufferWebGPU<*>, commandCount, commandBufferIndex
+    )
 
     /**
      * Submits what is recorded and gives up what the driver holds: its pipelines, streams, the buffers of the canvas,

@@ -29,6 +29,10 @@ import org.openrndr.draw.IndexType
 import org.openrndr.draw.indexBuffer
 import org.openrndr.webgpu.IndexBufferWebGPU
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.indexedCommand
+import org.openrndr.draw.indexedCommandBuffer
+import org.openrndr.draw.command
+import org.openrndr.draw.commandBuffer
 import org.openrndr.draw.DepthFormat
 import org.openrndr.draw.parameter
 import org.openrndr.draw.Struct
@@ -470,6 +474,87 @@ class TestDrawerWebGPU {
         assertColor(green, color(100, 50))
         assertColor(blue, color(140, 50))
         assertColor(green, color(180, 50))
+    }
+
+    @Test
+    fun drawsTheCommandsOfACommandBuffer() = frame({
+        clear(clear)
+        stroke = null
+        // three squares of 20 by 20 in one vertex buffer, at x 10, 60 and 110
+        val squares = vertexBuffer(vertexFormat { position(3) }, 18)
+        squares.put {
+            for (square in 0 until 3) {
+                val x = 10.0 + square * 50.0
+                for ((dx, dy) in listOf(0 to 0, 0 to 20, 20 to 0, 20 to 0, 0 to 20, 20 to 20)) {
+                    write(Vector3(x + dx, 10.0 + dy, 0.0))
+                }
+            }
+        }
+        // the first and the third square, each a command; the second command of the buffer is left out of the draw
+        val commands = commandBuffer(3u)
+        commands.write(listOf(command(6u, baseVertex = 0), command(6u, baseVertex = 6), command(6u, baseVertex = 12)))
+        assertEquals(3, commands.read().size)
+        fill = red
+        vertexBufferCommands(listOf(squares), emptyList(), DrawPrimitive.TRIANGLES, commands, 1, 0)
+        fill = green
+        vertexBufferCommands(listOf(squares), emptyList(), DrawPrimitive.TRIANGLES, commands, 1, 2)
+
+        // with indices: two squares of four vertices each, lower on the canvas, drawn by two commands at once
+        val corners = vertexBuffer(vertexFormat { position(3) }, 8)
+        corners.put {
+            for (square in 0 until 2) {
+                val x = 10.0 + square * 100.0
+                for ((dx, dy) in listOf(0 to 0, 0 to 20, 20 to 0, 20 to 20)) write(Vector3(x + dx, 60.0 + dy, 0.0))
+            }
+        }
+        val indices = indexBuffer(6, IndexType.INT32)
+        (indices as IndexBufferWebGPU).write(intArrayOf(0, 1, 2, 2, 1, 3), 6)
+        val indexedCommands = indexedCommandBuffer(2u)
+        indexedCommands.write(
+            listOf(indexedCommand(6u, baseVertex = 0, firstIndex = 0u), indexedCommand(6u, baseVertex = 4, firstIndex = 0u))
+        )
+        fill = blue
+        vertexBufferCommands(indices, listOf(corners), emptyList(), DrawPrimitive.TRIANGLES, indexedCommands, 2)
+    }) { color ->
+        assertColor(red, color(20, 20))
+        assertColor(clear, color(70, 20))
+        assertColor(green, color(120, 20))
+        assertColor(blue, color(20, 70))
+        assertColor(blue, color(120, 70))
+        assertColor(clear, color(70, 70))
+    }
+
+    @Test
+    fun drawsCommandsThatAComputeShaderWrote() = frame({
+        clear(clear)
+        stroke = null
+        val square = vertexBuffer(vertexFormat { position(3) }, 6)
+        square.put {
+            for ((dx, dy) in listOf(0 to 0, 0 to 20, 20 to 0, 20 to 0, 0 to 20, 20 to 20)) {
+                write(Vector3(10.0 + dx, 10.0 + dy, 0.0))
+            }
+        }
+        // a command that draws nothing until a compute shader gives it its 6 vertices and 1 instance
+        val commands = commandBuffer(1u)
+        commands.write(listOf(command(0u, instanceCount = 0u)))
+        val shader = ComputeShader.fromCode(
+            """
+            #version 450
+            layout(local_size_x = 1) in;
+            layout(std430, binding = 0) buffer B_commands { uint commands[4]; } b_commands;
+            void main() {
+                b_commands.commands[0] = 6u;
+                b_commands.commands[1] = 1u;
+            }
+            """.trimIndent(), "commands"
+        )
+        shader.buffer("b_commands", commands.shaderStorageBufferView())
+        shader.execute(1)
+        fill = red
+        vertexBufferCommands(listOf(square), emptyList(), DrawPrimitive.TRIANGLES, commands, 1)
+    }) { color ->
+        assertColor(red, color(20, 20))
+        assertColor(clear, color(70, 20))
     }
 
     @Test

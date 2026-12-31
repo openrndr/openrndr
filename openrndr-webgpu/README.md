@@ -61,6 +61,10 @@ session storage of the page, so a page that is loaded again starts faster.
 - The applications of a page draw with one driver and one device, each on its own canvas. What one program makes,
   another can draw: with the WebGL driver every canvas has a context of its own that shares nothing. The programs
   are set up next to each other, one that waits for an image does not hold up the others.
+- The commands of a command buffer are each drawn with an indirect draw, WebGPU has no draw of several. A first
+  instance other than 0 needs the `indirect-first-instance` feature of WebGPU, and the index of an instance in a
+  shader then counts from that first instance. `read` gives the commands that were written, not what a compute
+  shader made of them.
 - A program is not drawn while its canvas is scrolled out of view, as with the WebGL application; set `drawOutOfView`
   in the configuration to draw it anyway.
 - WebGPU does not fail the call that asks for something invalid, it reports the error a moment later. The driver logs
@@ -80,7 +84,6 @@ WebGPU does not have these:
 These are not done yet:
 
 - mipmaps of volume textures, and drawing on all layers of a texture at once (`attachLayered`)
-- command buffers
 - integer samplers other than `isampler2D` and `usampler2D`, and integer color buffers other than `RGBa` with
   `UINT8_INT`, `UINT16_INT`, `UINT32_INT` or `SINT32_INT` and `R` with `UINT32_INT`
 - image bindings of anything but color buffers
