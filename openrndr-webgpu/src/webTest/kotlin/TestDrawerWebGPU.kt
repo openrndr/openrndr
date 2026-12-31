@@ -421,6 +421,22 @@ class TestDrawerWebGPU {
     }
 
     @Test
+    fun drawsText() = frame({
+        clear(clear)
+        fill = ColorRGBa.WHITE
+        // with the default font, the baseline at y 60
+        text("HHHH", 40.0, 60.0)
+    }) { color ->
+        fun lit(xs: IntRange, ys: IntRange) = ys.sumOf { y -> xs.count { x -> color(x, y).r > 0.5 } }
+        // the stems and bars of the letters, above the baseline and right of the start
+        val glyphs = lit(40..120, 40..60)
+        assertEquals(true, glyphs in 40..800, "$glyphs pixels of the text are lit")
+        assertEquals(0, lit(0..199, 62..99), "below the baseline")
+        assertEquals(0, lit(0..38, 0..99), "left of the text")
+        assertEquals(0, lit(0..199, 0..30), "above the text")
+    }
+
+    @Test
     fun convertsTheDepthRange() = runTest {
         // in front of z 0, where the depth of clip space is negative: -0.5 of -1 to 1
         val draw: Drawer.(DepthRange) -> Unit = { range ->

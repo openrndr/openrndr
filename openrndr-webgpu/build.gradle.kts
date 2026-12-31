@@ -16,6 +16,8 @@ kotlin {
                 // the buffer writer and the keyboard driver, which do not depend on WebGL
                 implementation(project(":openrndr-js:openrndr-webgl"))
                 implementation(project(":openrndr-js:openrndr-image-driver-browser"))
+                implementation(project(":openrndr-js:openrndr-fontdriver-harfbuzzjs"))
+                implementation(project(":openrndr-js:openrndr-textshapingdriver-harfbuzzjs"))
                 api(libs.webgpu.browser)
                 implementation(libs.webgpu.descriptors)
                 implementation(libs.kotlin.coroutines)

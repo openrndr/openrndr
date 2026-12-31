@@ -4,11 +4,18 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import js.numbers.JsNumbers.toKotlinDouble
 import org.openrndr.*
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.defaultFontUrl
+import org.openrndr.draw.font.internal.CachingFontDriver
+import org.openrndr.draw.font.internal.FontDriver
+import org.openrndr.draw.font.internal.TextShapingDriver
+import org.openrndr.fontdriver.harfbuzzjs.DEFAULT_FONT_URL
+import org.openrndr.fontdriver.harfbuzzjs.FontDriverHarfBuzzJs
 import org.openrndr.imagedriver.browser.ImageDriverBrowser
 import org.openrndr.internal.Driver
 import org.openrndr.internal.ImageDriver
 import org.openrndr.internal.KeyboardDriver
 import org.openrndr.math.Vector2
+import org.openrndr.textshapingdriver.harfbuzzjs.TextShapingDriverHarfBuzzJs
 import org.openrndr.webgl.KeyboardDriverWebGL
 import web.animations.requestAnimationFrame
 import web.device.devicePixelRatio
@@ -26,7 +33,7 @@ private val logger = KotlinLogging.logger { }
  * An application that draws its program on a canvas with WebGPU.
  *
  * This is the start of it: the program is set up and drawn every frame, and the canvas follows the size it has on the
- * page. Input events and fonts are not connected yet, and a page can have one such application.
+ * page. Input events are not connected yet, and a page can have one such application.
  */
 class ApplicationWebGPU(override var program: Program, override var configuration: Configuration) : Application() {
     init {
@@ -69,6 +76,17 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         // images are decoded by the browser
         if (ImageDriver.driver == null) {
             ImageDriver.driver = ImageDriverBrowser()
+        }
+        // fonts and text shaping are backed by harfbuzzjs, which loads its WebAssembly module here
+        if (FontDriver.driver == null) {
+            FontDriver.driver = CachingFontDriver(FontDriverHarfBuzzJs.create())
+        }
+        if (TextShapingDriver.driver == null) {
+            TextShapingDriver.driver = TextShapingDriverHarfBuzzJs()
+        }
+        // the default font is embedded, IBM Plex Mono like the default font on the JVM
+        if (defaultFontUrl == null) {
+            defaultFontUrl = DEFAULT_FONT_URL
         }
 
         program.drawer = Drawer(Driver.instance)
