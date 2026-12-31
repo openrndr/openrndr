@@ -371,7 +371,8 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             }
             // events and launched coroutines are processed every frame, also when the program is not drawn
             deliverEvents()
-            program.dispatcher.execute()
+            // not when a listener closed the application
+            if (!closed) program.dispatcher.execute()
             // a requested frame is drawn once the canvas is in view; not when a listener or a coroutine closed the
             // application
             val inView = canvasInView || configuration.drawOutOfView
@@ -400,6 +401,9 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
                 // what the listeners and coroutines of a program that is not drawn recorded is sent to the GPU too
                 driver.submit()
             }
+            // What a program recorded after it closed its application is for another canvas by now, and can be of
+            // things that were destroyed: it is dropped.
+            if (closed && !driver.closed) driver.discard()
         }
         if (closed) return
         requestAnimationFrame {

@@ -14,6 +14,10 @@ import org.openrndr.draw.ProgramRenderTarget
 import org.openrndr.draw.RenderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.colorBuffer
+import org.openrndr.internal.Driver
+import org.openrndr.internal.shareGroupID
+import org.openrndr.internal.releaseShareGroup
+import org.openrndr.draw.colorBufferPool
 import kotlinx.coroutines.yield
 import org.openrndr.launch
 import org.openrndr.draw.isolatedWithTarget
@@ -144,7 +148,14 @@ class TestApplicationsWebGPU {
             late.setup()
             late.loop()
             repeat(3) { nextFrame() }
+            // what openrndr keeps per canvas without a session is dropped with the canvas: its pool of color buffers
+            val pool = applications[0].turn { colorBufferPool() }
+            assertSame(pool, applications[0].turn { colorBufferPool() })
+            releaseShareGroup(applications[0].turn { Driver.instance.shareGroupID })
+            assertTrue(pool !== applications[0].turn { colorBufferPool() })
+
             val firstFrames = frames[0]
+            // closed by a coroutine of its own program
             applications[0].program.launch { applications[0].close() }
             driver.device.pushErrorScope(GPUErrorFilter.Validation)
             val thirdBefore = third
@@ -157,6 +168,57 @@ class TestApplicationsWebGPU {
             assertFalse(driver.closed)
             late.close()
             assertTrue(driver.closed)
+        } finally {
+            applications.forEach { it.close() }
+            closeDriver()
+        }
+    }
+
+    @Test
+    fun dropsWhatAProgramDrawsAfterItClosedItsApplication() = runTest {
+        var close = false
+        val applications = List(2) { index ->
+            createCanvas("openrndr-canvas-$index")
+            val program = ProgramImplementation()
+            lateinit var application: ApplicationWebGPU
+            program.extend {
+                if (index == 0) {
+                    program.drawer.clear(ColorRGBa.RED)
+                    if (close) {
+                        // closes its own application in the middle of its frame, and draws on
+                        application.close()
+                        program.drawer.clear(ColorRGBa.WHITE)
+                        program.drawer.circle(50.0, 30.0, 40.0)
+                    }
+                } else {
+                    // does not clear: what another program left on this canvas would stay
+                    program.drawer.fill = ColorRGBa.GREEN
+                    program.drawer.stroke = null
+                    program.drawer.rectangle(0.0, 0.0, 10.0, 10.0)
+                }
+            }
+            ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-$index" }).also { application = it }
+        }
+        try {
+            applications.forEach { it.setup() }
+            val driver = applications[0].driver!!
+            applications.forEach { it.loop() }
+            repeat(3) { nextFrame() }
+            close = true
+            repeat(4) { nextFrame() }
+            assertFalse(driver.closed)
+            // the canvas of the second program has its own square, and nothing of the first program
+            val previous = driver.makeCurrent(applications[1].canvasState!!)
+            applications[1].program.drawer.rectangle(0.0, 0.0, 10.0, 10.0)
+            driver.submit()
+            val pixels = applications[1].surface!!.readPixels()
+            driver.makeCurrent(previous)
+            val scale = applications[1].program.window.contentScale
+            val inside = pixels.color((5 * scale).toInt(), (5 * scale).toInt())
+            val outside = pixels.color((50 * scale).toInt(), (30 * scale).toInt())
+            assertEquals(1.0, inside.g, 0.01)
+            assertEquals(0.0, outside.r + outside.g + outside.b, 0.01)
+            assertEquals(emptyList(), driver.surface.errors.take())
         } finally {
             applications.forEach { it.close() }
             closeDriver()

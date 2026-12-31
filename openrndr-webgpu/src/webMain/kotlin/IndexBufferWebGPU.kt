@@ -44,7 +44,7 @@ class IndexBufferWebGPU(
     /** Writes the first [count] of [indices] to the start of the buffer. */
     fun write(indices: IntArray, count: Int) {
         require(count <= indexCount) { "$count indices do not fit in an index buffer of $indexCount" }
-        if (count == 0) return
+        if (count == 0 || destroyed) return
         val copy = indices.copyOf(count)
         vertexCount = (copy.maxOrNull() ?: -1) + 1
         val data = ArrayBuffer.of(copy)

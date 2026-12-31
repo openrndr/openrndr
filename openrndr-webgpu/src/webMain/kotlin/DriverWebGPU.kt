@@ -178,6 +178,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
             this.canvas = canvases.first { it !== canvas }
         }
         canvases.remove(canvas)
+        // what openrndr kept for the canvas and no session tracks: the pool of color buffers, the quad of filters
+        releaseShareGroup(canvas.shareGroupID)
         canvas.destroyBuffers()
         canvas.surface.close()
     }
@@ -619,6 +621,21 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
      * changes a buffer or a texture that recorded draws read.
      */
     fun submit() = submit(true)
+
+    /**
+     * Drops what is recorded without sending it to the GPU: what a program recorded after its application was
+     * closed, on the canvas of another one.
+     */
+    internal fun discard() {
+        pendingClear = null
+        pendingDepthClear = null
+        pass?.end()
+        pass = null
+        canvas.dirty = false
+        // an encoder that is not finished is dropped by the browser
+        encoder = null
+        submit(check = false)
+    }
 
     private fun submit(check: Boolean) {
         if (check) checkErrors()
@@ -1146,6 +1163,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     fun close() {
         if (closed) return
         submit()
+        canvases.forEach { releaseShareGroup(it.shareGroupID) }
         closed = true
         shaders.toList().forEach { it.clearBindGroups() }
         pipelines.values.forEach { it.close() }

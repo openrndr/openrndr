@@ -73,7 +73,8 @@ class VertexBufferWebGPU(
     private var pendingEnd = 0
 
     override fun write(data: Float32Array<ArrayBuffer>, offsetBytes: Int, floatCount: Int) {
-        if (floatCount == 0) return
+        // a destroyed buffer takes no writes: a program can go on for a moment after its application was closed
+        if (floatCount == 0 || destroyed) return
         val size = floatCount * 4
         val source = org.graphiks.webgpu.ArrayBuffer.wrap(data.buffer)
         val sourceOffset = (data.byteOffset + offsetBytes).toULong()
@@ -129,7 +130,8 @@ class VertexBufferWebGPU(
     }
 
     override fun write(data: FloatArray, offsetBytes: Int, floatCount: Int) {
-        if (floatCount == 0) return
+        // a destroyed buffer takes no writes: a program can go on for a moment after its application was closed
+        if (floatCount == 0 || destroyed) return
         driver.submit()
         driver.device.queue.writeBuffer(
             buffer,
@@ -139,7 +141,7 @@ class VertexBufferWebGPU(
     }
 
     override fun write(source: MPPBuffer, targetByteOffset: Int, sourceByteOffset: Int, byteLength: Int) {
-        if (byteLength == 0) return
+        if (byteLength == 0 || destroyed) return
         require(byteLength % 4 == 0 && targetByteOffset % 4 == 0) { "vertices are written in multiples of 4 bytes" }
         require(targetByteOffset + byteLength <= vertexFormat.size * vertexCount) {
             "$byteLength bytes from $targetByteOffset do not fit in a vertex buffer of ${vertexFormat.size * vertexCount} bytes"

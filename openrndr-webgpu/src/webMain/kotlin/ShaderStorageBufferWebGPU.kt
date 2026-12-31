@@ -52,6 +52,7 @@ class ShaderStorageBufferWebGPU internal constructor(
     private var destroyed = false
 
     private fun write(data: ArrayBuffer, byteOffset: Int) {
+        if (destroyed) return
         // a write happens before the draws that are recorded but not submitted yet
         driver.submit()
         driver.device.queue.writeBuffer(buffer, byteOffset.toULong(), data)
