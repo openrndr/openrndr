@@ -5,6 +5,7 @@ import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.BufferAlignment
 import org.openrndr.draw.BufferMultisample
 import org.openrndr.draw.BufferPrimitiveType
 import org.openrndr.draw.ChannelMask
@@ -917,6 +918,61 @@ class TestDrawerWebGPU {
             a.readSuspend(four)
             assertEquals(listOf(3, 4, 5, 6), four.toList())
         }) { }
+    }
+
+    @Test
+    fun writesAShaderStorageBufferWithAWriter() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            // a float after a vec3 shares its 16 bytes, an array of structs is padded to the alignment of the struct
+            val storage = shaderStorageBuffer(shaderStorageFormat {
+                primitive("time", BufferPrimitiveType.FLOAT32)
+                struct("Particle", "particles", 2) {
+                    primitive("position", BufferPrimitiveType.VECTOR3_FLOAT32)
+                    primitive("age", BufferPrimitiveType.FLOAT32)
+                    primitive("id", BufferPrimitiveType.INT32)
+                }
+            }) as ShaderStorageBufferWebGPU
+            storage.put {
+                write(0.5f)
+                write(Vector3(1.0, 2.0, 3.0)); write(4.0f); write(7)
+                write(Vector3(5.0, 6.0, 7.0)); write(8.0f); write(9)
+            }
+            assertEquals(80, storage.format.size)
+            val floats = FloatArray(20)
+            storage.readSuspend(floats)
+            // time at 0, the first particle at 16: position, age at 28, id at 32; the second particle at 48
+            assertEquals(0.5f, floats[0])
+            assertEquals(listOf(1f, 2f, 3f, 4f), floats.slice(4..7))
+            assertEquals(listOf(5f, 6f, 7f, 8f), floats.slice(12..15))
+            val ints = IntArray(20)
+            storage.readSuspend(ints)
+            assertEquals(7, ints[8])
+            assertEquals(9, ints[16])
+        }) { }
+    }
+
+    @Test
+    fun computesTheVerticesOfAVertexBuffer() = frame({
+        clear(clear)
+        // a triangle that covers nothing: its vertices are zero until a compute shader moves them. The format is
+        // padded to the std430 layout that shaders see a buffer in.
+        val vertices = vertexBuffer(vertexFormat(BufferAlignment.STD430) { position(3); textureCoordinate(2) }, 3)
+        val style = computeStyle {
+            computeTransform = """
+                uint i = gl_GlobalInvocationID.x;
+                vec2 corners[3] = vec2[3](vec2(0.0, 0.0), vec2(200.0, 0.0), vec2(0.0, 100.0));
+                b_vertices.vertex[i].position = vec3(corners[i], 0.0);
+            """.trimIndent()
+            buffer("vertices", vertices)
+        }
+        style.execute(3, 1, 1)
+        fill = red
+        vertexBuffer(vertices, DrawPrimitive.TRIANGLES)
+    }) { color ->
+        // the triangle covers the top-left half of the canvas
+        assertColor(red, color(20, 20))
+        assertColor(red, color(150, 10))
+        assertColor(clear, color(190, 90))
     }
 
     @Test

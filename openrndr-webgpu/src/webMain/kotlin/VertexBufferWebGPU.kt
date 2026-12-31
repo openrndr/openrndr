@@ -14,6 +14,7 @@ import org.openrndr.draw.ShaderStorageBuffer
 import org.openrndr.draw.VertexBuffer
 import org.openrndr.draw.VertexBufferShadow
 import org.openrndr.draw.VertexFormat
+import org.openrndr.draw.shaderStorageFormat
 import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgl.BufferWriterWebGL
 import kotlin.js.ExperimentalWasmJsInterop
@@ -48,7 +49,8 @@ class VertexBufferWebGPU(
         BufferDescriptor(
             // a buffer can not be empty
             maxOf(4, vertexFormat.size * vertexCount).toULong(),
-            GPUBufferUsage.Vertex or GPUBufferUsage.CopyDst or GPUBufferUsage.CopySrc
+            // also storage: compute shaders write vertices through shaderStorageBufferView
+            GPUBufferUsage.Vertex or GPUBufferUsage.Storage or GPUBufferUsage.CopyDst or GPUBufferUsage.CopySrc
         )
     )
     private var destroyed = false
@@ -138,7 +140,15 @@ class VertexBufferWebGPU(
     override fun write(source: MPPBuffer, targetByteOffset: Int, sourceByteOffset: Int, byteLength: Int) =
         unsupported("writing a buffer to a vertex buffer")
 
-    override fun shaderStorageBufferView(): ShaderStorageBuffer = unsupported("shader storage buffers")
+    private var view: ShaderStorageBufferWebGPU? = null
+
+    /**
+     * A shader storage buffer of the vertices, which shares the buffer: what a compute shader writes to it is what
+     * the next draw reads. The vertices in memory, the shadow, do not follow what is computed.
+     */
+    override fun shaderStorageBufferView(): ShaderStorageBuffer = view ?: ShaderStorageBufferWebGPU(
+        driver, vertexFormat.shaderStorageFormat(vertexCount), session, buffer
+    ).also { view = it }
 
     override fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) =
         unsupported("copying vertex buffers")
