@@ -61,9 +61,3 @@ tasks.named("jsNodeTest") {
 tasks.named("wasmJsNodeTest") {
     enabled = false
 }
-
-// Disabled for the reason given in openrndr-js/openrndr-webgl/build.gradle.kts: the Kotlin/Wasm test adapter crashes
-// in the browser before any test runs.
-tasks.named("wasmJsBrowserTest") {
-    enabled = false
-}

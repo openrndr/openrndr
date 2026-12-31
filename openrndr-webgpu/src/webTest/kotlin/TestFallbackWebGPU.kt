@@ -1,7 +1,7 @@
 import kotlinx.coroutines.test.runTest
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
-import org.openrndr.applicationBaseFunc
+import org.openrndr.preferredApplicationBaseFunc
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.Session
 import org.openrndr.internal.Driver
@@ -47,7 +47,7 @@ class TestFallbackWebGPU {
 
     @Test
     fun theModuleMakesItselfTheApplicationOfPrograms() {
-        assertTrue(applicationBaseFunc?.invoke() is ApplicationBaseWebGPU)
+        assertTrue(preferredApplicationBaseFunc?.invoke() is ApplicationBaseWebGPU)
     }
 
     @Test

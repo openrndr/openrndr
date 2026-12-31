@@ -283,7 +283,8 @@ class TestDrawerWebGPU {
             val levelHeight = maxOf(1, effectiveHeight shr level)
             val target = MPPBuffer.allocate(levelWidth * levelHeight * 4)
             readSuspend(target.dataView as ArrayBufferView<ArrayBufferLike>, 0, 0, levelWidth, levelHeight, level)
-            return List(levelWidth * levelHeight * 4) { target.dataView.getUint8(it).toInt() }
+            // as unsigned bytes, on both targets
+            return List(levelWidth * levelHeight * 4) { target.dataView.getUint8(it).toInt() and 0xff }
         }
         runFrame({ clear(clear) }, prepare = {
             // what was written

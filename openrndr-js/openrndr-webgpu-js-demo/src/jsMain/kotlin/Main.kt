@@ -1,6 +1,6 @@
 import org.openrndr.ApplicationBuilder
 import org.openrndr.application
-import org.openrndr.applicationBaseFunc
+import org.openrndr.preferredApplicationBaseFunc
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.Filter
 import org.openrndr.draw.colorBuffer
@@ -40,7 +40,7 @@ fun main() {
     val name = selectedProgramName()
     // `driver=webgl` draws with WebGL in a browser that has WebGPU, to compare the two
     if (selectedDriver() == "webgl") {
-        applicationBaseFunc = ::ApplicationBaseWebGL
+        preferredApplicationBaseFunc = ::ApplicationBaseWebGL
     }
     application {
         when (name) {

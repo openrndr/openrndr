@@ -4,15 +4,15 @@ import org.openrndr.Application
 import org.openrndr.ApplicationBase
 import org.openrndr.Configuration
 import org.openrndr.Program
-import org.openrndr.applicationBaseFunc
+import org.openrndr.preferredApplicationBaseFunc
 
-// Sets [applicationBaseFunc] when the module is loaded, as the WebGL module does. This module depends on that one,
-// so it is initialized after it and its application base is the one that stays.
+// Sets [preferredApplicationBaseFunc] when the module is loaded, so that programs are drawn with WebGPU whether this
+// module or the WebGL module, which sets applicationBaseFunc, is initialized last.
 @OptIn(ExperimentalStdlibApi::class)
 @EagerInitialization
 val applicationBaseWebGPUInitializer = object {
     init {
-        applicationBaseFunc = ::ApplicationBaseWebGPU
+        preferredApplicationBaseFunc = ::ApplicationBaseWebGPU
     }
 }
 
