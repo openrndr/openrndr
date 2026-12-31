@@ -124,6 +124,21 @@ actual abstract class ColorBuffer : Texture, AutoCloseable {
         level: Int = 0
     )
 
+    /**
+     * Reads the pixels of the color buffer, as [read] does, and suspends until they are there.
+     *
+     * A driver that can only read asynchronously, as the one for WebGPU, implements this and not [read]. Use it
+     * instead of [read] in code that has to work with any driver.
+     */
+    open suspend fun readSuspend(
+        target: ArrayBufferView<ArrayBufferLike>,
+        x: Int = 0,
+        y: Int = 0,
+        width: Int = this.effectiveWidth,
+        height: Int = this.effectiveHeight,
+        level: Int = 0
+    ) = read(target, x, y, width, height, level)
+
     actual abstract fun write(
         sourceBuffer: MPPBuffer,
         sourceFormat: ColorFormat,
