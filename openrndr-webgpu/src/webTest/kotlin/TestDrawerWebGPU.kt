@@ -1,7 +1,9 @@
 import js.buffer.ArrayBufferLike
 import js.buffer.ArrayBufferView
 import kotlinx.coroutines.test.runTest
+import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUErrorFilter
+import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
@@ -1071,6 +1073,25 @@ class TestDrawerWebGPU {
         assertColor(clear, color(5, 5))
         assertColor(clear, color(35, 35))
         assertColor(clear, color(125, 35))
+    }
+
+    @Test
+    fun reportsWhatWebGPURejects() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            val driver = Driver.instance as DriverWebGPU
+            // out of the scope that catches errors in these tests
+            assertNull(driver.device.popErrorScope().getOrThrow()?.message)
+            // a buffer can not be mapped for reading and for writing
+            driver.device.createBuffer(BufferDescriptor(8uL, GPUBufferUsage.MapRead or GPUBufferUsage.MapWrite))
+            // the error arrives a moment later
+            driver.device.queue.onSubmittedWorkDone().getOrThrow()
+            driver.enableErrorChecking()
+            val failure = runCatching { driver.submit() }.exceptionOrNull()
+            assertEquals(true, failure?.message?.contains("WebGPU rejected") == true, "the failure was $failure")
+            // and is reported once
+            driver.submit()
+            driver.device.pushErrorScope(GPUErrorFilter.Validation)
+        }) { }
     }
 
     @Test

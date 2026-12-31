@@ -1,5 +1,6 @@
 package org.openrndr.webgpu
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.graphiks.webgpu.GPUAdapter
 import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUDevice
@@ -49,6 +50,30 @@ class PixelsWebGPU(val width: Int, val height: Int, val data: ByteArray, val bgr
     }
 }
 
+private val logger = KotlinLogging.logger { }
+
+/**
+ * What a device rejected. WebGPU does not fail the call that asks for something invalid: it reports the error to the
+ * device a moment later, and what was asked for is not drawn or made. The errors are logged, each message once, and
+ * kept here.
+ */
+class ErrorsWebGPU {
+    private val seen = mutableSetOf<String>()
+
+    /** the errors that were reported and not [taken][take] yet */
+    private val pending = mutableListOf<String>()
+
+    internal fun report(message: String) {
+        pending.add(message)
+        if (seen.size < 50 && seen.add(message)) {
+            logger.error { "WebGPU rejected something that was asked of it: $message" }
+        }
+    }
+
+    /** The errors that were reported since the last time, which are then forgotten. */
+    fun take(): List<String> = pending.toList().also { pending.clear() }
+}
+
 /**
  * A canvas that is drawn on with WebGPU: the device and the configured canvas, the texture of a frame and the pixels
  * that were drawn. [DriverWebGPU] draws on it.
@@ -61,7 +86,9 @@ class SurfaceWebGPU private constructor(
     val surface: CanvasSurface,
     val format: GPUTextureFormat,
     /** the optional features of WebGPU that the device has */
-    val features: Set<GPUFeatureName> = emptySet()
+    val features: Set<GPUFeatureName> = emptySet(),
+    /** what the device rejected */
+    val errors: ErrorsWebGPU = ErrorsWebGPU()
 ) : AutoCloseable {
 
     val width: Int get() = canvas.width
@@ -187,7 +214,11 @@ class SurfaceWebGPU private constructor(
             // float textures with 32 bits can only be filtered and blended with these
             val features = listOf(GPUFeatureName.Float32Filterable, GPUFeatureName.Float32Blendable)
                 .filter { it in adapter.features }
-            val device = adapter.requestDevice(DeviceDescriptor(requiredFeatures = features)).getOrThrow()
+            // WebGPU reports what it rejects to the device, not to the call that asked for it
+            val errors = ErrorsWebGPU()
+            val device = adapter.requestDevice(
+                DeviceDescriptor(requiredFeatures = features, onUncapturedError = { errors.report(it.message) })
+            ).getOrThrow()
             val surface = canvas.unsafeCast<org.graphiks.webgpu.browser.HTMLCanvasElement>().getCanvasSurface()
             val format = surface.preferredCanvasFormat ?: GPUTextureFormat.BGRA8Unorm
             surface.configure(
@@ -200,7 +231,7 @@ class SurfaceWebGPU private constructor(
                     usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc
                 )
             )
-            return SurfaceWebGPU(canvas, adapter, device, surface, format, features.toSet())
+            return SurfaceWebGPU(canvas, adapter, device, surface, format, features.toSet(), errors)
         }
     }
 }

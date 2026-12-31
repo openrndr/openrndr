@@ -91,7 +91,21 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override val contextID: Long = nextContextID++
     override val shareGroupID: Long get() = contextID
 
+    private var errorChecking = false
+
+    /**
+     * Makes the driver fail when WebGPU rejected something. WebGPU reports that a moment after the call that asked
+     * for it, so the failure comes with a later frame: when the recorded draws are submitted.
+     */
     override fun enableErrorChecking() {
+        errorChecking = true
+    }
+
+    /** Fails when error checking is on and the device rejected something since the last time. */
+    private fun checkErrors() {
+        if (!errorChecking) return
+        val errors = surface.errors.take()
+        if (errors.isNotEmpty()) error("WebGPU rejected what was asked of it:\n${errors.joinToString("\n")}")
     }
 
     override val shaderLanguage: ShaderLanguage = GLSL("450")
@@ -442,6 +456,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
      * changes a buffer or a texture that recorded draws read.
      */
     fun submit() {
+        checkErrors()
         endPass()
         encoder?.let {
             device.queue.submit(listOf(it.finish()))

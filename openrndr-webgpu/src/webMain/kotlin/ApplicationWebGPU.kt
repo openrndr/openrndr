@@ -1,6 +1,7 @@
 package org.openrndr.webgpu
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.graphiks.webgpu.GPUDeviceLostReason
 import js.numbers.JsNumbers.toKotlinDouble
 import org.openrndr.*
 import org.openrndr.draw.Drawer
@@ -113,6 +114,15 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             return
         }
         val deviceTime = since(setupStart)
+        // a lost device draws nothing anymore: say so once, instead of failing in every frame
+        launch {
+            val lost = surface.device.awaitLost().getOrNull()
+            // not when the device was given up on purpose
+            if (lost != null && lost.reason != GPUDeviceLostReason.Destroyed && !closed) {
+                deviceLost = true
+                logger.error { "the WebGPU device was lost (${lost.reason}: ${lost.message}), the program is not drawn anymore" }
+            }
+        }
         // shaders can be created without waiting once the translators are there
         val translatorStart = performance.now().toKotlinDouble()
         val translator = (translators ?: ShaderTranslatorGlslangNaga.begin()).await()
@@ -164,12 +174,21 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     var setupTimes: String = ""
         private set
     private var firstFrame = true
+    private var deviceLost = false
+    private var closed = false
+
+    /** Stops drawing the program and gives up the device. */
+    fun close() {
+        closed = true
+        driver?.close()
+    }
 
     override fun loop() {
         fallback?.let {
             it.loop()
             return
         }
+        if (deviceLost || closed) return
         if (resizeCanvas()) {
             program.window.sized.trigger(WindowEvent(WindowEventType.RESIZED, Vector2.ZERO, windowSize, true))
         }
