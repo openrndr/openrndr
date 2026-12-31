@@ -178,6 +178,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     internal val samplers = SamplerCacheWebGPU(this)
     internal val mipmaps = MipmapsWebGPU(this)
+    internal val copies = CopiesWebGPU(this)
 
     /** counts the submissions, see [submit] */
     internal var epoch = 0L

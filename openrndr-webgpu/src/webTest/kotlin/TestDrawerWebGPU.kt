@@ -55,6 +55,7 @@ import org.openrndr.math.transforms.translate
 import org.openrndr.math.Vector3
 import org.openrndr.math.Vector4
 import org.openrndr.shape.Circle
+import org.openrndr.shape.IntRectangle
 import org.openrndr.shape.Rectangle
 import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgpu.ApplicationWebGPU
@@ -314,6 +315,40 @@ class TestDrawerWebGPU {
                 listOf(0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255),
                 target.colorBuffer(0).bytes()
             )
+        }) { }
+    }
+
+    @Test
+    fun copiesColorBuffersScaledAndInParts() = runTest {
+        @Suppress("UNCHECKED_CAST")
+        suspend fun ColorBuffer.pixel(x: Int, y: Int): List<Int> {
+            val target = MPPBuffer.allocate(effectiveWidth * effectiveHeight * 4)
+            readSuspend(target.dataView as ArrayBufferView<ArrayBufferLike>)
+            return List(4) { target.dataView.getUint8((y * effectiveWidth + x) * 4 + it).toInt() and 0xff }
+        }
+        runFrame({ clear(clear) }, prepare = {
+            val r = listOf(255, 0, 0, 255)
+            val g = listOf(0, 255, 0, 255)
+            val b = listOf(0, 0, 255, 255)
+            val w = listOf(255, 255, 255, 255)
+            // to twice the size: every pixel becomes four
+            val twice = colorBuffer(4, 4)
+            quadrants().copyTo(twice, filter = MagnifyingFilter.NEAREST)
+            assertEquals(listOf(r, r, g, g), listOf(twice.pixel(0, 0), twice.pixel(1, 1), twice.pixel(2, 0), twice.pixel(3, 1)))
+            assertEquals(listOf(b, w), listOf(twice.pixel(1, 2), twice.pixel(3, 3)))
+            // to another format
+            val floats = colorBuffer(2, 2, type = ColorType.UINT8)
+            quadrants().copyTo(floats)
+            assertEquals(listOf(g, b), listOf(floats.pixel(1, 0), floats.pixel(0, 1)))
+            // a part: the green pixel, on the lower right quarter of a blue target
+            val target = colorBuffer(4, 4)
+            target.fill(blue)
+            quadrants().copyTo(
+                target, sourceRectangle = IntRectangle(1, 0, 1, 1), targetRectangle = IntRectangle(2, 2, 2, 2),
+                filter = MagnifyingFilter.NEAREST
+            )
+            assertEquals(listOf(b, b, b), listOf(target.pixel(0, 0), target.pixel(1, 2), target.pixel(2, 1)))
+            assertEquals(listOf(g, g), listOf(target.pixel(2, 2), target.pixel(3, 3)))
         }) { }
     }
 

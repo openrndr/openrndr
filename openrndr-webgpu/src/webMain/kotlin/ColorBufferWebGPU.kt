@@ -246,10 +246,19 @@ class ColorBufferWebGPU(
         target as ColorBufferWebGPU
         val levelWidth = maxOf(1, effectiveWidth shr fromLevel)
         val levelHeight = maxOf(1, effectiveHeight shr fromLevel)
-        require(
-            target.textureFormat == textureFormat && maxOf(1, target.effectiveWidth shr toLevel) == levelWidth &&
-                    maxOf(1, target.effectiveHeight shr toLevel) == levelHeight
-        ) { "copies between color buffers of different sizes or formats are not supported yet" }
+        val targetWidth = maxOf(1, target.effectiveWidth shr toLevel)
+        val targetHeight = maxOf(1, target.effectiveHeight shr toLevel)
+        if (sampleCount == 1 && (target.textureFormat != textureFormat || targetWidth != levelWidth || targetHeight != levelHeight)) {
+            // another size or format: the whole level is drawn on the whole level of the target
+            copyPart(
+                target, fromLevel, toLevel, IntRectangle(0, 0, levelWidth, levelHeight),
+                IntRectangle(0, 0, targetWidth, targetHeight), filter
+            )
+            return
+        }
+        require(target.textureFormat == textureFormat && targetWidth == levelWidth && targetHeight == levelHeight) {
+            "a multisampled color buffer is resolved to one of its size and format"
+        }
         driver.submit()
         val encoder = driver.device.createCommandEncoder()
         if (sampleCount > 1) {
@@ -277,9 +286,37 @@ class ColorBufferWebGPU(
         target: ColorBuffer, fromLevel: Int, toLevel: Int, sourceRectangle: IntRectangle,
         targetRectangle: IntRectangle, filter: MagnifyingFilter
     ) {
+        target as ColorBufferWebGPU
         val whole = IntRectangle(0, 0, maxOf(1, effectiveWidth shr fromLevel), maxOf(1, effectiveHeight shr fromLevel))
-        if (sourceRectangle != whole || targetRectangle != whole) unsupported("copies of parts of color buffers")
-        copyTo(target, fromLevel, toLevel, filter)
+        val wholeTarget = IntRectangle(0, 0, maxOf(1, target.effectiveWidth shr toLevel), maxOf(1, target.effectiveHeight shr toLevel))
+        if (sourceRectangle == whole && targetRectangle == wholeTarget) {
+            copyTo(target, fromLevel, toLevel, filter)
+        } else {
+            copyPart(target, fromLevel, toLevel, sourceRectangle, targetRectangle, filter)
+        }
+    }
+
+    /** Draws a part of a level on a part of a level of [target], scaled to it. */
+    private fun copyPart(
+        target: ColorBufferWebGPU, fromLevel: Int, toLevel: Int, sourceRectangle: IntRectangle,
+        targetRectangle: IntRectangle, filter: MagnifyingFilter
+    ) {
+        require(sampleCount == 1 && target.sampleCount == 1) { "parts of multisampled color buffers can not be copied" }
+        val levelWidth = maxOf(1, effectiveWidth shr fromLevel).toFloat()
+        val levelHeight = maxOf(1, effectiveHeight shr fromLevel).toFloat()
+        val sourceView = levelView(fromLevel)
+        val targetView = target.levelView(toLevel)
+        driver.copies.copy(
+            sourceView, targetView, target.textureFormat,
+            floatArrayOf(
+                sourceRectangle.x / levelWidth, sourceRectangle.y / levelHeight,
+                sourceRectangle.width / levelWidth, sourceRectangle.height / levelHeight
+            ),
+            targetRectangle.x, targetRectangle.y, targetRectangle.width, targetRectangle.height,
+            filter == MagnifyingFilter.LINEAR
+        )
+        sourceView.close()
+        targetView.close()
     }
 
     override fun copyTo(target: ArrayTexture, layer: Int, fromLevel: Int, toLevel: Int) =

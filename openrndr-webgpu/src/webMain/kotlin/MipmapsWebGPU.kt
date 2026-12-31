@@ -1,5 +1,7 @@
 package org.openrndr.webgpu
 
+import org.graphiks.webgpu.ArrayBuffer
+import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUFilterMode
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPURenderPipeline
@@ -10,6 +12,8 @@ import org.graphiks.webgpu.GPUTextureView
 import org.graphiks.webgpu.GPUTextureViewDimension
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
 import org.graphiks.webgpu.descriptors.BindGroupEntry
+import org.graphiks.webgpu.descriptors.BufferBinding
+import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.graphiks.webgpu.descriptors.ColorTargetState
 import org.graphiks.webgpu.descriptors.FragmentState
 import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
@@ -104,5 +108,91 @@ internal class MipmapsWebGPU(private val driver: DriverWebGPU) {
         }
         device.queue.submit(listOf(encoder.finish()))
         views.forEach { it.close() }
+    }
+}
+
+private const val copyShader = """
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var sourceSampler: sampler;
+// the part of the source that is copied: where it starts and its size, as fractions of the source
+@group(0) @binding(2) var<uniform> part: vec4f;
+
+struct VertexOutput {
+    @builtin(position) position: vec4f,
+    @location(0) coordinate: vec2f,
+}
+
+// a triangle that covers the viewport, with the first row of the part in the first row
+@vertex
+fn vertexMain(@builtin(vertex_index) index: u32) -> VertexOutput {
+    let x = f32((index << 1u) & 2u);
+    let y = f32(index & 2u);
+    var output: VertexOutput;
+    output.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+    output.coordinate = part.xy + vec2f(x, y) * part.zw;
+    return output;
+}
+
+@fragment
+fn fragmentMain(input: VertexOutput) -> @location(0) vec4f {
+    return textureSample(source, sourceSampler, input.coordinate);
+}
+"""
+
+/**
+ * Copies a part of a texture to a part of another one, of any size and format, by drawing it. WebGPU only copies
+ * between textures of one format without scaling.
+ */
+internal class CopiesWebGPU(private val driver: DriverWebGPU) {
+    private val device = driver.device
+    private val module by lazy { device.createShaderModule(ShaderModuleDescriptor(copyShader, label = "copies")) }
+    private val nearest by lazy { device.createSampler(SamplerDescriptor()) }
+    private val linear by lazy {
+        device.createSampler(SamplerDescriptor(magFilter = GPUFilterMode.Linear, minFilter = GPUFilterMode.Linear))
+    }
+    private val pipelines = mutableMapOf<GPUTextureFormat, GPURenderPipeline>()
+
+    /**
+     * @param part where the part of the source starts and its size, as fractions of the source
+     * @param x the left of the part of the target that is written, in pixels, with [y], [width] and [height]
+     */
+    fun copy(
+        source: GPUTextureView, target: GPUTextureView, targetFormat: GPUTextureFormat, part: FloatArray,
+        x: Int, y: Int, width: Int, height: Int, filter: Boolean
+    ) {
+        driver.submit()
+        val pipeline = pipelines.getOrPut(targetFormat) {
+            device.createRenderPipeline(
+                RenderPipelineDescriptor(
+                    vertex = VertexState(module, entryPoint = "vertexMain"),
+                    fragment = FragmentState(listOf(ColorTargetState(targetFormat)), module, "fragmentMain"),
+                    label = "copies"
+                )
+            )
+        }
+        val uniforms = device.createBuffer(BufferDescriptor(16uL, GPUBufferUsage.Uniform or GPUBufferUsage.CopyDst))
+        device.queue.writeBuffer(uniforms, 0uL, ArrayBuffer.of(part))
+        val bindGroup = device.createBindGroup(
+            BindGroupDescriptor(
+                pipeline.getBindGroupLayout(0u),
+                listOf(
+                    BindGroupEntry(0u, source), BindGroupEntry(1u, if (filter) linear else nearest),
+                    BindGroupEntry(2u, BufferBinding(uniforms))
+                )
+            )
+        )
+        val encoder = device.createCommandEncoder()
+        // what is around the part of the target stays
+        val pass = encoder.beginRenderPass(
+            RenderPassDescriptor(listOf(RenderPassColorAttachment(target, GPULoadOp.Load, GPUStoreOp.Store)))
+        )
+        pass.setPipeline(pipeline)
+        pass.setBindGroup(0u, bindGroup)
+        pass.setViewport(x.toFloat(), y.toFloat(), width.toFloat(), height.toFloat(), 0f, 1f)
+        pass.draw(3u)
+        pass.end()
+        device.queue.submit(listOf(encoder.finish()))
+        uniforms.close()
+        bindGroup.close()
     }
 }
