@@ -51,6 +51,12 @@ fun main() {
         webDemo()
         return
     }
+    // the programs of openrndr-common-demo make their application themselves
+    when (name) {
+        "common01" -> return entry_DemoCommon01()
+        "common02" -> return entry_DemoCommon02()
+        "commonShadeStyle" -> return entry_DemoDebugShadeStyle01()
+    }
     application {
         when (name) {
             "image" -> imageDemo()

@@ -9,6 +9,15 @@ val webDemoSources = tasks.register<Copy>("webDemoSources") {
     into(layout.buildDirectory.dir("generated/webDemo/kotlin"))
     filter { it.replace("fun main()", "fun webDemo()") }
 }
+// the programs of openrndr-common-demo, each with an entry point of the name of its file
+val commonDemoSources = tasks.register<Copy>("commonDemoSources") {
+    from(rootProject.file("openrndr-common-demo/src/commonDemo/kotlin"))
+    into(layout.buildDirectory.dir("generated/commonDemo/kotlin"))
+    eachFile {
+        val name = file.nameWithoutExtension
+        filter { it.replace("fun main()", "fun entry_$name()") }
+    }
+}
 val webDemoResources = tasks.register<Copy>("webDemoResources") {
     from(rootProject.file("openrndr-web-demo/src/webMain/resources"))
     into(layout.buildDirectory.dir("generated/webDemo/resources"))
@@ -31,6 +40,7 @@ kotlin {
             kotlin.srcDir(rootProject.file("openrndr-js/openrndr-webgl-js-demo/src/jsMain/kotlin"))
             kotlin.exclude { it.file.path.contains("openrndr-webgl-js-demo") && it.name == "Main.kt" }
             kotlin.srcDir(webDemoSources)
+            kotlin.srcDir(commonDemoSources)
             resources.srcDir(webDemoResources)
             // the images and fonts of the repository are served with the demos
             resources.srcDir(rootProject.file("data/images"))
