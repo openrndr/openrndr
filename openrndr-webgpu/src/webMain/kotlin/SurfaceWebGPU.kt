@@ -6,6 +6,7 @@ import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUDevice
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPUMapMode
+import org.graphiks.webgpu.GPURenderPassEncoder
 import org.graphiks.webgpu.GPURenderPipeline
 import org.graphiks.webgpu.GPUStoreOp
 import org.graphiks.webgpu.GPUTextureFormat
@@ -148,6 +149,19 @@ class SurfaceWebGPU private constructor(
             ).also { device.queue.writeBuffer(it, 0uL, ArrayBuffer.of(vertices)) }
         } else null
 
+        pass(clearColor) { pass ->
+            if (vertexBuffer != null) {
+                pass.setPipeline(pipeline)
+                pass.setVertexBuffer(0u, vertexBuffer)
+                pass.draw((rectangles.size * 6).toUInt())
+            }
+        }
+        // the submitted commands keep the contents of the buffer alive
+        vertexBuffer?.close()
+    }
+
+    /** Clears the canvas with [clearColor] and submits what [draw] puts in a render pass on it. */
+    fun pass(clearColor: ColorRGBa, draw: (GPURenderPassEncoder) -> Unit) {
         val clear = clearColor.toSRGB()
         val view = surface.getCurrentTexture().texture.createView()
         val encoder = device.createCommandEncoder()
@@ -163,15 +177,9 @@ class SurfaceWebGPU private constructor(
                 )
             )
         )
-        if (vertexBuffer != null) {
-            pass.setPipeline(pipeline)
-            pass.setVertexBuffer(0u, vertexBuffer)
-            pass.draw((rectangles.size * 6).toUInt())
-        }
+        draw(pass)
         pass.end()
         device.queue.submit(listOf(encoder.finish()))
-        // the submitted commands keep the contents of the buffer alive
-        vertexBuffer?.close()
         view.close()
     }
 

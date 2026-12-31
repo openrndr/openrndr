@@ -20,6 +20,19 @@ kotlin {
                 implementation(libs.kotlin.web)
             }
         }
+        // the translators of GLSL to WGSL
+        getByName("jsMain") {
+            dependencies {
+                implementation(npm("glslang-wasm", libs.versions.glslangWasm.get()))
+                implementation(npm("naga-wasm", libs.versions.nagaWasm.get()))
+            }
+        }
+        getByName("wasmJsMain") {
+            dependencies {
+                implementation(npm("glslang-wasm", libs.versions.glslangWasm.get()))
+                implementation(npm("naga-wasm", libs.versions.nagaWasm.get()))
+            }
+        }
         getByName("webTest") {
             dependencies {
                 implementation(libs.kotlin.test)

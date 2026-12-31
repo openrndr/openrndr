@@ -1,0 +1,236 @@
+package org.openrndr.webgpu
+
+/** The stage of a shader, with the name the translator knows it by. */
+enum class ShaderStageWebGPU(val stageName: String) {
+    VERTEX("vertex"),
+    FRAGMENT("fragment")
+}
+
+/** A uniform of a plain type, a member of the uniform block of its stage. */
+class GlslUniform(val type: String, val name: String, val arraySize: Int?)
+
+/** A sampler uniform, split into a texture and a sampler. */
+class GlslTexture(val type: String, val name: String, val textureBinding: Int, val samplerBinding: Int)
+
+/** An input of the vertex stage or an output of the fragment stage. */
+class GlslAttribute(val type: String, val name: String, val location: Int)
+
+/**
+ * GLSL as the translator to WGSL accepts it, and what the rewriting found.
+ *
+ * @property blockBinding the binding of the uniform block that holds [uniforms], when there are any
+ * @property attributes the inputs of a vertex shader, the outputs of a fragment shader
+ */
+class RewrittenGlsl(
+    val source: String,
+    val blockBinding: Int?,
+    val uniforms: List<GlslUniform>,
+    val textures: List<GlslTexture>,
+    val attributes: List<GlslAttribute>
+)
+
+/**
+ * Rewrites the GLSL that openrndr generates for OpenGL into GLSL that can be translated to WGSL.
+ *
+ * WebGPU has no uniforms outside of blocks, no samplers that are joined with their texture, no matrices between the
+ * stages, and it wants a binding or location on everything. The shaders of openrndr leave all of that to the
+ * compiler, so:
+ * - the uniforms of plain types are gathered in one uniform block
+ * - a sampler uniform becomes a texture and a sampler, with a define of its name that joins them where it is used
+ * - inputs and outputs get locations, the same ones in both stages for what goes from one to the other
+ * - a matrix that goes from the vertex to the fragment stage is passed as its columns
+ *
+ * - what the vertex stage passes on but the fragment stage does not read is dropped: WebGPU only guarantees 16
+ *   locations between the stages, and the shaders of openrndr declare more than that
+ *
+ * One rewriter is for one program, see [rewriteProgram].
+ *
+ * This works on the declarations at the top level of the source, one on a line, as the generators write them.
+ */
+class GlslRewriter {
+    /** the first location of what the vertex stage passes on, by name */
+    private val varyings = mutableMapOf<String, Int>()
+    private var nextVarying = 0
+
+    /** what the fragment stage reads of what the vertex stage passes on, null to keep everything */
+    private var usedVaryings: Set<String>? = null
+
+    /**
+     * Rewrites the two shaders of a program.
+     *
+     * @param vertexFirstBinding the first binding of the vertex shader, its uniform block
+     * @param fragmentFirstBinding the first binding of the fragment shader, which has to leave room for the bindings
+     * of the vertex shader
+     * @return the vertex shader and the fragment shader
+     */
+    fun rewriteProgram(
+        vertexSource: String,
+        fragmentSource: String,
+        vertexFirstBinding: Int = 0,
+        fragmentFirstBinding: Int = 100
+    ): Pair<RewrittenGlsl, RewrittenGlsl> {
+        val identifiers = identifier.findAll(fragmentSource).groupingBy { it.value }.eachCount()
+        // an input that is read is named at least once more than in its declaration
+        usedVaryings = fragmentSource.lines().mapNotNull { inOutDeclaration.find(it) }
+            .filter { it.groupValues[2] == "in" }.map { it.groupValues[4] }
+            .filter { (identifiers[it] ?: 0) > 1 }.toSet()
+        val vertex = rewrite(vertexSource, ShaderStageWebGPU.VERTEX, vertexFirstBinding)
+        val fragment = rewrite(fragmentSource, ShaderStageWebGPU.FRAGMENT, fragmentFirstBinding)
+        return vertex to fragment
+    }
+
+    private fun rewrite(source: String, stage: ShaderStageWebGPU, firstBinding: Int): RewrittenGlsl {
+        val uniforms = mutableListOf<GlslUniform>()
+        val textures = mutableListOf<GlslTexture>()
+        val attributes = mutableListOf<GlslAttribute>()
+        val out = mutableListOf<String>()
+        /** the matrices the vertex stage passes on, with their number of columns */
+        val splits = mutableListOf<Pair<String, Int>>()
+        val blockBinding = firstBinding
+        var binding = firstBinding + 1
+        var blockLine = -1
+        var depth = 0
+        var location = 0
+
+        for (line in source.lines()) {
+            val top = depth == 0
+            depth += line.count { it == '{' } - line.count { it == '}' }
+            if (extension.containsMatchIn(line)) continue
+
+            val uniform = if (top) uniformDeclaration.find(line) else null
+            if (uniform != null) {
+                val (type, typeArray, name, nameArray) = uniform.destructured
+                if (opaqueType.containsMatchIn(type)) {
+                    val texture = textureTypes[type] ?: error("a $type uniform can not be drawn with WebGPU yet")
+                    textures.add(GlslTexture(type, name, binding, binding + 1))
+                    out.add("layout(set = 0, binding = ${binding++}) uniform $texture ${name}_texture;")
+                    out.add("layout(set = 0, binding = ${binding++}) uniform sampler ${name}_sampler;")
+                    out.add("#define $name $type(${name}_texture, ${name}_sampler)")
+                } else {
+                    if (blockLine < 0) {
+                        blockLine = out.size
+                        out.add("")
+                    }
+                    val array = typeArray.ifEmpty { nameArray }
+                    uniforms.add(GlslUniform(type, name, array.trim('[', ']', ' ').toIntOrNull()))
+                }
+                continue
+            }
+
+            val inOut = if (top) inOutDeclaration.find(line) else null
+            if (inOut != null) {
+                val (flat, direction, type, name) = inOut.destructured
+                val varying = (stage == ShaderStageWebGPU.VERTEX) == (direction == "out")
+                val columns = matrixColumns[type]
+                if (!varying) {
+                    attributes.add(GlslAttribute(type, name, location))
+                    out.add("layout(location = ${location++}) $flat$direction $type $name;")
+                    continue
+                }
+                if (stage == ShaderStageWebGPU.VERTEX && usedVaryings?.contains(name) != false) {
+                    varyings[name] = nextVarying
+                    nextVarying += columns ?: 1
+                }
+                val first = varyings[name]
+                if (first == null) {
+                    // the fragment stage does not read it, or the vertex stage does not write it
+                    out.add("$type $name;")
+                } else if (columns == null) {
+                    out.add("layout(location = $first) $flat$direction $type $name;")
+                } else {
+                    for (column in 0 until columns) {
+                        out.add("layout(location = ${first + column}) flat $direction vec$columns ${name}_$column;")
+                    }
+                    if (direction == "in") {
+                        out.add("#define $name $type(${(0 until columns).joinToString(", ") { "${name}_$it" }})")
+                    } else {
+                        out.add("$type $name;")
+                        splits.add(name to columns)
+                    }
+                }
+                continue
+            }
+            out.add(line)
+        }
+
+        if (blockLine >= 0) {
+            out[blockLine] = buildString {
+                appendLine("layout(set = 0, binding = $blockBinding) uniform OrUniforms_${stage.stageName} {")
+                for (uniform in uniforms) {
+                    appendLine("    ${uniform.type} ${uniform.name}${uniform.arraySize?.let { "[$it]" } ?: ""};")
+                }
+                append("};")
+            }
+        }
+        var text = out.joinToString("\n")
+        if (splits.isNotEmpty()) {
+            // the columns are copied at the end of main, which is the last function of the generated shaders
+            val copies = splits.joinToString("\n") { (name, columns) ->
+                (0 until columns).joinToString("\n") { "    ${name}_$it = $name[$it];" }
+            }
+            val end = text.lastIndexOf('}')
+            text = text.substring(0, end) + copies + "\n" + text.substring(end)
+        }
+        // the names of Vulkan, where these are unsigned
+        text = text.replace(instanceId, "int(gl_InstanceIndex)").replace(vertexId, "int(gl_VertexIndex)")
+            .replace("main(void)", "main()")
+        return RewrittenGlsl(text, blockBinding.takeIf { blockLine >= 0 }, uniforms, textures, attributes)
+    }
+
+    private companion object {
+        val identifier = Regex("""\b[A-Za-z_]\w*\b""")
+        val extension = Regex("""^\s*#extension""")
+        val uniformDeclaration = Regex("""^\s*uniform\s+(\w+)\s*(\[[^\]]*\])?\s+(\w+)\s*(\[[^\]]*\])?\s*;""")
+        val inOutDeclaration = Regex("""^\s*(flat\s+)?(in|out)\s+(\w+)\s+(\w+)\s*;""")
+        val opaqueType = Regex("""^(sampler|isampler|usampler|image|iimage|uimage|texture)""")
+        val instanceId = Regex("""\bgl_InstanceID\b""")
+        val vertexId = Regex("""\bgl_VertexID\b""")
+        val matrixColumns = mapOf("mat2" to 2, "mat3" to 3, "mat4" to 4)
+        val textureTypes = mapOf(
+            "sampler2D" to "texture2D",
+            "sampler3D" to "texture3D",
+            "samplerCube" to "textureCube",
+            "sampler2DArray" to "texture2DArray",
+            "isampler2D" to "itexture2D",
+            "usampler2D" to "utexture2D",
+            "sampler2DMS" to "texture2DMS"
+        )
+    }
+}
+
+/**
+ * Where the members of a uniform block are, by the std140 rules that the translated shaders use.
+ *
+ * @property size the size of the block in bytes
+ */
+class UniformBlockLayoutWebGPU(uniforms: List<GlslUniform>) {
+    val offsets: Map<String, Int>
+    val size: Int
+
+    init {
+        val offsets = mutableMapOf<String, Int>()
+        var offset = 0
+        for (uniform in uniforms) {
+            var (alignment, size) = when (uniform.type) {
+                "float", "int", "uint", "bool" -> 4 to 4
+                "vec2", "ivec2" -> 8 to 8
+                "vec3", "ivec3" -> 16 to 12
+                "vec4", "ivec4" -> 16 to 16
+                "mat2" -> 16 to 32
+                "mat3" -> 16 to 48
+                "mat4" -> 16 to 64
+                else -> error("no layout for a uniform of type ${uniform.type}")
+            }
+            if (uniform.arraySize != null) {
+                // the elements of an array are aligned as a vec4
+                alignment = 16
+                size = (size + 15) / 16 * 16 * uniform.arraySize
+            }
+            offset = (offset + alignment - 1) / alignment * alignment
+            offsets[uniform.name] = offset
+            offset += size
+        }
+        this.offsets = offsets
+        size = (offset + 15) / 16 * 16
+    }
+}

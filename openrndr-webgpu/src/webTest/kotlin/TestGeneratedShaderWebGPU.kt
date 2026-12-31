@@ -1,0 +1,247 @@
+import kotlinx.coroutines.test.runTest
+import org.graphiks.webgpu.ArrayBuffer
+import org.graphiks.webgpu.GPUBufferUsage
+import org.graphiks.webgpu.GPUDevice
+import org.graphiks.webgpu.GPUErrorFilter
+import org.graphiks.webgpu.GPUVertexFormat
+import org.graphiks.webgpu.GPUVertexStepMode
+import org.graphiks.webgpu.descriptors.BindGroupDescriptor
+import org.graphiks.webgpu.descriptors.BindGroupEntry
+import org.graphiks.webgpu.descriptors.BufferBinding
+import org.graphiks.webgpu.descriptors.BufferDescriptor
+import org.graphiks.webgpu.descriptors.ColorTargetState
+import org.graphiks.webgpu.descriptors.FragmentState
+import org.graphiks.webgpu.descriptors.RenderPipelineDescriptor
+import org.graphiks.webgpu.descriptors.ShaderModuleDescriptor
+import org.graphiks.webgpu.descriptors.VertexAttribute
+import org.graphiks.webgpu.descriptors.VertexBufferLayout
+import org.graphiks.webgpu.descriptors.VertexState
+import org.openrndr.color.ColorRGBa
+import org.openrndr.webgpu.GlslAttribute
+import org.openrndr.webgpu.GlslRewriter
+import org.openrndr.webgpu.RewrittenGlsl
+import org.openrndr.webgpu.ShaderStageWebGPU
+import org.openrndr.webgpu.ShaderTranslatorGlslangNaga
+import org.openrndr.webgpu.SurfaceWebGPU
+import org.openrndr.webgpu.UniformBlockLayoutWebGPU
+import web.dom.document
+import web.html.HTMLCanvasElement
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The rectangle shader that openrndr generates as GLSL, translated to WGSL in the browser and drawn with WebGPU.
+ */
+class TestGeneratedShaderWebGPU {
+
+    private fun assertColor(expected: ColorRGBa, actual: ColorRGBa) {
+        assertEquals(expected.r, actual.r, 1.0 / 255.0)
+        assertEquals(expected.g, actual.g, 1.0 / 255.0)
+        assertEquals(expected.b, actual.b, 1.0 / 255.0)
+        assertEquals(expected.alpha, actual.alpha, 1.0 / 255.0)
+    }
+
+    private fun floats(type: String) = when (type) {
+        "float" -> 1
+        "vec2" -> 2
+        "vec3" -> 3
+        "vec4" -> 4
+        else -> error("no vertex format for $type")
+    }
+
+    private fun bufferLayout(attributes: List<GlslAttribute>, stepMode: GPUVertexStepMode): VertexBufferLayout {
+        var offset = 0
+        val vertexAttributes = attributes.map {
+            val format = when (floats(it.type)) {
+                1 -> GPUVertexFormat.Float32
+                2 -> GPUVertexFormat.Float32x2
+                3 -> GPUVertexFormat.Float32x3
+                else -> GPUVertexFormat.Float32x4
+            }
+            VertexAttribute(format, offset.toULong(), it.location.toUInt()).also { _ -> offset += floats(it.type) * 4 }
+        }
+        return VertexBufferLayout(offset.toULong(), vertexAttributes, stepMode)
+    }
+
+    private fun buffer(device: GPUDevice, data: FloatArray, usage: GPUBufferUsage) =
+        device.createBuffer(BufferDescriptor((data.size * 4).toULong(), usage or GPUBufferUsage.CopyDst)).also {
+            device.queue.writeBuffer(it, 0uL, ArrayBuffer.of(data))
+        }
+
+    /** the uniform block of a stage, with the values of [uniforms] by name, the other uniforms are zero */
+    private fun uniformData(shader: RewrittenGlsl, uniforms: Map<String, FloatArray>): FloatArray {
+        val layout = UniformBlockLayoutWebGPU(shader.uniforms)
+        val data = FloatArray(layout.size / 4)
+        for (uniform in shader.uniforms) {
+            uniforms[uniform.name]?.copyInto(data, layout.offsets.getValue(uniform.name) / 4)
+        }
+        return data
+    }
+
+    @Test
+    fun rewritesTheGeneratedShaders() {
+        val (vertex, fragment) = GlslRewriter().rewriteProgram(generatedRectangleVertexShader, generatedRectangleFragmentShader)
+
+        assertEquals(
+            listOf("a_position", "a_normal", "a_texCoord0", "i_offset", "i_dimensions", "i_rotation", "i_fill", "i_stroke", "i_strokeWeight"),
+            vertex.attributes.map { it.name }
+        )
+        assertEquals(listOf("o_color"), fragment.attributes.map { it.name })
+        assertEquals(0, vertex.blockBinding)
+        assertEquals(100, fragment.blockBinding)
+        assertTrue("u_projectionMatrix" in vertex.uniforms.map { it.name })
+        // five matrices, two floats and a vec2, two floats
+        val layout = UniformBlockLayoutWebGPU(vertex.uniforms)
+        assertEquals(320, layout.offsets["u_contentScale"])
+        assertEquals(328, layout.offsets["u_viewDimensions"])
+        assertEquals(352, layout.size)
+        // nothing is left for the compiler to place
+        for (source in listOf(vertex.source, fragment.source)) {
+            assertTrue(source.lines().none { it.startsWith("uniform ") || it.startsWith("in ") || it.startsWith("out ") })
+        }
+        // what the fragment shader does not read is not passed on, which leaves less than the 16 locations of WebGPU
+        assertTrue("\nvec3 v_worldNormal;" in vertex.source)
+        assertTrue("\nvec3 v_worldNormal;" in fragment.source)
+        assertTrue("out vec4 vi_fill;" in vertex.source)
+        assertTrue(Regex("""layout\(location = (\d+)\) (flat )?out""").findAll(vertex.source).count() <= 16)
+    }
+
+    @Test
+    fun passesMatricesBetweenTheStagesAsColumns() {
+        val (vertex, fragment) = GlslRewriter().rewriteProgram(
+            """
+            in vec3 a_position;
+            flat out mat4 v_matrix;
+            void main() {
+                v_matrix = mat4(1.0);
+                gl_Position = vec4(a_position, 1.0);
+            }
+            """.trimIndent(),
+            """
+            flat in mat4 v_matrix;
+            out vec4 o_color;
+            void main() {
+                o_color = v_matrix[0];
+            }
+            """.trimIndent()
+        )
+        assertTrue("layout(location = 3) flat out vec4 v_matrix_3;" in vertex.source)
+        assertTrue("    v_matrix_3 = v_matrix[3];\n}" in vertex.source)
+        assertTrue("layout(location = 3) flat in vec4 v_matrix_3;" in fragment.source)
+        assertTrue("#define v_matrix mat4(v_matrix_0, v_matrix_1, v_matrix_2, v_matrix_3)" in fragment.source)
+    }
+
+    @Test
+    fun drawsWithTheGeneratedRectangleShader() = runTest {
+        val width = 100
+        val height = 80
+        val canvas = document.createElement("canvas") as HTMLCanvasElement
+        canvas.width = width
+        canvas.height = height
+        document.body.appendChild(canvas)
+        val surface = SurfaceWebGPU.create(canvas)
+        val device = surface.device
+
+        // WebGPU reports what it rejects to the device, not to the call
+        device.pushErrorScope(GPUErrorFilter.Validation)
+
+        val (vertex, fragment) = GlslRewriter().rewriteProgram(generatedRectangleVertexShader, generatedRectangleFragmentShader)
+        val translator = ShaderTranslatorGlslangNaga()
+        val vertexModule = device.createShaderModule(
+            ShaderModuleDescriptor(translator.translate(vertex.source, ShaderStageWebGPU.VERTEX))
+        )
+        val fragmentModule = device.createShaderModule(
+            ShaderModuleDescriptor(translator.translate(fragment.source, ShaderStageWebGPU.FRAGMENT))
+        )
+
+        val pipeline = device.createRenderPipeline(
+            RenderPipelineDescriptor(
+                vertex = VertexState(
+                    module = vertexModule,
+                    entryPoint = "main",
+                    buffers = listOf(
+                        bufferLayout(vertex.attributes.filter { it.name.startsWith("a_") }, GPUVertexStepMode.Vertex),
+                        bufferLayout(vertex.attributes.filter { it.name.startsWith("i_") }, GPUVertexStepMode.Instance)
+                    )
+                ),
+                fragment = FragmentState(
+                    targets = listOf(ColorTargetState(surface.format)),
+                    module = fragmentModule,
+                    entryPoint = "main"
+                )
+            )
+        )
+
+        // a unit quad: position, normal, texture coordinate
+        val quad = listOf(0f to 0f, 0f to 1f, 1f to 0f, 1f to 0f, 0f to 1f, 1f to 1f).flatMap { (x, y) ->
+            listOf(x, y, 0f, 0f, 0f, 1f, x, y)
+        }.toFloatArray()
+        // offset, dimensions, rotation, fill, stroke, stroke weight
+        val instances = floatArrayOf(
+            10f, 20f, 0f, 30f, 40f, 0f, 1f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f,
+            60f, 0f, 0f, 40f, 10f, 0f, 0f, 1f, 0f, 1f, 0f, 0f, 0f, 0f, 0f
+        )
+        val quadBuffer = buffer(device, quad, GPUBufferUsage.Vertex)
+        val instanceBuffer = buffer(device, instances, GPUBufferUsage.Vertex)
+
+        val identity = floatArrayOf(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f)
+        // pixels with the origin in the top-left corner to the clip space of Vulkan, which the shaders are translated
+        // from: y down and a depth from 0 to 1
+        val projection = floatArrayOf(
+            2f / width, 0f, 0f, 0f,
+            0f, 2f / height, 0f, 0f,
+            0f, 0f, 0f, 0f,
+            -1f, -1f, 0.5f, 1f
+        )
+        val uniforms = mapOf(
+            "u_modelNormalMatrix" to identity,
+            "u_modelMatrix" to identity,
+            "u_viewNormalMatrix" to identity,
+            "u_viewMatrix" to identity,
+            "u_projectionMatrix" to projection,
+            "u_contentScale" to floatArrayOf(1f),
+            "u_modelViewScalingFactor" to floatArrayOf(1f),
+            "u_viewDimensions" to floatArrayOf(width.toFloat(), height.toFloat()),
+            "u_strokeAlignment" to floatArrayOf(0.5f),
+            "u_miterLimit" to floatArrayOf(4f)
+            // u_smooth is 0 for hard edges, u_lineJoin and u_paintOrder are 0
+        )
+        val vertexUniforms = buffer(device, uniformData(vertex, uniforms), GPUBufferUsage.Uniform)
+        val fragmentUniforms = buffer(device, uniformData(fragment, uniforms), GPUBufferUsage.Uniform)
+        val bindGroup = device.createBindGroup(
+            BindGroupDescriptor(
+                layout = pipeline.getBindGroupLayout(0u),
+                entries = listOf(
+                    BindGroupEntry(vertex.blockBinding!!.toUInt(), BufferBinding(vertexUniforms)),
+                    BindGroupEntry(fragment.blockBinding!!.toUInt(), BufferBinding(fragmentUniforms))
+                )
+            )
+        )
+
+        val clear = ColorRGBa(0.0, 0.0, 0.0, 1.0)
+        val red = ColorRGBa(1.0, 0.0, 0.0, 1.0)
+        val green = ColorRGBa(0.0, 1.0, 0.0, 1.0)
+        surface.pass(clear) { pass ->
+            pass.setPipeline(pipeline)
+            pass.setBindGroup(0u, bindGroup)
+            pass.setVertexBuffer(0u, quadBuffer)
+            pass.setVertexBuffer(1u, instanceBuffer)
+            pass.draw(6u, 2u)
+        }
+        val pixels = surface.readPixels()
+        assertNull(device.popErrorScope().getOrThrow()?.message)
+        assertColor(red, pixels.color(10, 20))
+        assertColor(red, pixels.color(39, 59))
+        assertColor(clear, pixels.color(9, 20))
+        assertColor(clear, pixels.color(10, 19))
+        assertColor(clear, pixels.color(40, 59))
+        assertColor(clear, pixels.color(39, 60))
+        assertColor(green, pixels.color(99, 0))
+        assertColor(green, pixels.color(60, 9))
+        assertColor(clear, pixels.color(59, 0))
+        assertColor(clear, pixels.color(99, 10))
+        surface.close()
+    }
+}
