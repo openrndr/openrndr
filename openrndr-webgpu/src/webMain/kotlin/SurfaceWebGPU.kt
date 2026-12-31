@@ -100,6 +100,8 @@ class SurfaceWebGPU private constructor(
         users.count++
     }
 
+    private var closed = false
+
     val width: Int get() = canvas.width
     val height: Int get() = canvas.height
 
@@ -123,7 +125,7 @@ class SurfaceWebGPU private constructor(
             TextureDescriptor(
                 size = Extent3D(width.toUInt(), height.toUInt()),
                 format = srgbFormat,
-                usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc,
+                usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc or GPUTextureUsage.CopyDst,
                 viewFormats = listOf(format)
             )
         ).also { offscreenTexture = it }
@@ -189,6 +191,8 @@ class SurfaceWebGPU private constructor(
 
     override fun close() {
         offscreenTexture?.close()
+        if (closed) return
+        closed = true
         surface.close()
         // the device is given up with its last surface
         if (--users.count == 0) {
@@ -234,8 +238,9 @@ class SurfaceWebGPU private constructor(
                     format = format,
                     // the driver draws linear colors into a view that encodes them as sRGB
                     viewFormats = setOf(srgbFormat(format)),
-                    // copy source, to read the pixels of the canvas
-                    usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc
+                    // copy source, to read the pixels of the canvas, and destination: a canvas without samples is
+                    // drawn on a buffer that keeps what was drawn, which is copied to the canvas
+                    usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc or GPUTextureUsage.CopyDst
                 )
             )
         }

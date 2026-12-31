@@ -169,7 +169,11 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     override suspend fun setup() {
         // one application at a time makes the driver or adds its canvas to it, and loads what all of them share
         setupMutex.withLock { setupLocked() }
-        // with WebGL instead
+        // with WebGL instead: its application sets up the program too, next to the others
+        fallback?.let {
+            it.setup()
+            return
+        }
         val driver = driver ?: return
         val canvasState = canvasState ?: return
         // the programs are set up next to each other: whenever the set up of this one goes on, after it waited for an
@@ -196,6 +200,9 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         fun since(start: Double) = (performance.now().toKotlinDouble() - start).toInt()
         logger.debug { "requesting a WebGPU device" }
         // the translators of the shaders are fetched while the device is requested, in a browser that has WebGPU
+        // a driver of which the device was lost draws nothing anymore: it is given up, and this application and the
+        // ones after it get a new one
+        (Driver.driver as? DriverWebGPU)?.let { if (it.deviceLost && !it.closed) it.close() }
         val translators = if (hasWebGPU() && (Driver.driver as? DriverWebGPU)?.closed != false) {
             ShaderTranslatorGlslangNaga.begin()
         } else null
@@ -206,7 +213,7 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             // the canvas has no context yet, so it can still get one of WebGL. The application of WebGL makes itself
             // the application of the program, only the set up and the frames are passed on to it.
             logger.warn { "WebGPU is not available (${e.message}), the program is drawn with WebGL" }
-            fallback = ApplicationWebGL(program, configuration).also { it.setup() }
+            fallback = ApplicationWebGL(program, configuration)
             return
         }
         val deviceTime = since(setupStart)
@@ -299,7 +306,10 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     private var firstFrame = true
     private var closed = false
 
-    /** Stops drawing the program and gives up the device. */
+    /**
+     * Stops drawing the program and gives up its canvas. The device is given up with the last application that draws
+     * with it; until then what the program made stays on the device, unless the program destroys it.
+     */
     fun close() {
         if (closed) return
         closed = true

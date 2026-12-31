@@ -41,6 +41,8 @@ import org.graphiks.webgpu.descriptors.RenderPassDepthStencilAttachment
 import org.graphiks.webgpu.descriptors.RenderPassDescriptor
 import org.graphiks.webgpu.descriptors.RenderPipelineDescriptor
 import org.graphiks.webgpu.descriptors.StencilFaceState
+import org.graphiks.webgpu.descriptors.TexelCopyTextureInfo
+import org.graphiks.webgpu.descriptors.Extent3D
 import org.graphiks.webgpu.descriptors.TextureViewDescriptor
 import org.graphiks.webgpu.descriptors.VertexAttribute
 import org.graphiks.webgpu.descriptors.VertexBufferLayout
@@ -77,6 +79,9 @@ class CanvasWebGPU internal constructor(
     internal val targets = ArrayDeque<RenderTarget>()
     internal var depth: DepthBufferWebGPU? = null
     internal var samples: ColorBufferWebGPU? = null
+
+    /** set when a canvas without samples was drawn on, and its buffer is not copied to its texture yet */
+    internal var dirty = false
 
     /** the format of what is drawn on the canvas, as the list that pipelines are made for */
     internal val formats = listOf(surface.srgbFormat)
@@ -145,7 +150,9 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     fun makeCurrent(canvas: CanvasWebGPU): CanvasWebGPU {
         val previous = this.canvas
         if (previous !== canvas && canvas in canvases) {
-            submit()
+            // what the device rejected is reported when a frame ends, not here: the canvas is drawn on by a program
+            // that may have nothing to do with it
+            submit(check = false)
             this.canvas = canvas
         }
         return previous
@@ -362,7 +369,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         val depth = canvasDepth
         val samples = canvasSamples
         val multisampled = canvasSampleCount > 1
-        if (depth != null && (samples != null) == multisampled && depth.width == surface.width && depth.height == surface.height) return
+        if (depth != null && samples != null && depth.width == surface.width && depth.height == surface.height) return
         val clear = pendingClear
         val depthClear = pendingDepthClear
         pendingClear = null
@@ -377,13 +384,13 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         canvasDepth = DepthBufferWebGPU(
             this, surface.width, surface.height, DepthFormat.DEPTH24_STENCIL8, null, multisample
         )
-        // without samples the texture of the canvas itself is drawn on
-        if (multisampled) {
-            canvasSamples = ColorBufferWebGPU(
-                this, surface.width, surface.height, 1.0, ColorFormat.RGBa, ColorType.UINT8_SRGB, 1, null,
-                multisample, surface.srgbFormat
-            )
-        }
+        // also without samples: the browser gives a canvas an empty texture for every frame, the buffer keeps what
+        // was drawn for the programs that do not draw all of it again
+        canvasSamples = ColorBufferWebGPU(
+            this, surface.width, surface.height, 1.0, ColorFormat.RGBa, ColorType.UINT8_SRGB, 1, null,
+            multisample, surface.srgbFormat
+        )
+        canvas.dirty = false
         pendingClear = clear
         pendingDepthClear = depthClear
     }
@@ -395,12 +402,13 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     }
 
     /**
-     * What is drawn on the canvas: its samples, which are resolved to the texture of the canvas at the end of every
-     * render pass. Of the size the canvas has now.
+     * What is drawn on the canvas, of the size the canvas has now: its samples, which are resolved to the texture of
+     * the canvas at the end of every render pass, or without samples a buffer that is copied to the texture of the
+     * canvas when what is recorded is submitted.
      */
-    private fun canvasSampleBuffer(): ColorBufferWebGPU? {
+    private fun canvasSampleBuffer(): ColorBufferWebGPU {
         canvasBuffers()
-        return canvasSamples
+        return canvasSamples!!
     }
 
     override fun createArrayCubemap(
@@ -516,13 +524,15 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         if (target !is RenderTargetWebGPU) canvasBuffers()
         val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
         val targets = (target as? RenderTargetWebGPU)?.targets
-        // the view of the texture of the canvas encodes linear colors as sRGB
-        val canvasView = if (target is RenderTargetWebGPU) null else
-            surface.currentTexture().createView(TextureViewDescriptor(format = surface.srgbFormat))
         val samples = if (target is RenderTargetWebGPU) null else canvasSampleBuffer()
-        val targetViews = targets?.map { it.view() } ?: listOf(samples?.levelView(0) ?: canvasView!!)
-        // the samples of a multisampled canvas are resolved to its texture
-        val resolveView = canvasView.takeIf { samples != null }
+        val targetViews = targets?.map { it.view() } ?: listOf(samples!!.levelView(0))
+        // the samples of a multisampled canvas are resolved to its texture, of which the view encodes linear colors
+        // as sRGB
+        val resolveView = if (samples != null && canvasSampleCount > 1) {
+            surface.currentTexture().createView(TextureViewDescriptor(format = surface.srgbFormat))
+        } else null
+        // without samples the buffer is copied to the canvas when the recorded draws are submitted
+        if (samples != null && canvasSampleCount == 1) canvas.dirty = true
         require(targetViews.isNotEmpty() || target.depthBuffer != null) { "the render target has no attachments" }
         views.addAll(targetViews)
         resolveView?.let { views.add(it) }
@@ -598,9 +608,22 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
      * Sends what is recorded to the GPU. The application does this at the end of a frame, the driver before it
      * changes a buffer or a texture that recorded draws read.
      */
-    fun submit() {
-        checkErrors()
+    fun submit() = submit(true)
+
+    private fun submit(check: Boolean) {
+        if (check) checkErrors()
         endPass()
+        if (canvas.dirty) {
+            canvas.dirty = false
+            val drawn = canvas.samples
+            if (drawn != null && drawn.width == surface.width && drawn.height == surface.height) {
+                val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
+                encoder.copyTextureToTexture(
+                    TexelCopyTextureInfo(drawn.texture), TexelCopyTextureInfo(surface.currentTexture()),
+                    Extent3D(drawn.width.toUInt(), drawn.height.toUInt())
+                )
+            }
+        }
         encoder?.let {
             device.queue.submit(listOf(it.finish()))
             submitCount++

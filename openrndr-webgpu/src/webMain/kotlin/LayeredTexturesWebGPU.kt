@@ -186,7 +186,9 @@ class CubemapWebGPU(
     ) = unsupported("writing images of the browser to cubemaps")
 
     override fun copyTo(target: ColorBuffer, fromSide: CubemapSide, fromLevel: Int, toLevel: Int) =
-        layers.copy(fromSide.ordinal, fromLevel, (target as ColorBufferWebGPU).texture, 0, toLevel, toOther = true)
+        (target as ColorBufferWebGPU).copiedTo(toLevel) { buffer, level ->
+            layers.copy(fromSide.ordinal, fromLevel, buffer.texture, 0, level, toOther = true)
+        }
 
     override fun copyTo(target: Cubemap, fromLevel: Int, toLevel: Int) {
         target as CubemapWebGPU
@@ -338,13 +340,22 @@ class VolumeTextureWebGPU(
     /**
      * Writes the pixels of [layerCount] layers from [layer] on, one layer after the other, each with its first row
      * first.
+     *
+     * @param layerCount the number of layers, all that the level has from [layer] on when it is not given
      */
     fun write(
-        source: MPPBuffer, layer: Int = 0, layerCount: Int = depth, sourceFormat: ColorFormat = format,
+        source: MPPBuffer, layer: Int = 0, layerCount: Int = -1, sourceFormat: ColorFormat = format,
         sourceType: ColorType = type, level: Int = 0
     ) {
         val levelWidth = maxOf(1, width shr level)
         val levelHeight = maxOf(1, height shr level)
+        // a level has half the layers of the one before it
+        val levelDepth = maxOf(1, depth shr level)
+        @Suppress("NAME_SHADOWING")
+        val layerCount = if (layerCount < 0) levelDepth - layer else layerCount
+        require(layer >= 0 && layerCount > 0 && layer + layerCount <= levelDepth) {
+            "the layers $layer to ${layer + layerCount} are not all in level $level, which has $levelDepth layers"
+        }
         require(textureFormat(sourceFormat, sourceType).second == bytesPerPixel) {
             "can't write $sourceFormat $sourceType to this texture, conversions are not supported yet"
         }
@@ -384,17 +395,17 @@ class VolumeTextureWebGPU(
         levelView.close()
     }
 
-    override fun copyTo(target: ColorBuffer, layer: Int, fromLevel: Int, toLevel: Int) {
-        target as ColorBufferWebGPU
-        driver.submit()
-        val encoder = driver.device.createCommandEncoder()
-        encoder.copyTextureToTexture(
-            TexelCopyTextureInfo(texture, fromLevel.toUInt(), Origin3D(0u, 0u, layer.toUInt())),
-            TexelCopyTextureInfo(target.texture, toLevel.toUInt()),
-            Extent3D(maxOf(1, width shr fromLevel).toUInt(), maxOf(1, height shr fromLevel).toUInt())
-        )
-        driver.device.queue.submit(listOf(encoder.finish()))
-    }
+    override fun copyTo(target: ColorBuffer, layer: Int, fromLevel: Int, toLevel: Int) =
+        (target as ColorBufferWebGPU).copiedTo(toLevel) { buffer, level ->
+            driver.submit()
+            val encoder = driver.device.createCommandEncoder()
+            encoder.copyTextureToTexture(
+                TexelCopyTextureInfo(texture, fromLevel.toUInt(), Origin3D(0u, 0u, layer.toUInt())),
+                TexelCopyTextureInfo(buffer.texture, level.toUInt()),
+                Extent3D(maxOf(1, width shr fromLevel).toUInt(), maxOf(1, height shr fromLevel).toUInt())
+            )
+            driver.device.queue.submit(listOf(encoder.finish()))
+        }
 
     override fun generateMipmaps() {
         if (levels > 1) unsupported("mipmaps of volume textures")
@@ -440,7 +451,9 @@ class ArrayTextureWebGPU(
     override fun fill(color: ColorRGBa, layer: Int, level: Int) = texture.fill(color, layer, level)
 
     override fun copyTo(layer: Int, target: ColorBuffer, fromLevel: Int, toLevel: Int) =
-        texture.copy(layer, fromLevel, (target as ColorBufferWebGPU).texture, 0, toLevel, toOther = true)
+        (target as ColorBufferWebGPU).copiedTo(toLevel) { buffer, level ->
+            texture.copy(layer, fromLevel, buffer.texture, 0, level, toOther = true)
+        }
 
     override fun copyTo(layer: Int, target: ArrayTexture, targetLayer: Int, fromLevel: Int, toLevel: Int) =
         texture.copy(layer, fromLevel, (target as ArrayTextureWebGPU).texture.texture, targetLayer, toLevel, toOther = true)

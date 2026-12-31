@@ -30,6 +30,7 @@ import web.html.HTMLCanvasElement
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -272,6 +273,63 @@ class TestGeneratedShaderWebGPU {
         )
         assertEquals(mapOf("lights" to 0, "scene" to 64), layout.offsets)
         assertEquals(112, layout.size)
+    }
+
+    @Test
+    fun readsStructsThatAreWrittenInOtherWays() {
+        val (_, fragment) = GlslRewriter().rewriteProgram(
+            """
+            in vec3 a_position;
+            void main() {
+                gl_Position = vec4(a_position, 1.0);
+            }
+            """.trimIndent(),
+            """
+            out vec4 o_color;
+            uniform float gain;
+            #define COUNT 2
+            // a struct that no uniform has, defined with something that is defined after the first uniform
+            struct Ray { vec3 origin; float hits[COUNT]; };
+            struct Light {
+                vec3 position; // in world space
+                /* the color,
+                   linear */
+                vec3 color;
+                float near, far;
+                float weights[2], bias;
+            };
+            uniform Light light;
+            void main() {
+                Ray ray;
+                ray.hits[1] = light.far;
+                o_color = vec4(light.color * gain, ray.hits[1] + light.weights[1] + light.bias);
+            }
+            """.trimIndent()
+        )
+        assertEquals(
+            listOf("vec3 position", "vec3 color", "float near", "float far", "float weights[2]", "float bias"),
+            fragment.structs.getValue("Light").map { "${it.type} ${it.name}" + (it.arraySize?.let { size -> "[$size]" } ?: "") }
+        )
+        val layout = UniformBlockLayoutWebGPU(fragment.arrays, true, fragment.structs)
+        assertEquals(
+            listOf("light.position 0", "light.color 16", "light.near 28", "light.far 32", "light.weights 36", "light.bias 44"),
+            layout.leaves.map { "${it.uniform.name} ${it.offset}" }
+        )
+        // no definition is moved: the block of the struct uniforms is where the first of them was declared
+        val source = fragment.source
+        assertTrue(source.indexOf("#define COUNT 2") < source.indexOf("struct Ray"))
+        assertTrue(source.indexOf("struct Light") < source.indexOf("OrArrays_fragment"))
+        assertTrue(source.indexOf("OrUniforms_fragment") < source.indexOf("#define COUNT 2"))
+
+        // a member that is not understood fails, and so does an array of which the size is not a number
+        for (member in listOf("float values[COUNT];", "float a = 1.0;")) {
+            assertFailsWith<IllegalStateException> {
+                GlslRewriter().rewriteProgram(
+                    "in vec3 a_position;\nvoid main() { gl_Position = vec4(a_position, 1.0); }",
+                    "out vec4 o_color;\nstruct Broken { $member };\nuniform Broken broken;\nvoid main() { o_color = vec4(1.0); }"
+                )
+            }
+        }
     }
 
     @Test

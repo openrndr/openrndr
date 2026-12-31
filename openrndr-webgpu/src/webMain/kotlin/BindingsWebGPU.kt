@@ -80,7 +80,8 @@ abstract class BindingsWebGPU internal constructor(
                     val element = index / components
                     val component = index % components
                     val at = slot.offset + element * slot.stride + component / rows * columnStride + component % rows
-                    if (integers) ints[at] = number.toInt().toJsInt() else floats[at] = number.toFloat().toJsFloat()
+                    // through a long: an unsigned integer above the largest signed one keeps its bits
+                    if (integers) ints[at] = number.toLong().toInt().toJsInt() else floats[at] = number.toFloat().toJsFloat()
                 }
             }
         }

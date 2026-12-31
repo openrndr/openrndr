@@ -7,6 +7,7 @@ import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUErrorFilter
 import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.openrndr.Configuration
+import org.openrndr.WindowMultisample
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.ShaderType
@@ -87,8 +88,23 @@ import web.html.HTMLCanvasElement
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.test.assertNull
+
+/** a canvas of which the left half is red and the right half is transparent */
+@OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+private fun halfTransparentCanvas(width: Int, height: Int): JsAny = js(
+    """(function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        var context = canvas.getContext('2d');
+        context.fillStyle = '#ff0000';
+        context.fillRect(0, 0, width / 2, height);
+        return canvas;
+    })()"""
+)
 
 private fun paintedCanvas(width: Int, height: Int): JsAny = js(
     """(function () {
@@ -652,12 +668,15 @@ class TestDrawerWebGPU {
                 uniform mat3 turn = mat3(0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
                 uniform ivec2 steps = ivec2(1, 3);
                 uniform vec3 set = vec3(1.0);
+                uniform uint all = 4294967295u;
             """.trimIndent()
             // red from the matrix, green from the tint and the gain, blue from the array and the integers
             fragmentTransform = """
                 vec3 turned = turn * vec3(0.0, 1.0, 0.0);
                 x_fill = vec4(turned.x, tint.g * gain * 2.0, weights[0] * float(steps.y + steps.x), tint.a);
                 x_fill.rgb *= set;
+                // an unsigned integer above the largest signed one
+                if (all != 4294967295u) x_fill.rgb = vec3(0.0);
             """.trimIndent()
         }
         rectangle(0.0, 0.0, 100.0, 100.0)
@@ -723,6 +742,107 @@ class TestDrawerWebGPU {
             assertEquals(1.0, pixel(150, 50).alpha, 0.01)
             assertEquals(1.0, pixel(150, 50).r, 0.01)
             assertEquals(1.0, pixel(50, 50).alpha, 0.01)
+        }
+    }
+
+    @Test
+    fun keepsColorBuffersWithoutAlphaOpaqueWhenImagesAndLayersGoToThem() = runTest {
+        @Suppress("UNCHECKED_CAST")
+        suspend fun ColorBuffer.alphas(): List<Int> {
+            val rgba = colorBuffer(effectiveWidth, effectiveHeight)
+            copyTo(rgba)
+            val target = MPPBuffer.allocate(effectiveWidth * effectiveHeight * 4)
+            rgba.readSuspend(target.dataView as ArrayBufferView<ArrayBufferLike>)
+            return List(effectiveWidth * effectiveHeight) { target.dataView.getUint8(it * 4 + 3).toInt() and 0xff }
+        }
+        runFrame({ clear(clear) }, prepare = {
+            // an image of the browser with transparent pixels
+            val fromImage = colorBuffer(4, 2, format = ColorFormat.RGB)
+            fromImage.write(halfTransparentCanvas(4, 2).unsafeCast<TexImageSource>())
+            assertEquals(List(8) { 255 }, fromImage.alphas())
+            // a layer of an array texture, a side of a cubemap and a layer of a volume texture, all transparent
+            val transparent = ColorRGBa(0.0, 1.0, 0.0, 0.0)
+            val layers = arrayTexture(2, 2, 1)
+            layers.fill(transparent, 0)
+            val fromLayer = colorBuffer(2, 2, format = ColorFormat.RGB)
+            layers.copyTo(0, fromLayer)
+            assertEquals(List(4) { 255 }, fromLayer.alphas())
+            val volume = Driver.instance.createVolumeTexture(2, 2, 2, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+                    as VolumeTextureWebGPU
+            volume.fill(transparent, 1)
+            val fromVolume = colorBuffer(2, 2, format = ColorFormat.RGB)
+            volume.copyTo(fromVolume, 1)
+            assertEquals(List(4) { 255 }, fromVolume.alphas())
+        }) { }
+    }
+
+    @Test
+    fun writesTheLayersOfAVolumeTextureFromALayerOn() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            val volume = Driver.instance.createVolumeTexture(1, 1, 4, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+                    as VolumeTextureWebGPU
+            // the two last layers, without saying how many
+            val pixels = MPPBuffer.allocate(8)
+            listOf(10, 20, 30, 255, 40, 50, 60, 255).forEach { pixels.put(it.toByte()) }
+            pixels.rewind()
+            volume.write(pixels, layer = 2)
+            val layer = colorBuffer(1, 1)
+            val bytes = MPPBuffer.allocate(4)
+            volume.copyTo(layer, 3)
+            @Suppress("UNCHECKED_CAST")
+            layer.readSuspend(bytes.dataView as ArrayBufferView<ArrayBufferLike>)
+            assertEquals(listOf(40, 50, 60, 255), List(4) { bytes.dataView.getUint8(it).toInt() and 0xff })
+            assertFailsWith<IllegalArgumentException> { volume.write(pixels, layer = 3, layerCount = 2) }
+
+            // bytes of another type than that of the buffer are not written as they are
+            val floats = colorBuffer(1, 1, type = ColorType.FLOAT16)
+            assertFailsWith<IllegalArgumentException> {
+                floats.write(MPPBuffer.allocate(8), ColorFormat.RGBa, ColorType.UINT16, 0, 0, 1, 1, 0)
+            }
+        }) { }
+    }
+
+    @Test
+    fun keepsWhatWasDrawnOnTheCanvasInEarlierFrames() = runTest {
+        for (multisample in listOf(WindowMultisample.Disabled, WindowMultisample.SampleCount(4))) {
+            val configuration = Configuration()
+            configuration.multisample = multisample
+            document.getElementById(ElementId(configuration.canvasId))?.remove()
+            val canvas = document.createElement("canvas") as HTMLCanvasElement
+            canvas.id = ElementId(configuration.canvasId)
+            canvas.setAttribute("style", "width: 200px; height: 100px")
+            document.body.appendChild(canvas)
+            val program = ProgramImplementation()
+            val application = ApplicationWebGPU(program, configuration)
+            try {
+                application.setup()
+                val driver = Driver.instance as DriverWebGPU
+                val drawer = program.drawer
+                fun frame(color: ColorRGBa, x: Double, clearFirst: Boolean) {
+                    @Suppress("DEPRECATION")
+                    drawer.reset()
+                    drawer.ortho()
+                    if (clearFirst) drawer.clear(clear)
+                    drawer.stroke = null
+                    drawer.fill = color
+                    drawer.rectangle(x, 0.0, 50.0, 100.0)
+                    driver.submit()
+                }
+                frame(red, 0.0, true)
+                nextFrame()
+                // a frame that does not clear: the red of the first frame is still there
+                frame(green, 100.0, false)
+                val pixels = driver.surface.readPixels()
+                val scale = program.window.contentScale
+                fun color(x: Int, y: Int) = pixels.color(((x + 0.5) * scale).toInt(), ((y + 0.5) * scale).toInt())
+                assertColor(red, color(25, 50))
+                assertColor(green, color(125, 50))
+                assertColor(clear, color(75, 50))
+                assertEquals(emptyList(), driver.surface.errors.take())
+            } finally {
+                Session.root.end()
+                closeDriver()
+            }
         }
     }
 

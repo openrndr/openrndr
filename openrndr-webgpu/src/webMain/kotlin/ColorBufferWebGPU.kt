@@ -211,7 +211,9 @@ class ColorBufferWebGPU(
         level: Int
     ) {
         require(sampleCount == 1) { "multisampled color buffers can not be written" }
-        require(sourceFormat == format && sourceType.componentSize == type.componentSize) {
+        // the bytes are written as they are: of the type of the buffer, or the other of the two types of 8 bits
+        val eightBits = setOf(ColorType.UINT8, ColorType.UINT8_SRGB)
+        require(sourceFormat == format && (sourceType == type || (sourceType in eightBits && type in eightBits))) {
             "can't write $sourceFormat $sourceType to a $format $type color buffer, conversions are not supported yet"
         }
         require(source.byteLength >= width * height * bytesPerPixel) {
@@ -265,6 +267,21 @@ class ColorBufferWebGPU(
      */
     override fun write(source: TexImageSource, x: Int, y: Int, width: Int, height: Int, level: Int) {
         require(sampleCount == 1) { "multisampled color buffers can not be written" }
+        if (opaque) {
+            // the alpha of the image is not that of the buffer: the image goes to a buffer with alpha, of which the
+            // color is copied
+            val image = ColorBufferWebGPU(driver, width, height, 1.0, ColorFormat.RGBa, type, 1, null)
+            image.write(source, 0, 0, width, height, 0)
+            val levelHeight = maxOf(1, effectiveHeight shr level)
+            // the rectangles of a copy have their origin in the top-left corner, the rows of a write start at the
+            // first row of the texture
+            image.copyPart(
+                this, 0, level, IntRectangle(0, 0, width, height),
+                IntRectangle(x, levelHeight - y - height, width, height), MagnifyingFilter.NEAREST
+            )
+            image.destroy()
+            return
+        }
         // a write happens before the draws that are recorded but not submitted yet
         driver.submit()
         // the WebGPU library has this in a later version than the one that is used, so it is called on the queue of
@@ -317,6 +334,26 @@ class ColorBufferWebGPU(
                 for (i in 0 until rowBytes) bytes.setInt8(row * rowBytes + i, padded[row * bytesPerRow + i])
             }
         }
+    }
+
+    /**
+     * Has [copy] copy to a level of this buffer, and keeps the alpha of a buffer without alpha at 1: [copy] then
+     * copies to a buffer with alpha of the size of the level, of which the color is copied.
+     *
+     * @param copy copies to the level of the buffer that it is given
+     */
+    internal fun copiedTo(level: Int, copy: (ColorBufferWebGPU, Int) -> Unit) {
+        if (!opaque) {
+            copy(this, level)
+            return
+        }
+        val withAlpha = ColorBufferWebGPU(
+            driver, maxOf(1, effectiveWidth shr level), maxOf(1, effectiveHeight shr level), 1.0, ColorFormat.RGBa,
+            type, 1, null
+        )
+        copy(withAlpha, 0)
+        withAlpha.copyTo(this, 0, level, MagnifyingFilter.NEAREST)
+        withAlpha.destroy()
     }
 
     override fun fill(color: ColorRGBa, level: Int) {

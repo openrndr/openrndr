@@ -14,7 +14,9 @@ import org.openrndr.draw.ProgramRenderTarget
 import org.openrndr.draw.RenderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.colorBuffer
+import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.webgpu.ApplicationWebGPU
+import org.openrndr.webgpu.SurfaceWebGPU
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
@@ -73,6 +75,31 @@ class TestApplicationsWebGPU {
             Session.root.end()
         } finally {
             applications.forEach { it.close() }
+            closeDriver()
+        }
+    }
+
+    @Test
+    fun keepsTheDeviceWhenASurfaceIsClosedTwice() = runTest {
+        createCanvas("openrndr-canvas-0")
+        val application = ApplicationWebGPU(ProgramImplementation(), Configuration().apply { canvasId = "openrndr-canvas-0" })
+        try {
+            application.setup()
+            val driver = application.driver!!
+            // a second canvas that is taken away again, and of which the surface is then closed once more
+            val surface = SurfaceWebGPU.create(createCanvas("openrndr-canvas-1"), driver.surface)
+            driver.removeCanvas(driver.addCanvas(surface))
+            surface.close()
+            driver.device.pushErrorScope(GPUErrorFilter.Validation)
+            application.program.drawer.clear(ColorRGBa.RED)
+            driver.submit()
+            val pixels = driver.surface.readPixels()
+            assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
+            assertEquals(1.0, pixels.color(50, 30).r, 0.01)
+            assertFalse(driver.closed)
+            Session.root.end()
+        } finally {
+            application.close()
             closeDriver()
         }
     }

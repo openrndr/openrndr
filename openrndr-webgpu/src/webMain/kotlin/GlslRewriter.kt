@@ -351,7 +351,14 @@ class GlslRewriter {
         val structs = mutableMapOf<String, List<GlslUniform>>()
         /** the definition of a struct that goes on, and the lines of the definitions in [out] */
         var structText: StringBuilder? = null
-        val structLines = mutableListOf<Int>()
+        var structLines = mutableListOf<Int>()
+        /** the lines in [out] of the definition of every struct, by its name */
+        val structDefinitions = mutableMapOf<String, List<Int>>()
+        /** why the members of a struct are not known, by its name */
+        val structErrors = mutableMapOf<String, String>()
+        /** where the first uniform of a struct type was declared, and whether an array uniform came before it */
+        var structUniformLine = -1
+        var arrayBeforeStructUniform = false
         /** the matrices the vertex stage passes on, with their number of columns */
         val splits = mutableListOf<Pair<String, Int>>()
         val blockBinding = firstBinding
@@ -378,14 +385,20 @@ class GlslRewriter {
                 out.add(line)
                 structText = text
                 if (depth == 0 && '}' in text) {
-                    structDefinition.find(text)?.let { definition ->
+                    structDefinition.find(text.replace(comment, " "))?.let { definition ->
                         val (structName, body) = definition.destructured
-                        structs[structName] = body.split(';').mapNotNull { structMember.find(it) }.map {
-                            val (type, typeArray, name, nameArray) = it.destructured
-                            GlslUniform(type, name, typeArray.ifEmpty { nameArray }.trim('[', ']', ' ').toIntOrNull())
+                        // a struct that is not understood only matters when a uniform has it
+                        try {
+                            structs[structName] = structMembers(structName, body)
+                        } catch (e: IllegalStateException) {
+                            structErrors[structName] = e.message ?: "the struct $structName is not understood"
+                        } catch (e: IllegalArgumentException) {
+                            structErrors[structName] = e.message ?: "the struct $structName is not understood"
                         }
+                        structDefinitions[structName] = structLines
                     }
                     structText = null
+                    structLines = mutableListOf()
                 }
                 continue
             }
@@ -431,6 +444,13 @@ class GlslRewriter {
                     out.add("#define $name $type(${name}_texture, ${name}_sampler)")
                 } else {
                     val array = typeArray.ifEmpty { nameArray }
+                    structErrors[type]?.let { error("the uniform $name can not be laid out: $it") }
+                    if (type in structs && structUniformLine < 0) {
+                        // the block of the uniforms that are arrays or structs can go here, after the struct
+                        arrayBeforeStructUniform = arrays.isNotEmpty()
+                        structUniformLine = out.size
+                        out.add("")
+                    }
                     if (array.isEmpty() && type in structs) {
                         arrays.add(GlslUniform(type, name, null))
                     } else if (array.isEmpty()) {
@@ -502,8 +522,32 @@ class GlslRewriter {
             uniforms.add(GlslUniform("vec2", FRAGMENT_Y_UNIFORM, null))
         }
         if (blockLine >= 0) {
-            // the structs that are defined after the place of the blocks go before them
-            val moved = structLines.filter { it > blockLine }.map { index -> out[index].also { out[index] = "" } }
+            val arraysBlock = buildString {
+                if (arrays.isNotEmpty()) {
+                    appendLine("layout(std430, set = 0, binding = $arraysBinding) readonly buffer OrArrays_${stage.stageName} {")
+                    for (uniform in arrays) {
+                        appendLine("    ${uniform.type} ${uniform.name}${uniform.arraySize?.let { "[$it]" } ?: ""};")
+                    }
+                    appendLine("};")
+                }
+            }
+            // The block of the arrays and structs goes where the first uniform of a struct type was declared: the
+            // structs are defined by then, with what they are defined with. Not when an array uniform was declared
+            // before it, which what lies in between can read: the block then goes with the others, and the
+            // definitions of the structs it has, and of those they have, are moved in front of it.
+            val late = structUniformLine >= 0 && !arrayBeforeStructUniform
+            if (late) out[structUniformLine] = arraysBlock
+            val moved = if (late) emptyList() else {
+                val needed = mutableSetOf<String>()
+                fun need(type: String) {
+                    val members = structs[type] ?: return
+                    members.forEach { need(it.type) }
+                    needed.add(type)
+                }
+                arrays.forEach { need(it.type) }
+                needed.flatMap { structDefinitions[it] ?: emptyList() }.filter { it > blockLine }.sorted()
+                    .map { index -> out[index].also { out[index] = "" } }
+            }
             out[blockLine] = buildString {
                 moved.forEach { appendLine(it) }
                 if (uniforms.isNotEmpty()) {
@@ -513,13 +557,7 @@ class GlslRewriter {
                     }
                     appendLine("};")
                 }
-                if (arrays.isNotEmpty()) {
-                    appendLine("layout(std430, set = 0, binding = $arraysBinding) readonly buffer OrArrays_${stage.stageName} {")
-                    for (uniform in arrays) {
-                        appendLine("    ${uniform.type} ${uniform.name}${uniform.arraySize?.let { "[$it]" } ?: ""};")
-                    }
-                    appendLine("};")
-                }
+                if (!late) append(arraysBlock)
                 if (stage == ShaderStageWebGPU.VERTEX) {
                     appendLine("float or_pointSize;")
                 }
@@ -565,6 +603,25 @@ class GlslRewriter {
         )
     }
 
+    /** The members of the struct [structName], of which [body] is what is between its braces, without comments. */
+    private fun structMembers(structName: String, body: String): List<GlslUniform> =
+        body.split(';').filter { it.isNotBlank() }.flatMap { statement ->
+            val member = structMember.find(statement)
+                ?: error("the member of the struct $structName is not understood: ${statement.trim()}")
+            val (type, typeArray, declarators) = member.destructured
+            // one type can declare several members
+            splitAtTopLevel(declarators).map { declarator ->
+                val name = declarator.substringBefore('[').trim()
+                val array = typeArray.ifEmpty { declarator.substringAfter('[', "").let { if (it.isEmpty()) "" else "[$it" } }
+                val size = if (array.isEmpty()) null else array.trim('[', ']', ' ').toIntOrNull()
+                    ?: error("the size of the array $name of the struct $structName has to be a number")
+                require(identifier.matchEntire(name) != null) {
+                    "the member of the struct $structName is not understood: ${statement.trim()}"
+                }
+                GlslUniform(type, name, size)
+            }
+        }
+
     companion object {
         /** the uniform of the vertex stage that the driver sets to -1 to draw on the canvas, to 1 for a texture */
         const val FLIP_Y_UNIFORM = "or_flipY"
@@ -594,7 +651,8 @@ class GlslRewriter {
         )
         private val structStart = Regex("""^\s*struct\s+\w+""")
         private val structDefinition = Regex("""struct\s+(\w+)\s*\{([^}]*)\}""")
-        private val structMember = Regex("""^\s*(?:(?:highp|mediump|lowp)\s+)?(\w+)\s*(\[[^\]]*\])?\s+(\w+)\s*(\[[^\]]*\])?\s*$""")
+        private val structMember = Regex("""^\s*(?:(?:highp|mediump|lowp)\s+)?(\w+)\s*(\[[^\]]*\])?\s+([\s\S]+)$""")
+        private val comment = Regex("""//[^\n]*|/\*[\s\S]*?\*/""")
         private val locationInLayout = Regex("""location\s*=\s*(\d+)""")
         private val storageBlockSpanningLines =
             Regex("""layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+\w+\s*\{[^}]*\}\s*\w*\s*;""")
