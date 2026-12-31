@@ -5,10 +5,13 @@ import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.ColorFormat
 import org.openrndr.draw.ColorType
+import org.openrndr.draw.CullTestPass
+import org.openrndr.draw.DepthTestPass
 import org.openrndr.draw.Drawer
 import org.openrndr.draw.MagnifyingFilter
 import org.openrndr.draw.MinifyingFilter
 import org.openrndr.draw.colorBuffer
+import org.openrndr.draw.isolated
 import org.openrndr.draw.isolatedWithTarget
 import org.openrndr.draw.renderTarget
 import org.openrndr.draw.Session
@@ -42,6 +45,11 @@ class TestDrawerWebGPU {
      * to [check], which looks them up in the coordinates of the drawer.
      */
     private fun frame(draw: Drawer.() -> Unit, check: ((Int, Int) -> ColorRGBa) -> Unit) = runTest {
+        runFrame(draw, check)
+    }
+
+    /** As [frame], for tests that draw more than one frame, each with an application of its own. */
+    private suspend fun runFrame(draw: Drawer.() -> Unit, check: ((Int, Int) -> ColorRGBa) -> Unit) {
         val configuration = Configuration()
         document.getElementById(ElementId(configuration.canvasId))?.remove()
         val canvas = document.createElement("canvas") as HTMLCanvasElement
@@ -238,6 +246,90 @@ class TestDrawerWebGPU {
         assertColor(blue, color(150, 25))
         assertColor(blue, color(50, 75))
         assertColor(green, color(150, 75))
+    }
+
+    /** two rectangles that overlap, the red one in front, in a depth range that needs no conversion */
+    private fun Drawer.overlapping(redFirst: Boolean) {
+        stroke = null
+        depthWrite = true
+        depthTestPass = DepthTestPass.LESS_OR_EQUAL
+        val rectangles = listOf(Triple(red, -0.2, 0.0), Triple(green, -0.6, 50.0))
+        for ((color, z, x) in if (redFirst) rectangles else rectangles.reversed()) {
+            isolated {
+                // the orthographic projection puts z -0.2 at depth 0.2
+                translate(0.0, 0.0, z)
+                fill = color
+                rectangle(x, 0.0, 100.0, 100.0)
+            }
+        }
+    }
+
+    @Test
+    fun testsDepthOnTheCanvas() = runTest {
+        for (redFirst in listOf(true, false)) runFrame({
+            clear(clear)
+            overlapping(redFirst)
+        }) { color ->
+            assertColor(red, color(25, 50))
+            assertColor(red, color(75, 50))
+            assertColor(green, color(125, 50))
+            assertColor(clear, color(175, 50))
+        }
+    }
+
+    @Test
+    fun testsDepthOnARenderTarget() = runTest {
+        for (redFirst in listOf(true, false)) runFrame({
+            val target = renderTarget(200, 100) {
+                colorBuffer()
+                depthBuffer()
+            }
+            isolatedWithTarget(target) {
+                ortho(target)
+                clear(clear)
+                overlapping(redFirst)
+            }
+            clear(blue)
+            image(target.colorBuffer(0))
+        }) { color ->
+            assertColor(red, color(25, 50))
+            assertColor(red, color(75, 50))
+            assertColor(green, color(125, 50))
+            assertColor(clear, color(175, 50))
+        }
+    }
+
+    @Test
+    fun cullsTheSameFacesOnTheCanvasAndOnARenderTarget() = runTest {
+        val shown = mutableMapOf<String, Boolean>()
+        for (cull in listOf(CullTestPass.FRONT, CullTestPass.BACK)) {
+            runFrame({
+                clear(clear)
+                stroke = null
+                fill = red
+                cullTestPass = cull
+                rectangle(0.0, 0.0, 200.0, 100.0)
+            }) { color -> shown["canvas $cull"] = color(100, 50).r > 0.5 }
+            runFrame({
+                val target = renderTarget(200, 100) {
+                    colorBuffer()
+                }
+                isolatedWithTarget(target) {
+                    ortho(target)
+                    clear(clear)
+                    stroke = null
+                    fill = red
+                    cullTestPass = cull
+                    rectangle(0.0, 0.0, 200.0, 100.0)
+                }
+                clear(clear)
+                image(target.colorBuffer(0))
+            }) { color -> shown["target $cull"] = color(100, 50).r > 0.5 }
+        }
+        // one side of the rectangle is shown, and it is the same side on both
+        assertEquals(shown["canvas FRONT"], shown["target FRONT"], shown.toString())
+        assertEquals(shown["canvas BACK"], shown["target BACK"], shown.toString())
+        assertEquals(true, shown["canvas FRONT"] != shown["canvas BACK"], shown.toString())
     }
 
     @Test

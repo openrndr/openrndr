@@ -7,7 +7,7 @@ import org.openrndr.draw.*
 /**
  * The canvas of a program as a render target.
  *
- * It has no depth or stencil buffer yet.
+ * It has a depth and stencil buffer, which the driver keeps at the size of the canvas.
  */
 class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val program: Program) : ProgramRenderTarget {
     override val session: Session? = Session.root
@@ -17,10 +17,10 @@ class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val p
     override val multisample: BufferMultisample = BufferMultisample.Disabled
     override val colorAttachments: List<ColorAttachment> = emptyList()
     override val blendModes: MutableList<BlendMode> = mutableListOf(BlendMode.OVER)
-    override val depthBuffer: DepthBuffer? = null
+    override val depthBuffer: DepthBuffer? get() = driver.canvasDepthBuffer()
     override val hasColorAttachments = true
-    override val hasDepthBuffer = false
-    override val hasStencilBuffer = false
+    override val hasDepthBuffer = true
+    override val hasStencilBuffer = true
 
     override fun setBlendMode(index: Int, blendMode: BlendMode) {
         blendModes[index] = blendMode
@@ -30,9 +30,7 @@ class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val p
     override fun unbind() = driver.unbind(this)
 
     override fun clearColor(index: Int, color: ColorRGBa) = driver.clear(color)
-
-    override fun clearDepth(depth: Double, stencil: Int) {
-    }
+    override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth)
 
     private fun attachments(): Nothing = unsupported("attachments of the canvas")
     override fun attach(colorBuffer: ColorBuffer, level: Int, name: String?, ownedByRenderTarget: Boolean) = attachments()
@@ -66,8 +64,7 @@ class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val p
 /**
  * A render target that draws on color buffers.
  *
- * What is drawn has its bottom row in the first row of the color buffers, as in OpenGL. Depth buffers are not
- * supported yet.
+ * What is drawn has its bottom row in the first row of the color buffers, as in OpenGL.
  */
 class RenderTargetWebGPU(
     private val driver: DriverWebGPU,
@@ -79,10 +76,12 @@ class RenderTargetWebGPU(
     override val multisample: BufferMultisample = BufferMultisample.Disabled
     override val colorAttachments: MutableList<ColorAttachment> = mutableListOf()
     override val blendModes: MutableList<BlendMode> = mutableListOf()
-    override val depthBuffer: DepthBuffer? = null
+    override var depthBuffer: DepthBuffer? = null
+        private set
+    private var ownsDepthBuffer = false
     override val hasColorAttachments: Boolean get() = colorAttachments.isNotEmpty()
-    override val hasDepthBuffer = false
-    override val hasStencilBuffer = false
+    override val hasDepthBuffer: Boolean get() = depthBuffer?.hasDepth == true
+    override val hasStencilBuffer: Boolean get() = depthBuffer?.hasStencil == true
 
     /** the color buffers that are drawn on, with their levels */
     internal val colorBuffers: List<Pair<ColorBufferWebGPU, Int>>
@@ -111,7 +110,15 @@ class RenderTargetWebGPU(
         blendModes.add(BlendMode.OVER)
     }
 
-    override fun attach(depthBuffer: DepthBuffer, ownedByRenderTarget: Boolean) = unsupported("depth buffers")
+    override fun attach(depthBuffer: DepthBuffer, ownedByRenderTarget: Boolean) {
+        depthBuffer as DepthBufferWebGPU
+        require(depthBuffer.width == effectiveWidth && depthBuffer.height == effectiveHeight) {
+            "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${depthBuffer.width} x ${depthBuffer.height}"
+        }
+        driver.endPass()
+        this.depthBuffer = depthBuffer
+        ownsDepthBuffer = ownedByRenderTarget
+    }
     override fun attach(arrayTexture: ArrayTexture, layer: Int, level: Int, name: String?) = unsupported("array textures")
     override fun attach(arrayCubemap: ArrayCubemap, side: CubemapSide, layer: Int, level: Int, name: String?) =
         unsupported("array cubemaps")
@@ -135,8 +142,7 @@ class RenderTargetWebGPU(
         colorBuffer.fill(color, level)
     }
 
-    override fun clearDepth(depth: Double, stencil: Int) {
-    }
+    override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth)
 
     override fun detachColorAttachments() {
         driver.endPass()
@@ -148,10 +154,14 @@ class RenderTargetWebGPU(
     override fun detachColorBuffers() = detachColorAttachments()
 
     override fun detachDepthBuffer() {
+        driver.endPass()
+        depthBuffer = null
     }
 
     override fun destroy() {
         driver.endPass()
+        if (ownsDepthBuffer) depthBuffer?.destroy()
+        depthBuffer = null
         for (attachment in colorAttachments) {
             if (attachment is ColorBufferAttachment && attachment.ownedByRenderTarget) attachment.colorBuffer.destroy()
         }

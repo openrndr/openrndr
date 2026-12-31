@@ -7,7 +7,10 @@ import org.graphiks.webgpu.GPUBlendFactor
 import org.graphiks.webgpu.GPUBlendOperation
 import org.graphiks.webgpu.GPUBuffer
 import org.graphiks.webgpu.GPUCommandEncoder
+import org.graphiks.webgpu.GPUCompareFunction
+import org.graphiks.webgpu.GPUCullMode
 import org.graphiks.webgpu.GPUDevice
+import org.graphiks.webgpu.GPUFrontFace
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPUPrimitiveTopology
 import org.graphiks.webgpu.GPURenderPassEncoder
@@ -21,9 +24,11 @@ import org.graphiks.webgpu.descriptors.BlendComponent
 import org.graphiks.webgpu.descriptors.BlendState
 import org.graphiks.webgpu.descriptors.Color
 import org.graphiks.webgpu.descriptors.ColorTargetState
+import org.graphiks.webgpu.descriptors.DepthStencilState
 import org.graphiks.webgpu.descriptors.FragmentState
 import org.graphiks.webgpu.descriptors.PrimitiveState
 import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
+import org.graphiks.webgpu.descriptors.RenderPassDepthStencilAttachment
 import org.graphiks.webgpu.descriptors.RenderPassDescriptor
 import org.graphiks.webgpu.descriptors.RenderPipelineDescriptor
 import org.graphiks.webgpu.descriptors.TextureViewDescriptor
@@ -46,8 +51,8 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * The start of a driver that draws with WebGPU.
  *
  * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, which can
- * sample color buffers, and on render targets with color buffers. There are no depth buffers or index buffers yet,
- * creating one fails with a message that says so.
+ * sample color buffers, and on render targets with color and depth buffers. There are no index buffers or stencil
+ * tests yet, what is not supported fails with a message that says so.
  *
  * What is drawn is recorded in render passes and reaches the canvas with [submit], which the application calls at the
  * end of a frame.
@@ -164,7 +169,23 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     override fun createDepthBuffer(
         width: Int, height: Int, format: DepthFormat, multisample: BufferMultisample, session: Session?
-    ): DepthBuffer = unsupported("depth buffers")
+    ): DepthBuffer {
+        if (multisample != BufferMultisample.Disabled) unsupported("multisampled depth buffers")
+        return DepthBufferWebGPU(this, width, height, format, session)
+    }
+
+    private var canvasDepth: DepthBufferWebGPU? = null
+
+    /** The depth and stencil buffer of the canvas, made again when the canvas has another size. */
+    internal fun canvasDepthBuffer(): DepthBufferWebGPU {
+        canvasDepth?.let {
+            if (it.width == surface.width && it.height == surface.height) return it
+            endPass()
+            it.destroy()
+        }
+        return DepthBufferWebGPU(this, surface.width, surface.height, DepthFormat.DEPTH24_STENCIL8, null)
+            .also { canvasDepth = it }
+    }
 
     override fun createArrayCubemap(
         width: Int, layers: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
@@ -223,6 +244,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     /** the color to clear the active render target with when the next render pass starts */
     private var pendingClear: ColorRGBa? = null
 
+    /** the depth to clear the depth buffer of the active render target with when the next render pass starts */
+    private var pendingDepthClear: Double? = null
+
     /** the buffers of the uniforms of the recorded draws */
     private val frameBuffers = mutableListOf<GPUBuffer>()
 
@@ -262,7 +286,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         views.addAll(targetViews)
         // the color is linear, sRGB textures encode it
         val clear = pendingClear?.toLinear()
+        val depthClear = pendingDepthClear
         pendingClear = null
+        pendingDepthClear = null
+        val depthBuffer = target.depthBuffer as DepthBufferWebGPU?
         return encoder.beginRenderPass(
             RenderPassDescriptor(
                 targetViews.map { view ->
@@ -272,6 +299,17 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                         storeOp = GPUStoreOp.Store,
                         clearValue = clear?.let { Color(it.r, it.g, it.b, it.alpha) }
                     )
+                },
+                depthBuffer?.let {
+                    val loadOp = if (depthClear != null) GPULoadOp.Clear else GPULoadOp.Load
+                    RenderPassDepthStencilAttachment(
+                        view = it.view,
+                        depthClearValue = depthClear?.toFloat(),
+                        depthLoadOp = loadOp,
+                        depthStoreOp = GPUStoreOp.Store,
+                        stencilLoadOp = loadOp.takeIf { _ -> it.hasStencil },
+                        stencilStoreOp = GPUStoreOp.Store.takeIf { _ -> it.hasStencil }
+                    )
                 }
             )
         ).also { pass = it }
@@ -279,11 +317,19 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     /** Ends the render pass on the active render target, after which another target can be drawn on. */
     internal fun endPass() {
-        if (pendingClear != null) {
+        if (pendingClear != null || pendingDepthClear != null) {
             pass()
         }
         pass?.end()
         pass = null
+    }
+
+    /** Clears the depth and stencil buffer of [target]. */
+    internal fun clearDepth(target: RenderTarget, depth: Double) {
+        if (target.depthBuffer == null) return
+        bind(target)
+        pendingDepthClear = depth
+        unbind(target)
     }
 
     /**
@@ -307,16 +353,24 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         pass?.end()
         pass = null
         pendingClear = color
+        // depth and stencil are cleared with the color, as the other drivers do
+        pendingDepthClear = 1.0
     }
 
     // -- draw state
 
     private var blendMode = BlendMode.OVER
     private var clip: Rectangle? = null
+    private var depthWrite = false
+    private var depthTestPass = DepthTestPass.ALWAYS
+    private var cullTestPass = CullTestPass.ALWAYS
 
     override fun setState(drawStyle: DrawStyle) {
         blendMode = drawStyle.blendMode ?: activeRenderTarget.blendModes.firstOrNull() ?: BlendMode.OVER
         clip = drawStyle.clip
+        depthWrite = drawStyle.depthWrite
+        depthTestPass = drawStyle.depthTestPass
+        cullTestPass = drawStyle.cullTestPass
     }
 
     private fun blendState(blendMode: BlendMode): BlendState? {
@@ -343,7 +397,13 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         val instanceFormats: List<VertexFormat>,
         val primitive: DrawPrimitive,
         val blendMode: BlendMode,
-        val targetFormats: List<GPUTextureFormat>
+        val targetFormats: List<GPUTextureFormat>,
+        val depthFormat: GPUTextureFormat?,
+        val depthWrite: Boolean,
+        val depthTestPass: DepthTestPass,
+        val cullTestPass: CullTestPass,
+        /** drawn on a texture, where the vertex stage keeps the flip of y */
+        val offscreen: Boolean
     )
 
     private val pipelines = mutableMapOf<PipelineKey, GPURenderPipeline>()
@@ -392,7 +452,32 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                     buffers = key.vertexFormats.map { bufferLayout(shader, it, false) } +
                             key.instanceFormats.map { bufferLayout(shader, it, true) }
                 ),
-                primitive = PrimitiveState(topology),
+                primitive = PrimitiveState(
+                    topology,
+                    // counter-clockwise faces are front faces as in OpenGL, the flip of y for textures turns them around
+                    frontFace = if (key.offscreen) GPUFrontFace.CW else GPUFrontFace.CCW,
+                    cullMode = when (key.cullTestPass) {
+                        CullTestPass.ALWAYS -> GPUCullMode.None
+                        CullTestPass.FRONT -> GPUCullMode.Back
+                        CullTestPass.BACK -> GPUCullMode.Front
+                        CullTestPass.NEVER -> unsupported("culling of all faces")
+                    }
+                ),
+                depthStencil = key.depthFormat?.let {
+                    DepthStencilState(
+                        format = it,
+                        depthWriteEnabled = key.depthWrite,
+                        depthCompare = when (key.depthTestPass) {
+                            DepthTestPass.ALWAYS -> GPUCompareFunction.Always
+                            DepthTestPass.LESS -> GPUCompareFunction.Less
+                            DepthTestPass.LESS_OR_EQUAL -> GPUCompareFunction.LessEqual
+                            DepthTestPass.EQUAL -> GPUCompareFunction.Equal
+                            DepthTestPass.GREATER -> GPUCompareFunction.Greater
+                            DepthTestPass.GREATER_OR_EQUAL -> GPUCompareFunction.GreaterEqual
+                            DepthTestPass.NEVER -> GPUCompareFunction.Never
+                        }
+                    )
+                },
                 fragment = FragmentState(
                     targets = key.targetFormats.map { ColorTargetState(it, blendState(key.blendMode)) },
                     module = shader.fragmentModule,
@@ -423,7 +508,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         val pipeline = pipeline(
             PipelineKey(
                 shader, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
-                drawPrimitive, blendMode, targetFormats(target)
+                drawPrimitive, blendMode, targetFormats(target),
+                (target.depthBuffer as DepthBufferWebGPU?)?.textureFormat, depthWrite, depthTestPass, cullTestPass,
+                offscreen
             )
         )
         shader.uniform(GlslRewriter.FLIP_Y_UNIFORM, if (offscreen) 1.0f else -1.0f)
