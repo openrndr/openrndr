@@ -31,6 +31,9 @@ import kotlin.math.min
 
 private val logger = KotlinLogging.logger { }
 
+@OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+private fun hasWebGPU(): Boolean = js("!!(globalThis.navigator && globalThis.navigator.gpu)")
+
 /**
  * An application that draws its program on a canvas with WebGPU.
  *
@@ -95,7 +98,11 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         this.canvas = canvas
         resizeCanvas()
 
+        val setupStart = performance.now().toKotlinDouble()
+        fun since(start: Double) = (performance.now().toKotlinDouble() - start).toInt()
         logger.debug { "requesting a WebGPU device" }
+        // the translators of the shaders are fetched while the device is requested, in a browser that has WebGPU
+        val translators = if (hasWebGPU()) ShaderTranslatorGlslangNaga.begin() else null
         val surface = try {
             SurfaceWebGPU.create(canvas)
         } catch (e: Throwable) {
@@ -105,9 +112,14 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             fallback = ApplicationWebGL(program, configuration).also { it.setup() }
             return
         }
-        // the translators of the shaders are fetched here, so that shaders can be created without waiting
-        val driver = DriverWebGPU(surface, ShaderTranslatorGlslangNaga.load())
+        val deviceTime = since(setupStart)
+        // shaders can be created without waiting once the translators are there
+        val translatorStart = performance.now().toKotlinDouble()
+        val translator = (translators ?: ShaderTranslatorGlslangNaga.begin()).await()
+        val driver = DriverWebGPU(surface, translator)
+        val translatorTime = since(translatorStart)
         this.driver = driver
+        val fontStart = performance.now().toKotlinDouble()
         if (KeyboardDriver.driver == null) {
             KeyboardDriver.driver = KeyboardDriverWebGL()
         }
@@ -127,6 +139,7 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             defaultFontUrl = DEFAULT_FONT_URL
         }
 
+        val fontTime = since(fontStart)
         program.drawer = Drawer(Driver.instance)
         referenceTime = performance.now().toKotlinDouble()
         windowTitle = configuration.title
@@ -138,10 +151,19 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         // keyboard, mouse, touches, pens and pinches
         val input = CanvasInput(canvas, program)
         this.input = input
+        val programStart = performance.now().toKotlinDouble()
         program.setup()
         // the program listens to touches and pinches once it is set up
         input.updateTouchAction()
+        setupTimes = "the application was set up in ${since(setupStart)} ms: $deviceTime for the device, " +
+                "$translatorTime more for the shader translators, $fontTime for the fonts, ${since(programStart)} for the program"
+        logger.info { setupTimes }
     }
+
+    /** how long the parts of setting up took, for whoever wants to know why a program starts slowly */
+    var setupTimes: String = ""
+        private set
+    private var firstFrame = true
 
     override fun loop() {
         fallback?.let {
@@ -163,8 +185,18 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             @Suppress("DEPRECATION")
             program.drawer.reset()
             program.drawer.ortho()
+            val frameStart = performance.now().toKotlinDouble()
             program.drawImpl()
             driver?.submit()
+            if (firstFrame) {
+                // the first frame makes the shaders and pipelines of what the program draws
+                firstFrame = false
+                val translator = driver?.translator as? ShaderTranslatorGlslangNaga
+                logger.info {
+                    "the first frame took ${(performance.now().toKotlinDouble() - frameStart).toInt()} ms" +
+                            (translator?.let { ", ${it.translationTime.toInt()} of them for ${it.translationCount} shaders that were translated and ${it.cachedCount} of which the translation was kept" } ?: "")
+                }
+            }
         }
         requestAnimationFrame {
             loop()
