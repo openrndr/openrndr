@@ -17,7 +17,90 @@ enum class ShaderStageWebGPU(val stageName: String, val glslangStage: Int) {
 }
 
 /** A uniform of a plain type, a member of the uniform block of its stage, or of its block of arrays. */
-class GlslUniform(val type: String, val name: String, val arraySize: Int?)
+class GlslUniform(
+    val type: String, val name: String, val arraySize: Int?,
+    /** the value the uniform is declared with, as it is written in the shader */
+    val initial: String? = null
+)
+
+/** the number of numbers in a value of the GLSL [type], null for other types than scalars, vectors and matrices */
+internal fun glslComponents(type: String): Int? = when (type) {
+    "float", "int", "uint", "bool" -> 1
+    "vec2", "ivec2", "uvec2", "bvec2" -> 2
+    "vec3", "ivec3", "uvec3", "bvec3" -> 3
+    "vec4", "ivec4", "uvec4", "bvec4", "mat2" -> 4
+    "mat3" -> 9
+    "mat4" -> 16
+    else -> null
+}
+
+/** The parts of [text] between the commas that are not inside parentheses or brackets. */
+internal fun splitAtTopLevel(text: String): List<String> {
+    val parts = mutableListOf<String>()
+    var depth = 0
+    var start = 0
+    for ((index, c) in text.withIndex()) {
+        when (c) {
+            '(', '[', '{' -> depth++
+            ')', ']', '}' -> depth--
+            ',' -> if (depth == 0) {
+                parts.add(text.substring(start, index))
+                start = index + 1
+            }
+        }
+    }
+    parts.add(text.substring(start))
+    return parts
+}
+
+private val constructorCall = Regex("""^([A-Za-z_]\w*)\s*(?:\[\s*\d*\s*\])?\s*\(([\s\S]*)\)$""")
+private val numberLiteral = Regex("""^[+-]?(?:\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)""")
+
+/**
+ * The numbers of a constant [expression] of GLSL: literals and constructors of scalars, vectors, matrices and arrays
+ * of them, as `vec3(1.0, 0.5, 0.2)`, `vec4(1.0)`, `mat3(1.0)` or `float[2](0.5, 2.0)`.
+ *
+ * @param type the type of the value, of an element when [arraySize] is not null
+ * @return the numbers of the value, those of the columns of a matrix or of the elements of an array after each other,
+ * or null when the expression is something else
+ */
+internal fun glslConstantNumbers(type: String, expression: String, arraySize: Int? = null): List<Double>? {
+    val text = expression.trim()
+    val components = glslComponents(type) ?: return null
+    if (arraySize != null) {
+        val call = constructorCall.matchEntire(text) ?: return null
+        if (call.groupValues[1] != type) return null
+        val elements = splitAtTopLevel(call.groupValues[2])
+        if (elements.size != arraySize) return null
+        return elements.flatMap { glslConstantNumbers(type, it) ?: return null }
+    }
+    // the numbers of the arguments of a constructor, which can be constructors themselves
+    fun numbers(text: String): List<Double>? {
+        val t = text.trim()
+        if (t == "true") return listOf(1.0)
+        if (t == "false") return listOf(0.0)
+        val call = constructorCall.matchEntire(t)
+        if (call != null) {
+            val inner = glslComponents(call.groupValues[1]) ?: return null
+            val arguments = splitAtTopLevel(call.groupValues[2]).flatMap { numbers(it) ?: return null }
+            return when {
+                arguments.size == inner -> arguments
+                // one number for all of a vector, or for the diagonal of a matrix
+                arguments.size == 1 && call.groupValues[1].startsWith("mat") -> {
+                    val n = call.groupValues[1].last().digitToInt()
+                    List(inner) { if (it % (n + 1) == 0) arguments[0] else 0.0 }
+                }
+                arguments.size == 1 -> List(inner) { arguments[0] }
+                else -> null
+            }
+        }
+        val literal = numberLiteral.find(t) ?: return null
+        // what follows the number is the suffix of a float or an unsigned integer, or nothing
+        if (t.substring(literal.value.length).lowercase() !in setOf("", "f", "u", "lf")) return null
+        return listOf(literal.value.toDouble())
+    }
+    return numbers(text)?.takeIf { it.size == components }
+}
 
 /** A sampler uniform, split into a texture and a sampler. */
 class GlslTexture(val type: String, val name: String, val textureBinding: Int, val samplerBinding: Int)
@@ -127,27 +210,8 @@ class GlslRewriter {
         return rewrite(joined, ShaderStageWebGPU.COMPUTE, firstBinding)
     }
 
-    /** the uniforms of which an initial value was left out, to say so once */
-    private val initialValueWarnings = mutableSetOf<String>()
-
-    /** The parts of [text] between the commas that are not inside parentheses or brackets. */
-    private fun splitAtTopLevel(text: String): List<String> {
-        val parts = mutableListOf<String>()
-        var depth = 0
-        var start = 0
-        for ((index, c) in text.withIndex()) {
-            when (c) {
-                '(', '[', '{' -> depth++
-                ')', ']', '}' -> depth--
-                ',' -> if (depth == 0) {
-                    parts.add(text.substring(start, index))
-                    start = index + 1
-                }
-            }
-        }
-        parts.add(text.substring(start))
-        return parts
-    }
+    /** the values that uniforms are declared with, by name */
+    private val initialValues = mutableMapOf<String, String>()
 
     /** a line of a shader, and whether the preprocessor keeps it */
     private class Line(val text: String, val active: Boolean)
@@ -250,10 +314,9 @@ class GlslRewriter {
             // one line for every name that is declared, without its initial value
             splitAtTopLevel(declarators).forEachIndexed { index, declarator ->
                 val name = declarator.substringBefore('=').trim()
-                if (kind == "uniform" && '=' in declarator && initialValueWarnings.add(name)) {
-                    logger.warn { "the initial value of the uniform $name is left out, uniforms start at zero with WebGPU" }
-                }
                 val bare = name.substringBefore('[').trim()
+                // a uniform block has no initial values: the driver sets them
+                if (kind == "uniform" && '=' in declarator) initialValues[bare] = declarator.substringAfter('=').trim()
                 if (kind != "uniform") {
                     location?.let { declaredLocations[bare] = it + index }
                     if (other.isNotEmpty()) declaredQualifiers[bare] = "$other "
@@ -343,11 +406,11 @@ class GlslRewriter {
                 } else {
                     val array = typeArray.ifEmpty { nameArray }
                     if (array.isEmpty()) {
-                        uniforms.add(GlslUniform(type, name, null))
+                        uniforms.add(GlslUniform(type, name, null, initialValues[name]))
                     } else {
                         val size = array.trim('[', ']', ' ').toIntOrNull()
                             ?: error("the size of the array uniform $name has to be a number")
-                        arrays.add(GlslUniform(type, name, size))
+                        arrays.add(GlslUniform(type, name, size, initialValues[name]))
                     }
                 }
                 continue

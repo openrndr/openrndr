@@ -2,6 +2,7 @@
 
 package org.openrndr.webgpu
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import js.numbers.JsNumbers.toJsFloat
 import js.numbers.JsNumbers.toJsInt
 import js.typedarrays.Float32Array
@@ -29,6 +30,8 @@ import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.math.*
 
+private val logger = KotlinLogging.logger { }
+
 /**
  * What a shader reads besides its vertices: uniforms, textures and buffers, and the bind group they are in.
  *
@@ -54,6 +57,30 @@ abstract class BindingsWebGPU internal constructor(
         val data = ArrayBuffer.wrap(bytes)
         val slots = uniforms.map {
             Slot(this, layout.offsets.getValue(it.name) / 4, (layout.strides[it.name] ?: 0) / 4, it)
+        }
+
+        init {
+            // the values the uniforms are declared with
+            for (slot in slots) {
+                val uniform = slot.uniform
+                val initial = uniform.initial ?: continue
+                val numbers = glslConstantNumbers(uniform.type, initial, uniform.arraySize)
+                if (numbers == null) {
+                    logger.warn { "the initial value of the uniform ${uniform.name} is not understood and left out, the uniform starts at zero: $initial" }
+                    continue
+                }
+                val components = numbers.size / (uniform.arraySize ?: 1)
+                // the columns of a matrix are a vec4 apart in a uniform block, and those of a mat3 everywhere
+                val rows = if (uniform.type.startsWith("mat")) uniform.type.last().digitToInt() else components
+                val columnStride = if (rows == 3 || (rows == 2 && !storage && uniform.type == "mat2")) 4 else rows
+                val integers = uniform.type.first() in "iub"
+                for ((index, number) in numbers.withIndex()) {
+                    val element = index / components
+                    val component = index % components
+                    val at = slot.offset + element * slot.stride + component / rows * columnStride + component % rows
+                    if (integers) ints[at] = number.toInt().toJsInt() else floats[at] = number.toFloat().toJsFloat()
+                }
+            }
         }
     }
 

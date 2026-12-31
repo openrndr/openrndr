@@ -19,6 +19,7 @@ import org.graphiks.webgpu.descriptors.VertexState
 import org.openrndr.color.ColorRGBa
 import org.openrndr.webgpu.GlslAttribute
 import org.openrndr.webgpu.GlslRewriter
+import org.openrndr.webgpu.glslConstantNumbers
 import org.openrndr.webgpu.RewrittenGlsl
 import org.openrndr.webgpu.ShaderStageWebGPU
 import org.openrndr.webgpu.ShaderTranslatorGlslangNaga
@@ -222,6 +223,41 @@ class TestGeneratedShaderWebGPU {
         assertEquals(listOf("tint", "shade", "mask", "counts"), fragment.uniforms.map { it.name })
         val layout = UniformBlockLayoutWebGPU(fragment.uniforms)
         assertEquals(listOf(0, 16, 32, 48), fragment.uniforms.map { layout.offsets.getValue(it.name) })
+    }
+
+    @Test
+    fun readsTheInitialValuesOfUniforms() {
+        val (_, fragment) = GlslRewriter().rewriteProgram(
+            """
+            in vec3 a_position;
+            void main() {
+                gl_Position = vec4(a_position, 1.0);
+            }
+            """.trimIndent(),
+            """
+            uniform vec3 tint = vec3(1.0, 0.5, 0.2), shade;
+            uniform float weights[2] = float[2](0.5, 2.0);
+            out vec4 o_color;
+            void main() {
+                o_color = vec4(tint + shade, weights[0]);
+            }
+            """.trimIndent()
+        )
+        assertEquals(listOf("vec3(1.0, 0.5, 0.2)", null), fragment.uniforms.map { it.initial })
+        assertEquals(listOf("float[2](0.5, 2.0)"), fragment.arrays.map { it.initial })
+
+        assertEquals(listOf(1.0, 0.5, 0.2), glslConstantNumbers("vec3", "vec3(1.0, 0.5, 0.2)"))
+        assertEquals(listOf(0.5, 2.0), glslConstantNumbers("float", "float[2](0.5, 2.0)", 2))
+        assertEquals(listOf(0.25, 0.25, 0.25, 0.25), glslConstantNumbers("vec4", "vec4(.25f)"))
+        assertEquals(listOf(1.0, 2.0, 3.0, 4.0), glslConstantNumbers("vec4", "vec4(vec2(1, 2), 3.0, 4e0)"))
+        assertEquals(listOf(2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0), glslConstantNumbers("mat3", "mat3(2.0)"))
+        assertEquals(listOf(1.0, 0.0), glslConstantNumbers("bvec2", "bvec2(true, false)"))
+        assertEquals(listOf(-3.0), glslConstantNumbers("int", "-3"))
+        assertEquals(listOf(7.0), glslConstantNumbers("uint", "7u"))
+        // what is not a constant of literals
+        assertNull(glslConstantNumbers("float", "sqrt(2.0)"))
+        assertNull(glslConstantNumbers("vec3", "vec3(1.0, 2.0)"))
+        assertNull(glslConstantNumbers("float", "PI"))
     }
 
     @Test

@@ -344,6 +344,32 @@ class TestDrawerWebGPU {
     }
 
     @Test
+    fun startsUniformsAtTheValueTheyAreDeclaredWith() = frame({
+        clear(clear)
+        stroke = null
+        fill = ColorRGBa.WHITE
+        shadeStyle = shadeStyle {
+            fragmentPreamble = """
+                uniform vec4 tint = vec4(0.0, 1.0, 0.0, 1.0);
+                uniform float gain = 0.5, weights[2] = float[2](0.25, 1.0);
+                uniform mat3 turn = mat3(0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0);
+                uniform ivec2 steps = ivec2(1, 3);
+                uniform vec3 set = vec3(1.0);
+            """.trimIndent()
+            // red from the matrix, green from the tint and the gain, blue from the array and the integers
+            fragmentTransform = """
+                vec3 turned = turn * vec3(0.0, 1.0, 0.0);
+                x_fill = vec4(turned.x, tint.g * gain * 2.0, weights[0] * float(steps.y + steps.x), tint.a);
+                x_fill.rgb *= set;
+            """.trimIndent()
+        }
+        rectangle(0.0, 0.0, 100.0, 100.0)
+    }) { pixel ->
+        assertColor(ColorRGBa(1.0, 1.0, 1.0, 1.0), pixel(50, 50))
+        assertColor(clear, pixel(150, 50))
+    }
+
+    @Test
     fun keepsColorBuffersWithoutAlphaOpaque() = runTest {
         @Suppress("UNCHECKED_CAST")
         suspend fun ColorBuffer.bytes(perPixel: Int): List<Int> {

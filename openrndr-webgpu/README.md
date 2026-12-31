@@ -42,8 +42,9 @@ session storage of the page, so a page that is loaded again starts faster.
 - The canvas always has 4 samples per pixel, as the canvas of the WebGL application has by the browser.
 - `ColorBuffer.copyTo` copies from and to multisampled color buffers by drawing, except for the copy that resolves one
   to a color buffer of its size and format.
-- A uniform starts at zero. An initial value in its declaration, as `uniform float gain = 1.0;`, is left out with a
-  warning.
+- A uniform starts at the value of its declaration, as `uniform float gain = 1.0;`, when that is written with
+  numbers and constructors: `vec3(1.0, 0.5, 0.2)`, `mat3(1.0)`, `float[2](0.5, 2.0)`. Another expression is left out
+  with a warning, and the uniform starts at zero.
 - A color attachment that the fragment shader has no output for is left as it is.
 - A color buffer of format `RGB` is a texture with four channels of which the alpha is kept at 1, WebGPU has no
   textures with three. It takes as much memory as one of format `RGBa`.
