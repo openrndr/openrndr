@@ -38,6 +38,7 @@ import org.openrndr.draw.renderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.StencilOperation
 import org.openrndr.draw.StencilTest
+import org.openrndr.draw.VertexElementType
 import org.openrndr.draw.shadeStyle
 import org.openrndr.draw.shaderStorageBuffer
 import org.openrndr.draw.shaderStorageFormat
@@ -48,7 +49,9 @@ import org.openrndr.filter.color.Delinearize
 import org.openrndr.filter.color.HybridLogGamma
 import org.openrndr.filter.color.Linearize
 import org.openrndr.internal.Driver
+import org.openrndr.math.Matrix44
 import org.openrndr.math.Vector2
+import org.openrndr.math.transforms.translate
 import org.openrndr.math.Vector3
 import org.openrndr.math.Vector4
 import org.openrndr.shape.Circle
@@ -1002,6 +1005,37 @@ class TestDrawerWebGPU {
             buffer.readSuspend(values)
             assertEquals(List(8) { it * 3f + 110f }, values.toList())
         }) { }
+    }
+
+    @Test
+    fun drawsInstancesWithMatrixAndIntegerAttributes() = frame({
+        clear(clear)
+        // a square of 10 by 10 that every instance moves with a matrix of its own, and colors by its index
+        val square = vertexBuffer(vertexFormat { position(3) }, 6)
+        square.put {
+            for ((x, y) in listOf(0 to 0, 0 to 10, 10 to 0, 10 to 0, 0 to 10, 10 to 10)) {
+                write(Vector3(x.toDouble(), y.toDouble(), 0.0))
+            }
+        }
+        val instances = vertexBuffer(vertexFormat {
+            attribute("transform", VertexElementType.MATRIX44_FLOAT32)
+            attribute("index", VertexElementType.INT32)
+        }, 2)
+        instances.put {
+            write(Matrix44.translate(20.0, 30.0, 0.0)); write(0)
+            write(Matrix44.translate(120.0, 60.0, 0.0)); write(1)
+        }
+        shadeStyle = shadeStyle {
+            vertexTransform = "x_modelMatrix = x_modelMatrix * i_transform;"
+            fragmentTransform = "x_fill = vi_index == 1 ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0);"
+        }
+        vertexBufferInstances(listOf(square), listOf(instances), DrawPrimitive.TRIANGLES, 2)
+    }) { color ->
+        assertColor(red, color(25, 35))
+        assertColor(green, color(125, 65))
+        assertColor(clear, color(5, 5))
+        assertColor(clear, color(35, 35))
+        assertColor(clear, color(125, 35))
     }
 
     @Test

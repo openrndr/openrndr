@@ -590,19 +590,34 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     private fun bufferLayout(shader: ShaderWebGPU, format: VertexFormat, instances: Boolean): VertexBufferLayout {
         val prefix = if (instances) "i" else "a"
-        val attributes = format.items.mapNotNull { item ->
+        val attributes = format.items.flatMap { item ->
             // padding has no attribute, and neither has what the shader does not declare
             val location = shader.attributeLocations["${prefix}_${item.attribute}"]
-            if (item.attribute == "_" || location == null) return@mapNotNull null
-            require(item.arraySize == 1) { "the attribute ${item.attribute}: arrays are not supported yet" }
-            val vertexFormat = when (item.type) {
-                VertexElementType.FLOAT32 -> GPUVertexFormat.Float32
-                VertexElementType.VECTOR2_FLOAT32 -> GPUVertexFormat.Float32x2
-                VertexElementType.VECTOR3_FLOAT32 -> GPUVertexFormat.Float32x3
-                VertexElementType.VECTOR4_FLOAT32 -> GPUVertexFormat.Float32x4
+            if (item.attribute == "_" || location == null) return@flatMap emptyList()
+            require(item.arraySize == 1) { "the attribute ${item.attribute}: arrays are not supported, WebGPU has none" }
+            // the format of the attribute, or of a column of it, and its number of columns
+            val (vertexFormat, columns) = when (item.type) {
+                VertexElementType.FLOAT32 -> GPUVertexFormat.Float32 to 1
+                VertexElementType.VECTOR2_FLOAT32 -> GPUVertexFormat.Float32x2 to 1
+                VertexElementType.VECTOR3_FLOAT32 -> GPUVertexFormat.Float32x3 to 1
+                VertexElementType.VECTOR4_FLOAT32 -> GPUVertexFormat.Float32x4 to 1
+                VertexElementType.INT32 -> GPUVertexFormat.Sint32 to 1
+                VertexElementType.VECTOR2_INT32 -> GPUVertexFormat.Sint32x2 to 1
+                VertexElementType.VECTOR3_INT32 -> GPUVertexFormat.Sint32x3 to 1
+                VertexElementType.VECTOR4_INT32 -> GPUVertexFormat.Sint32x4 to 1
+                VertexElementType.UINT32 -> GPUVertexFormat.Uint32 to 1
+                VertexElementType.VECTOR2_UINT32 -> GPUVertexFormat.Uint32x2 to 1
+                VertexElementType.VECTOR3_UINT32 -> GPUVertexFormat.Uint32x3 to 1
+                VertexElementType.VECTOR4_UINT32 -> GPUVertexFormat.Uint32x4 to 1
+                VertexElementType.MATRIX22_FLOAT32 -> GPUVertexFormat.Float32x2 to 2
+                VertexElementType.MATRIX33_FLOAT32 -> GPUVertexFormat.Float32x3 to 3
+                VertexElementType.MATRIX44_FLOAT32 -> GPUVertexFormat.Float32x4 to 4
                 else -> unsupported("vertex attributes of type ${item.type}")
             }
-            VertexAttribute(vertexFormat, item.offset.toULong(), location.toUInt())
+            // the columns of a matrix are attributes of their own, see GlslRewriter
+            (0 until columns).map { column ->
+                VertexAttribute(vertexFormat, (item.offset + column * columns * 4).toULong(), (location + column).toUInt())
+            }
         }
         return VertexBufferLayout(
             format.size.toULong(), attributes, if (instances) GPUVertexStepMode.Instance else GPUVertexStepMode.Vertex

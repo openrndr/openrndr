@@ -62,7 +62,8 @@ class RewrittenGlsl(
  *   block are 16 bytes apart, which WGSL only has for arrays of vec4 and larger
  * - a sampler uniform becomes a texture and a sampler, with a define of its name that joins them where it is used
  * - inputs and outputs get locations, the same ones in both stages for what goes from one to the other
- * - a matrix that goes from the vertex to the fragment stage is passed as its columns
+ * - a matrix that goes from the vertex to the fragment stage is passed as its columns, and so is a matrix that is an
+ *   input of the vertex stage
  *
  * - the vertex stage gets a uniform, [FLIP_Y_UNIFORM], with which the driver chooses which way up it draws
  * - and another, [CONVERT_DEPTH_UNIFORM], with which the driver chooses the range of depth of clip space
@@ -329,9 +330,18 @@ class GlslRewriter {
                 if (!varying) {
                     // the location it is declared with, as the outputs of a fragment shader for several targets are
                     val declared = declaredLocations[name] ?: location
-                    location = maxOf(location, declared + 1)
+                    location = maxOf(location, declared + (columns ?: 1))
                     attributes.add(GlslAttribute(type, name, declared))
-                    out.add("layout(location = $declared) $qualifiers$flat$direction $type $name;")
+                    if (columns != null && direction == "in") {
+                        // WebGPU has no matrices as inputs of the vertex stage: the columns are inputs, at the
+                        // locations that follow each other, as a matrix has them in OpenGL
+                        for (column in 0 until columns) {
+                            out.add("layout(location = ${declared + column}) in vec$columns ${name}_$column;")
+                        }
+                        out.add("#define $name $type(${(0 until columns).joinToString(", ") { "${name}_$it" }})")
+                    } else {
+                        out.add("layout(location = $declared) $qualifiers$flat$direction $type $name;")
+                    }
                     continue
                 }
                 if (stage == ShaderStageWebGPU.VERTEX && usedVaryings?.contains(name) != false) {
