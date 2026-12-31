@@ -362,6 +362,8 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     fun close() {
         if (closed) return
         closed = true
+        // the coroutines of the program do not go on, also the ones that are queued in this frame
+        program.dispatcher.stop()
         val inTurn = turns > 0
         // what the program and its drawer made, while the device is still there
         if (driver?.closed == false) turn { sessions.firstOrNull()?.end() }

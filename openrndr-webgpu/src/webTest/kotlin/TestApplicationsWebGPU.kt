@@ -155,13 +155,16 @@ class TestApplicationsWebGPU {
             assertTrue(pool !== applications[0].turn { colorBufferPool() })
 
             val firstFrames = frames[0]
-            // closed by a coroutine of its own program
+            // closed by a coroutine of its own program; a coroutine that is queued behind it does not run anymore
+            var ranAfterClose = false
             applications[0].program.launch { applications[0].close() }
+            applications[0].program.launch { ranAfterClose = true }
             driver.device.pushErrorScope(GPUErrorFilter.Validation)
             val thirdBefore = third
             repeat(4) { nextFrame() }
             // the closed program was not drawn again, not in the frame in which it was closed either
             assertEquals(firstFrames, frames[0])
+            assertFalse(ranAfterClose)
             assertTrue(third > thirdBefore)
             assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
             assertEquals(emptyList(), driver.surface.errors.take())
