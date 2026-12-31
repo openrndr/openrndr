@@ -56,8 +56,8 @@ session storage of the page, so a page that is loaded again starts faster.
 - A canvas of which the size on the page follows the number of its pixels, one without a size in CSS, is given the
   size it has when the application starts as its size in CSS.
 - The applications of a page draw with one driver and one device, each on its own canvas. What one program makes,
-  another can draw: with the WebGL driver every canvas has a context of its own that shares nothing. The applications
-  are set up one after the other, an application waits for the `program {}` block of the one before it.
+  another can draw: with the WebGL driver every canvas has a context of its own that shares nothing. The programs
+  are set up next to each other, one that waits for an image does not hold up the others.
 - WebGPU does not fail the call that asks for something invalid, it reports the error a moment later. The driver logs
   every such error once. After `Driver.instance.enableErrorChecking()` it also fails, when the draws of a frame are
   submitted.

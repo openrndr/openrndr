@@ -1,10 +1,17 @@
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.ColorBuffer
+import org.openrndr.draw.ProgramRenderTarget
+import org.openrndr.draw.RenderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.colorBuffer
 import org.openrndr.webgpu.ApplicationWebGPU
@@ -32,6 +39,57 @@ class TestApplicationsWebGPU {
         canvas.setAttribute("style", "width: 100px; height: 60px")
         document.body.appendChild(canvas)
         return canvas
+    }
+
+    @Test
+    fun setsUpProgramsThatWaitNextToEachOther() = runTest {
+        val gates = List(2) { CompletableDeferred<Unit>() }
+        val reached = BooleanArray(2)
+        val targets = arrayOfNulls<RenderTarget>(2)
+        val colors = listOf(ColorRGBa.RED, ColorRGBa.GREEN)
+        val applications = colors.mapIndexed { index, color ->
+            createCanvas("openrndr-canvas-$index")
+            val program = object : ProgramImplementation() {
+                override suspend fun setup() {
+                    reached[index] = true
+                    // as a program that waits for an image
+                    gates[index].await()
+                    // the canvas of this program is the one that is drawn on after the wait
+                    targets[index] = RenderTarget.active
+                    drawer.clear(color)
+                }
+            }
+            ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-$index" })
+        }
+        try {
+            val setups = applications.map { async { it.setup() } }
+            // both programs are waiting in their set up: the second one did not wait for the first one to finish
+            withContext(Dispatchers.Default) { withTimeout(10_000) { while (!reached.all { it }) delay(10) } }
+            // they go on in the other order
+            gates[1].complete(Unit)
+            setups[1].await()
+            gates[0].complete(Unit)
+            setups[0].await()
+            assertTrue(targets[0] !== targets[1])
+            assertSame(applications[0].program, (targets[0] as ProgramRenderTarget).program)
+            assertSame(applications[1].program, (targets[1] as ProgramRenderTarget).program)
+
+            // what each set up drew is on its own canvas
+            val driver = applications[0].driver!!
+            for ((index, application) in applications.withIndex()) {
+                val previous = driver.makeCurrent(application.canvasState!!)
+                application.program.drawer.clear(colors[index])
+                driver.submit()
+                val pixels = application.surface!!.readPixels()
+                driver.makeCurrent(previous)
+                assertEquals(1.0, if (index == 0) pixels.color(50, 30).r else pixels.color(50, 30).g, 0.01)
+            }
+            assertEquals(emptyList(), driver.surface.errors.take())
+            Session.root.end()
+        } finally {
+            applications.forEach { it.close() }
+            closeDriver()
+        }
     }
 
     @Test

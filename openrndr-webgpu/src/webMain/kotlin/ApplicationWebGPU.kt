@@ -20,7 +20,13 @@ import org.openrndr.textshapingdriver.harfbuzzjs.TextShapingDriverHarfBuzzJs
 import org.openrndr.webgl.ApplicationWebGL
 import org.openrndr.webgl.CanvasInput
 import org.openrndr.webgl.KeyboardDriverWebGL
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.sync.withLock
 import web.animations.requestAnimationFrame
 import web.device.devicePixelRatio
@@ -57,12 +63,39 @@ private fun pinCssSize(canvas: HTMLCanvasElement): Unit = js(
 private fun hasWebGPU(): Boolean = js("!!(globalThis.navigator && globalThis.navigator.gpu)")
 
 /**
+ * Makes the driver draw on [canvas] while a coroutine runs, every time it goes on after it was suspended: several
+ * coroutines that each draw on their own canvas can then wait next to each other.
+ */
+private class CanvasCurrent(
+    private val driver: DriverWebGPU, private val canvas: CanvasWebGPU, private val delegate: ContinuationInterceptor?
+) : AbstractCoroutineContextElement(ContinuationInterceptor), ContinuationInterceptor {
+    override fun <T> interceptContinuation(continuation: Continuation<T>): Continuation<T> {
+        val current = object : Continuation<T> {
+            override val context: CoroutineContext get() = continuation.context
+            override fun resumeWith(result: Result<T>) {
+                val previous = driver.makeCurrent(canvas)
+                try {
+                    continuation.resumeWith(result)
+                } finally {
+                    driver.makeCurrent(previous)
+                }
+            }
+        }
+        // on the dispatcher the coroutine had
+        return delegate?.interceptContinuation(current) ?: current
+    }
+
+    override fun releaseInterceptedContinuation(continuation: Continuation<*>) {
+        delegate?.releaseInterceptedContinuation(continuation)
+    }
+}
+
+/**
  * An application that draws its program on a canvas with WebGPU.
  *
  * This is the start of it: the program is set up and drawn every frame, and the canvas follows the size it has on the
  * page, with the input of the canvas. The applications of a page draw with one driver and one device, so what one
- * program makes can be drawn by another; they are set up one after the other. In a browser without WebGPU the program
- * is drawn with WebGL instead.
+ * program makes can be drawn by another. In a browser without WebGPU the program is drawn with WebGL instead.
  */
 class ApplicationWebGPU(override var program: Program, override var configuration: Configuration) : Application() {
     init {
@@ -122,8 +155,23 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         input?.deliver()
     }
 
-    // one application at a time: the driver draws on the canvas of the application that is set up
-    override suspend fun setup() = setupMutex.withLock { setupLocked() }
+    override suspend fun setup() {
+        // one application at a time makes the driver or adds its canvas to it, and loads what all of them share
+        setupMutex.withLock { setupLocked() }
+        // with WebGL instead
+        val driver = driver ?: return
+        val canvasState = canvasState ?: return
+        // the programs are set up next to each other: whenever the set up of this one goes on, after it waited for an
+        // image or a font, the driver draws on its canvas
+        val programStart = performance.now().toKotlinDouble()
+        withContext(CanvasCurrent(driver, canvasState, currentCoroutineContext()[ContinuationInterceptor])) {
+            program.setup()
+        }
+        // the program listens to touches and pinches once it is set up
+        input?.updateTouchAction()
+        setupTimes = "$setupTimes, ${(performance.now().toKotlinDouble() - programStart).toInt()} for the program"
+        logger.info { setupTimes }
+    }
 
     private suspend fun setupLocked() {
         val canvas = document.getElementById(ElementId(configuration.canvasId)) as? HTMLCanvasElement
@@ -213,13 +261,8 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         // keyboard, mouse, touches, pens and pinches
         val input = CanvasInput(canvas, program)
         this.input = input
-        val programStart = performance.now().toKotlinDouble()
-        program.setup()
-        // the program listens to touches and pinches once it is set up
-        input.updateTouchAction()
-        setupTimes = "the application was set up in ${since(setupStart)} ms: $deviceTime for the device, " +
-                "$translatorTime more for the shader translators, $fontTime for the fonts, ${since(programStart)} for the program"
-        logger.info { setupTimes }
+        setupTimes = "the application was set up in ${since(setupStart)} ms before its program: $deviceTime for the device, " +
+                "$translatorTime more for the shader translators, $fontTime for the fonts"
     }
 
     /** how long the parts of setting up took, for whoever wants to know why a program starts slowly */
