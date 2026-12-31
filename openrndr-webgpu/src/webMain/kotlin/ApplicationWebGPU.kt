@@ -16,6 +16,7 @@ import org.openrndr.internal.ImageDriver
 import org.openrndr.internal.KeyboardDriver
 import org.openrndr.math.Vector2
 import org.openrndr.textshapingdriver.harfbuzzjs.TextShapingDriverHarfBuzzJs
+import org.openrndr.webgl.CanvasInput
 import org.openrndr.webgl.KeyboardDriverWebGL
 import web.animations.requestAnimationFrame
 import web.device.devicePixelRatio
@@ -33,7 +34,7 @@ private val logger = KotlinLogging.logger { }
  * An application that draws its program on a canvas with WebGPU.
  *
  * This is the start of it: the program is set up and drawn every frame, and the canvas follows the size it has on the
- * page. Input events are not connected yet, and a page can have one such application.
+ * page, with the input of the canvas. A page can have one such application.
  */
 class ApplicationWebGPU(override var program: Program, override var configuration: Configuration) : Application() {
     init {
@@ -47,16 +48,39 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     private var drawRequested = true
     private var referenceTime = 0.0
 
-    /** Gives the canvas the number of pixels it covers on the page. */
-    private fun resizeCanvas() {
-        val canvas = canvas ?: return
+    private var input: CanvasInput? = null
+
+    /**
+     * Gives the canvas the number of pixels it covers on the page.
+     *
+     * @return true when that changed its size
+     */
+    private fun resizeCanvas(): Boolean {
+        val canvas = canvas ?: return false
         val scale = windowContentScale
         val width = max(1.0, floor(canvas.clientWidth * scale)).toInt()
         val height = max(1.0, floor(canvas.clientHeight * scale)).toInt()
         if (canvas.width != width || canvas.height != height) {
             canvas.width = width
             canvas.height = height
+            return true
         }
+        return false
+    }
+
+    /**
+     * Delivers the input and window events that were triggered since the previous frame. The events are postponed,
+     * as on the other applications, so their listeners run at the start of the frame.
+     */
+    internal fun deliverEvents() {
+        program.window.drop.deliver()
+        program.window.dropTexts.deliver()
+        program.window.sized.deliver()
+        program.window.unfocused.deliver()
+        program.window.focused.deliver()
+        program.window.minimized.deliver()
+        program.window.restored.deliver()
+        input?.deliver()
     }
 
     override suspend fun setup() {
@@ -97,15 +121,23 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         val size = windowSize
         program.width = size.x.toInt()
         program.height = size.y.toInt()
+        // keyboard, mouse, touches, pens and pinches
+        val input = CanvasInput(canvas, program)
+        this.input = input
         program.setup()
+        // the program listens to touches and pinches once it is set up
+        input.updateTouchAction()
     }
 
     override fun loop() {
-        // launched coroutines are processed every frame, also when the program is not drawn
+        if (resizeCanvas()) {
+            program.window.sized.trigger(WindowEvent(WindowEventType.RESIZED, Vector2.ZERO, windowSize, true))
+        }
+        // events and launched coroutines are processed every frame, also when the program is not drawn
+        deliverEvents()
         program.dispatcher.execute()
         if (presentationMode == PresentationMode.AUTOMATIC || drawRequested) {
             drawRequested = false
-            resizeCanvas()
             val size = windowSize
             program.width = size.x.toInt()
             program.height = size.y.toInt()
@@ -190,7 +222,9 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         get() = null
         set(_) {}
 
-    override var cursorPosition: Vector2 = Vector2.ZERO
+    override var cursorPosition: Vector2
+        get() = input?.cursorPosition ?: Vector2.ZERO
+        set(_) {}
     override var cursorVisible: Boolean = true
     override var cursorHideMode: MouseCursorHideMode = MouseCursorHideMode.HIDE
     override var cursorType: CursorType = CursorType.ARROW_CURSOR
