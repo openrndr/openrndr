@@ -109,7 +109,7 @@ class TestPrimitivesWebGPU {
                 assertTrue(lit in expected.getValue(name), "$name: $lit pixels are lit, expected ${expected.getValue(name)}")
             } finally {
                 Session.root.end()
-                Driver.driver = null
+                closeDriver()
             }
         }
     }

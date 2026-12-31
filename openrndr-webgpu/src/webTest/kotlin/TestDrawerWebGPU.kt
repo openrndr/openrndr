@@ -128,7 +128,7 @@ class TestDrawerWebGPU {
             check { x, y -> pixels.color(((x + 0.5) * scale).toInt(), ((y + 0.5) * scale).toInt()) }
         } finally {
             Session.root.end()
-            Driver.driver = null
+            closeDriver()
         }
     }
 

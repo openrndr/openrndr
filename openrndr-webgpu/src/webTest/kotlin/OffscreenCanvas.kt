@@ -1,3 +1,5 @@
+import org.openrndr.internal.Driver
+import org.openrndr.webgpu.DriverWebGPU
 import org.openrndr.webgpu.SurfaceWebGPU
 
 /** set by karma.config.d/chrome.js where the canvas can not be drawn on, see there */
@@ -14,4 +16,10 @@ private fun offscreenByConfiguration(): Boolean = js(
  */
 fun useOffscreenCanvasWhereNeeded() {
     SurfaceWebGPU.offscreen = offscreenByConfiguration()
+}
+
+/** Gives up the device of the driver of a test, of which there would otherwise be one more with every test. */
+fun closeDriver() {
+    (Driver.driver as? DriverWebGPU)?.close()
+    Driver.driver = null
 }

@@ -53,7 +53,7 @@ class TestInputEventsWebGPU {
             test(application, canvas)
         } finally {
             Session.root.end()
-            Driver.driver = null
+            closeDriver()
         }
     }
 

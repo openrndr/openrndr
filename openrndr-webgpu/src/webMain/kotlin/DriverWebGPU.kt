@@ -880,6 +880,26 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         commandCount: Int, commandBufferIndex: Int
     ) = unsupported("command buffers")
 
+    /**
+     * Submits what is recorded and gives up what the driver holds: its pipelines, streams, the buffers of the canvas,
+     * and the device. Nothing can be drawn with it afterwards.
+     */
+    fun close() {
+        submit()
+        shaders.toList().forEach { it.clearBindGroups() }
+        pipelines.values.forEach { it.close() }
+        pipelines.clear()
+        vertexStream.close()
+        indexStream.close()
+        uniformStream.close()
+        canvasDepth?.destroy()
+        canvasDepth = null
+        canvasSamples?.destroy()
+        canvasSamples = null
+        surface.close()
+        if (Driver.driver === this) Driver.driver = null
+    }
+
     override fun memoryBarrier(barriers: Set<MemoryBarrier>) {
     }
 

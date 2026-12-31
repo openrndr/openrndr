@@ -54,6 +54,12 @@ internal class StreamWebGPU(private val device: GPUDevice, private val usage: GP
         }
     }
 
+    fun close() {
+        chunks.forEach { it.buffer.close() }
+        chunks.clear()
+        reset()
+    }
+
     /** After the draws that read the memory are submitted: gives all of it out again. */
     fun reset() {
         current = 0

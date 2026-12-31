@@ -12,6 +12,7 @@ import org.graphiks.webgpu.GPUBufferBindingType
 import org.graphiks.webgpu.GPUShaderStage
 import org.graphiks.webgpu.GPUStorageTextureAccess
 import org.graphiks.webgpu.GPUTextureFormat
+import org.graphiks.webgpu.GPUTextureView
 import org.graphiks.webgpu.GPUTextureViewDimension
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
 import org.graphiks.webgpu.descriptors.BindGroupEntry
@@ -146,10 +147,15 @@ abstract class BindingsWebGPU internal constructor(
 
     private val bindGroups = mutableMapOf<BindGroupKey, GPUBindGroup>()
 
+    /** the views of the levels of the images that the bind groups were made with */
+    private val imageViews = mutableListOf<GPUTextureView>()
+
     /** Forgets the bind groups, which hold on to the textures they were made for. */
     internal fun clearBindGroups() {
         bindGroups.values.forEach { it.close() }
         bindGroups.clear()
+        imageViews.forEach { it.close() }
+        imageViews.clear()
     }
 
     /**
@@ -198,7 +204,9 @@ abstract class BindingsWebGPU internal constructor(
                 } + storageBlocks.zip(buffers).map { (block, buffer) ->
                     BindGroupEntry(block.first.binding.toUInt(), BufferBinding(buffer.buffer))
                 } + images.zip(bound).map { (image, target) ->
-                    BindGroupEntry(image.first.binding.toUInt(), target.first.levelView(target.second))
+                    BindGroupEntry(
+                        image.first.binding.toUInt(), target.first.levelView(target.second).also { imageViews.add(it) }
+                    )
                 } + textures.zip(sampled).flatMap { (texture, bound) ->
                     listOf(
                         BindGroupEntry(texture.first.textureBinding.toUInt(), bound.first.sampledView),

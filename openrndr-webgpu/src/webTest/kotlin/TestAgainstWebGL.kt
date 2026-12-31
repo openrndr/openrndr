@@ -95,7 +95,7 @@ class TestAgainstWebGL {
             return result
         } finally {
             Session.root.end()
-            Driver.driver = null
+            closeDriver()
         }
     }
 
@@ -111,7 +111,7 @@ class TestAgainstWebGL {
             return canvasPixels(canvas)
         } finally {
             Session.root.end()
-            Driver.driver = null
+            closeDriver()
         }
     }
 

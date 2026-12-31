@@ -61,7 +61,7 @@ class TestFallbackWebGPU {
             assertTrue(Driver.instance is DriverWebGPU)
         } finally {
             Session.root.end()
-            Driver.driver = null
+            closeDriver()
         }
     }
 
@@ -83,7 +83,7 @@ class TestFallbackWebGPU {
         } finally {
             restoreAdapter(original)
             Session.root.end()
-            Driver.driver = null
+            closeDriver()
         }
     }
 }
