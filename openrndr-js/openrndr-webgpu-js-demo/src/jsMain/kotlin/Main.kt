@@ -26,6 +26,9 @@ import kotlin.math.sin
 private fun selectedProgramName(): String? =
     js("new URLSearchParams(window.location.search).get('program')") as? String
 
+private fun selectedTarget(): String? =
+    js("new URLSearchParams(window.location.search).get('target')") as? String
+
 private fun selectedDriver(): String? =
     js("new URLSearchParams(window.location.search).get('driver')") as? String
 
@@ -85,8 +88,11 @@ private fun ApplicationBuilder.benchDemo() {
         var since = now()
         var submits = 0L
         var draws = 0L
+        // `target=1` draws on a render target, which is then drawn on the canvas
+        val target = if (selectedTarget() == "1") renderTarget(width, height) { colorBuffer(); depthBuffer() } else null
         extend {
             val start = now()
+            target?.bind()
             drawer.clear(ColorRGBa.BLACK)
             drawer.stroke = null
             for (i in 0 until 1500) {
@@ -107,6 +113,10 @@ private fun ApplicationBuilder.benchDemo() {
             drawer.fill = ColorRGBa.YELLOW
             for (i in 0 until 20) {
                 drawer.text("line of text $i", 700.0, 40.0 + i * 18.0)
+            }
+            if (target != null) {
+                target.unbind()
+                drawer.image(target.colorBuffer(0))
             }
             drawTime += now() - start
             frames++

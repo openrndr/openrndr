@@ -100,8 +100,30 @@ class RenderTargetWebGPU(
         val fill: (ColorRGBa) -> Unit
     )
 
+    // made once for the attachments as they are: every draw asks for them
+    private var cachedTargets: List<Target>? = null
+    private var cachedFormats: List<GPUTextureFormat>? = null
+    private var cachedOpaque: List<Boolean>? = null
+
+    /** Called when the attachments changed. */
+    private fun attachmentsChanged() {
+        cachedTargets = null
+        cachedFormats = null
+        cachedOpaque = null
+    }
+
+    /** the formats of [targets] */
+    internal val targetFormats: List<GPUTextureFormat>
+        get() = cachedFormats ?: targets.map { it.format }.also { cachedFormats = it }
+
+    /** which of [targets] have no alpha */
+    internal val opaqueTargets: List<Boolean>
+        get() = cachedOpaque ?: targets.map { it.opaque }.also { cachedOpaque = it }
+
     internal val targets: List<Target>
-        get() = colorAttachments.map {
+        get() = cachedTargets ?: makeTargets().also { cachedTargets = it }
+
+    private fun makeTargets(): List<Target> = colorAttachments.map {
             when (it) {
                 is ColorBufferAttachment -> (it.colorBuffer as ColorBufferWebGPU).let { colorBuffer ->
                     Target(colorBuffer.textureFormat, { colorBuffer.levelView(it.level) }, colorBuffer.opaque) { color ->
@@ -157,6 +179,7 @@ class RenderTargetWebGPU(
         }
         // the recorded draws are for the attachments as they were
         driver.endPass()
+        attachmentsChanged()
         colorAttachments.add(ColorBufferAttachment(colorAttachments.size, name, colorBuffer, level, ownedByRenderTarget))
         blendModes.add(BlendMode.OVER)
     }
@@ -179,6 +202,7 @@ class RenderTargetWebGPU(
             "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${arrayTexture.width shr level} x ${arrayTexture.height shr level} (level $level)"
         }
         driver.endPass()
+        attachmentsChanged()
         colorAttachments.add(ArrayTextureAttachment(colorAttachments.size, name, arrayTexture, layer, level))
         blendModes.add(BlendMode.OVER)
     }
@@ -189,6 +213,7 @@ class RenderTargetWebGPU(
             "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${arrayCubemap.width shr level} (level $level)"
         }
         driver.endPass()
+        attachmentsChanged()
         colorAttachments.add(ArrayCubemapAttachment(colorAttachments.size, name, arrayCubemap, side, layer, level))
         blendModes.add(BlendMode.OVER)
     }
@@ -199,6 +224,7 @@ class RenderTargetWebGPU(
             "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${cubemap.width shr level} (level $level)"
         }
         driver.endPass()
+        attachmentsChanged()
         colorAttachments.add(CubemapAttachment(colorAttachments.size, name, cubemap, side, level))
         blendModes.add(BlendMode.OVER)
     }
@@ -208,6 +234,7 @@ class RenderTargetWebGPU(
             "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${volumeTexture.width shr level} x ${volumeTexture.height shr level} (level $level)"
         }
         driver.endPass()
+        attachmentsChanged()
         colorAttachments.add(VolumeTextureAttachment(colorAttachments.size, name, volumeTexture, layer, level))
         blendModes.add(BlendMode.OVER)
     }
@@ -230,6 +257,7 @@ class RenderTargetWebGPU(
 
     override fun detachColorAttachments() {
         driver.endPass()
+        attachmentsChanged()
         colorAttachments.clear()
         blendModes.clear()
     }
@@ -249,6 +277,7 @@ class RenderTargetWebGPU(
         for (attachment in colorAttachments) {
             if (attachment is ColorBufferAttachment && attachment.ownedByRenderTarget) attachment.colorBuffer.destroy()
         }
+        attachmentsChanged()
         colorAttachments.clear()
         session?.untrack(this)
     }

@@ -59,6 +59,14 @@ private fun pinCssSize(canvas: HTMLCanvasElement): Unit = js(
     }"""
 )
 
+/** Calls [callback] when [canvas] enters or leaves the view, which is [margin] larger than what is seen. */
+@OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+private fun observeInView(canvas: HTMLCanvasElement, margin: String, callback: (Boolean) -> Unit): Unit = js(
+    """new IntersectionObserver((entries) => {
+        callback(entries[entries.length - 1].isIntersecting);
+    }, { rootMargin: margin }).observe(canvas)"""
+)
+
 @OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
 private fun hasWebGPU(): Boolean = js("!!(globalThis.navigator && globalThis.navigator.gpu)")
 
@@ -114,6 +122,9 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     /** the surface of the canvas of this application */
     val surface: SurfaceWebGPU? get() = canvasState?.surface
     private var drawRequested = true
+
+    /** is the canvas in view, or close to it? */
+    private var canvasInView = true
     private var referenceTime = 0.0
 
     private var input: CanvasInput? = null
@@ -261,6 +272,20 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         val size = windowSize
         program.width = size.x.toInt()
         program.height = size.y.toInt()
+        // the program is not drawn while its canvas is out of view, drawing starts a little before it enters; as
+        // with the application of WebGL
+        if (!configuration.drawOutOfView) {
+            observeInView(canvas, "200px") { inView ->
+                if (inView != canvasInView) {
+                    canvasInView = inView
+                    val event = WindowEvent(
+                        if (inView) WindowEventType.RESTORED else WindowEventType.MINIMIZED,
+                        windowPosition, windowSize, false
+                    )
+                    if (inView) program.window.restored.trigger(event) else program.window.minimized.trigger(event)
+                }
+            }
+        }
         // keyboard, mouse, touches, pens and pinches
         val input = CanvasInput(canvas, program)
         this.input = input
@@ -302,7 +327,9 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             // events and launched coroutines are processed every frame, also when the program is not drawn
             deliverEvents()
             program.dispatcher.execute()
-            if (presentationMode == PresentationMode.AUTOMATIC || drawRequested) {
+            // a requested frame is drawn once the canvas is in view
+            val inView = canvasInView || configuration.drawOutOfView
+            if (inView && (presentationMode == PresentationMode.AUTOMATIC || drawRequested)) {
                 drawRequested = false
                 val size = windowSize
                 program.width = size.x.toInt()

@@ -42,6 +42,42 @@ class TestApplicationsWebGPU {
     }
 
     @Test
+    fun drawsOnlyTheCanvasesThatAreInView() = runTest {
+        val frames = IntArray(3)
+        val minimized = IntArray(3)
+        // the second and third canvas are far below what is seen, the third one is drawn anyway
+        val applications = List(3) { index ->
+            val canvas = createCanvas("openrndr-canvas-$index")
+            if (index > 0) canvas.setAttribute("style", "position: absolute; top: 20000px; width: 100px; height: 60px")
+            val program = ProgramImplementation()
+            program.extend { frames[index]++ }
+            ApplicationWebGPU(program, Configuration().apply {
+                canvasId = "openrndr-canvas-$index"
+                drawOutOfView = index == 2
+            })
+        }
+        try {
+            for ((index, application) in applications.withIndex()) {
+                application.setup()
+                application.program.window.minimized.listen { minimized[index]++ }
+            }
+            // the browser says which canvases are in view a moment after it is asked
+            repeat(5) { nextFrame() }
+            applications.forEach { it.loop() }
+            val before = frames.copyOf()
+            repeat(5) { nextFrame() }
+            assertTrue(frames[0] > before[0], "the canvas in view is drawn")
+            assertEquals(before[1], frames[1], "the canvas out of view is not drawn")
+            assertTrue(frames[2] > before[2], "the canvas out of view that asks for it is drawn")
+            assertEquals(listOf(0, 1, 0), minimized.toList())
+            Session.root.end()
+        } finally {
+            applications.forEach { it.close() }
+            closeDriver()
+        }
+    }
+
+    @Test
     fun setsUpProgramsThatWaitNextToEachOther() = runTest {
         val gates = List(2) { CompletableDeferred<Unit>() }
         val reached = BooleanArray(2)

@@ -78,6 +78,9 @@ class CanvasWebGPU internal constructor(
     internal var depth: DepthBufferWebGPU? = null
     internal var samples: ColorBufferWebGPU? = null
 
+    /** the format of what is drawn on the canvas, as the list that pipelines are made for */
+    internal val formats = listOf(surface.srgbFormat)
+
     internal fun destroyBuffers() {
         depth?.destroy()
         depth = null
@@ -504,13 +507,15 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
 
     /** the formats of what the active render target draws on */
     private fun targetFormats(target: RenderTarget): List<GPUTextureFormat> = when (target) {
-        is RenderTargetWebGPU -> target.targets.map { it.format }
-        else -> listOf(surface.srgbFormat)
+        is RenderTargetWebGPU -> target.targetFormats
+        else -> canvas.formats
     }
 
+    private val canvasOpaque = listOf(false)
+
     private fun opaqueTargets(target: RenderTarget): List<Boolean> = when (target) {
-        is RenderTargetWebGPU -> target.targets.map { it.opaque }
-        else -> listOf(false)
+        is RenderTargetWebGPU -> target.opaqueTargets
+        else -> canvasOpaque
     }
 
     /** The render pass on the active render target, started when there is none. */
