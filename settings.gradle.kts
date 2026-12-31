@@ -50,6 +50,7 @@ include(
         "openrndr-js:openrndr-webgl",
         "openrndr-js:openrndr-webgl-js-demo",
         "openrndr-js:openrndr-webgl-wasmjs-demo",
+        "openrndr-js:openrndr-webgpu-js-demo",
         "openrndr-js:openrndr-image-driver-browser",
         "openrndr-js:openrndr-fontdriver-harfbuzzjs",
         "openrndr-js:openrndr-textshapingdriver-harfbuzzjs",
