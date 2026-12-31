@@ -285,22 +285,22 @@ class ColorBufferWebGPU(
         val levelHeight = maxOf(1, effectiveHeight shr fromLevel)
         val targetWidth = maxOf(1, target.effectiveWidth shr toLevel)
         val targetHeight = maxOf(1, target.effectiveHeight shr toLevel)
-        if (sampleCount == 1 && (target.textureFormat != textureFormat || targetWidth != levelWidth || targetHeight != levelHeight)) {
-            // another size or format: the whole level is drawn on the whole level of the target
+        val same = target.textureFormat == textureFormat && targetWidth == levelWidth && targetHeight == levelHeight
+        if (target.sampleCount > 1 || !same) {
+            // another size or format, or a target with samples: the level is drawn on the level of the target. What
+            // both have is copied without scaling, from the bottom-left corner, as the other drivers do
+            val w = minOf(levelWidth, targetWidth)
+            val h = minOf(levelHeight, targetHeight)
             copyPart(
-                target, fromLevel, toLevel, IntRectangle(0, 0, levelWidth, levelHeight),
-                IntRectangle(0, 0, targetWidth, targetHeight), filter
+                target, fromLevel, toLevel, IntRectangle(0, levelHeight - h, w, h),
+                IntRectangle(0, targetHeight - h, w, h), filter
             )
             return
-        }
-        require(target.textureFormat == textureFormat && targetWidth == levelWidth && targetHeight == levelHeight) {
-            "a multisampled color buffer is resolved to one of its size and format"
         }
         driver.submit()
         val encoder = driver.device.createCommandEncoder()
         if (sampleCount > 1) {
             // the samples are resolved at the end of a render pass that draws nothing
-            require(target.sampleCount == 1) { "a multisampled color buffer is copied to one that is not" }
             val targetView = target.levelView(toLevel)
             encoder.beginRenderPass(
                 RenderPassDescriptor(
@@ -326,7 +326,7 @@ class ColorBufferWebGPU(
         target as ColorBufferWebGPU
         val whole = IntRectangle(0, 0, maxOf(1, effectiveWidth shr fromLevel), maxOf(1, effectiveHeight shr fromLevel))
         val wholeTarget = IntRectangle(0, 0, maxOf(1, target.effectiveWidth shr toLevel), maxOf(1, target.effectiveHeight shr toLevel))
-        if (sourceRectangle == whole && targetRectangle == wholeTarget) {
+        if (sourceRectangle == whole && targetRectangle == wholeTarget && whole == wholeTarget) {
             copyTo(target, fromLevel, toLevel, filter)
         } else {
             copyPart(target, fromLevel, toLevel, sourceRectangle, targetRectangle, filter)
@@ -338,19 +338,30 @@ class ColorBufferWebGPU(
         target: ColorBufferWebGPU, fromLevel: Int, toLevel: Int, sourceRectangle: IntRectangle,
         targetRectangle: IntRectangle, filter: MagnifyingFilter
     ) {
-        require(sampleCount == 1 && target.sampleCount == 1) { "parts of multisampled color buffers can not be copied" }
+        if (sampleCount > 1) {
+            // the samples are resolved first, to a color buffer that is drawn from
+            val resolved = ColorBufferWebGPU(driver, width, height, contentScale, format, type, 1, null)
+            copyTo(resolved, 0, 0, MagnifyingFilter.NEAREST)
+            resolved.copyPart(target, 0, toLevel, sourceRectangle, targetRectangle, filter)
+            resolved.destroy()
+            return
+        }
         val levelWidth = maxOf(1, effectiveWidth shr fromLevel).toFloat()
         val levelHeight = maxOf(1, effectiveHeight shr fromLevel).toFloat()
         val sourceView = levelView(fromLevel)
         val targetView = target.levelView(toLevel)
+        // the rectangles have their origin in the top-left corner, the first row of a texture is its bottom row
+        val targetHeight = maxOf(1, target.effectiveHeight shr toLevel)
+        val sourceY = levelHeight - (sourceRectangle.y + sourceRectangle.height)
+        val targetY = targetHeight - (targetRectangle.y + targetRectangle.height)
         driver.copies.copy(
             sourceView, targetView, target.textureFormat,
             floatArrayOf(
-                sourceRectangle.x / levelWidth, sourceRectangle.y / levelHeight,
+                sourceRectangle.x / levelWidth, sourceY / levelHeight,
                 sourceRectangle.width / levelWidth, sourceRectangle.height / levelHeight
             ),
-            targetRectangle.x, targetRectangle.y, targetRectangle.width, targetRectangle.height,
-            filter == MagnifyingFilter.LINEAR
+            targetRectangle.x, targetY, targetRectangle.width, targetRectangle.height,
+            filter == MagnifyingFilter.LINEAR, target.sampleCount
         )
         sourceView.close()
         targetView.close()

@@ -357,22 +357,32 @@ class TestDrawerWebGPU {
             val w = listOf(255, 255, 255, 255)
             // to twice the size: every pixel becomes four
             val twice = colorBuffer(4, 4)
-            quadrants().copyTo(twice, filter = MagnifyingFilter.NEAREST)
+            quadrants().copyTo(
+                twice, sourceRectangle = IntRectangle(0, 0, 2, 2), targetRectangle = IntRectangle(0, 0, 4, 4),
+                filter = MagnifyingFilter.NEAREST
+            )
             assertEquals(listOf(r, r, g, g), listOf(twice.pixel(0, 0), twice.pixel(1, 1), twice.pixel(2, 0), twice.pixel(3, 1)))
             assertEquals(listOf(b, w), listOf(twice.pixel(1, 2), twice.pixel(3, 3)))
             // to another format
             val floats = colorBuffer(2, 2, type = ColorType.UINT8)
             quadrants().copyTo(floats)
             assertEquals(listOf(g, b), listOf(floats.pixel(1, 0), floats.pixel(0, 1)))
-            // a part: the green pixel, on the lower right quarter of a blue target
+            // a part: the pixel on the right of the top row, which is white, on the lower right quarter of a blue
+            // target. The rectangles have their origin in the top-left corner, the pixels are read bottom row first
             val target = colorBuffer(4, 4)
             target.fill(blue)
             quadrants().copyTo(
                 target, sourceRectangle = IntRectangle(1, 0, 1, 1), targetRectangle = IntRectangle(2, 2, 2, 2),
                 filter = MagnifyingFilter.NEAREST
             )
-            assertEquals(listOf(b, b, b), listOf(target.pixel(0, 0), target.pixel(1, 2), target.pixel(2, 1)))
-            assertEquals(listOf(g, g), listOf(target.pixel(2, 2), target.pixel(3, 3)))
+            assertEquals(listOf(b, b, b, b), listOf(target.pixel(0, 0), target.pixel(1, 2), target.pixel(2, 2), target.pixel(3, 3)))
+            assertEquals(listOf(w, w), listOf(target.pixel(2, 0), target.pixel(3, 1)))
+            // without rectangles nothing is scaled: what both have is copied, from the bottom-left corner
+            val larger = colorBuffer(4, 4)
+            larger.fill(blue)
+            quadrants().copyTo(larger)
+            assertEquals(listOf(r, g, b, w), listOf(larger.pixel(0, 0), larger.pixel(1, 0), larger.pixel(0, 1), larger.pixel(1, 1)))
+            assertEquals(listOf(b, b), listOf(larger.pixel(2, 0), larger.pixel(0, 2)))
         }) { }
     }
 

@@ -40,6 +40,8 @@ session storage of the page, so a page that is loaded again starts faster.
   `UINT8`, `FLOAT16` or `FLOAT32` color buffers, and are declared `readonly` or `writeonly` in the shader: WebGPU
   reads and writes one image only for a few formats with one channel.
 - The canvas always has 4 samples per pixel, as the canvas of the WebGL application has by the browser.
+- `ColorBuffer.copyTo` copies from and to multisampled color buffers by drawing, except for the copy that resolves one
+  to a color buffer of its size and format.
 - A uniform starts at zero. An initial value in its declaration, as `uniform float gain = 1.0;`, is left out with a
   warning.
 - A color attachment that the fragment shader has no output for is left as it is.

@@ -8,6 +8,7 @@ import org.graphiks.webgpu.GPURenderPipeline
 import org.graphiks.webgpu.GPUStoreOp
 import org.graphiks.webgpu.GPUTexture
 import org.graphiks.webgpu.GPUTextureFormat
+import org.graphiks.webgpu.descriptors.MultisampleState
 import org.graphiks.webgpu.GPUTextureView
 import org.graphiks.webgpu.GPUTextureViewDimension
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
@@ -150,22 +151,24 @@ internal class CopiesWebGPU(private val driver: DriverWebGPU) {
     private val linear by lazy {
         device.createSampler(SamplerDescriptor(magFilter = GPUFilterMode.Linear, minFilter = GPUFilterMode.Linear))
     }
-    private val pipelines = mutableMapOf<GPUTextureFormat, GPURenderPipeline>()
+    private val pipelines = mutableMapOf<Pair<GPUTextureFormat, Int>, GPURenderPipeline>()
 
     /**
      * @param part where the part of the source starts and its size, as fractions of the source
      * @param x the left of the part of the target that is written, in pixels, with [y], [width] and [height]
+     * @param samples the number of samples of the target, the source has one
      */
     fun copy(
         source: GPUTextureView, target: GPUTextureView, targetFormat: GPUTextureFormat, part: FloatArray,
-        x: Int, y: Int, width: Int, height: Int, filter: Boolean
+        x: Int, y: Int, width: Int, height: Int, filter: Boolean, samples: Int = 1
     ) {
         driver.submit()
-        val pipeline = pipelines.getOrPut(targetFormat) {
+        val pipeline = pipelines.getOrPut(targetFormat to samples) {
             device.createRenderPipeline(
                 RenderPipelineDescriptor(
                     vertex = VertexState(module, entryPoint = "vertexMain"),
                     fragment = FragmentState(listOf(ColorTargetState(targetFormat)), module, "fragmentMain"),
+                    multisample = MultisampleState(count = samples.toUInt()),
                     label = "copies"
                 )
             )
