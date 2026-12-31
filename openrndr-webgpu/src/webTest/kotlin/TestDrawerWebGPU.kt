@@ -7,6 +7,7 @@ import org.openrndr.draw.Drawer
 import org.openrndr.draw.Session
 import org.openrndr.draw.shadeStyle
 import org.openrndr.internal.Driver
+import org.openrndr.math.Vector2
 import org.openrndr.shape.Rectangle
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.DriverWebGPU
@@ -134,6 +135,25 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(clear, color(50, 50))
         assertColor(green, color(150, 50))
+    }
+
+    @Test
+    fun drawsWithArrayParameters() = frame({
+        clear(clear)
+        stroke = null
+        fill = red
+        shadeStyle = shadeStyle {
+            fragmentTransform = """
+                float sum = 0.0;
+                for (int i = 0; i < 5; ++i) { sum += p_weights[i]; }
+                x_fill.rgb = vec3(p_weights[1], sum, p_offsets[2].y);
+            """.trimIndent()
+            parameter("weights", doubleArrayOf(0.25, 0.0, 0.25, 0.25, 0.25))
+            parameter("offsets", arrayOf(Vector2(0.0, 0.0), Vector2(0.0, 0.0), Vector2(0.0, 1.0)))
+        }
+        rectangle(Rectangle(0.0, 0.0, 200.0, 100.0))
+    }) { color ->
+        assertColor(ColorRGBa(0.0, 1.0, 1.0, 1.0), color(100, 50))
     }
 
     @Test

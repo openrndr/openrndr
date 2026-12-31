@@ -11,7 +11,7 @@ enum class ShaderStageWebGPU(val stageName: String, val glslangStage: Int) {
     FRAGMENT("fragment", 4)
 }
 
-/** A uniform of a plain type, a member of the uniform block of its stage. */
+/** A uniform of a plain type, a member of the uniform block of its stage, or of its block of arrays. */
 class GlslUniform(val type: String, val name: String, val arraySize: Int?)
 
 /** A sampler uniform, split into a texture and a sampler. */
@@ -24,12 +24,15 @@ class GlslAttribute(val type: String, val name: String, val location: Int)
  * GLSL as the translator to WGSL accepts it, and what the rewriting found.
  *
  * @property blockBinding the binding of the uniform block that holds [uniforms], when there are any
+ * @property arraysBinding the binding of the storage block that holds [arrays], when there are any
  * @property attributes the inputs of a vertex shader, the outputs of a fragment shader
  */
 class RewrittenGlsl(
     val source: String,
     val blockBinding: Int?,
     val uniforms: List<GlslUniform>,
+    val arraysBinding: Int?,
+    val arrays: List<GlslUniform>,
     val textures: List<GlslTexture>,
     val attributes: List<GlslAttribute>
 )
@@ -41,6 +44,8 @@ class RewrittenGlsl(
  * stages, and it wants a binding or location on everything. The shaders of openrndr leave all of that to the
  * compiler, so:
  * - the uniforms of plain types are gathered in one uniform block
+ * - the uniforms that are arrays are gathered in a read-only storage block: the elements of an array in a uniform
+ *   block are 16 bytes apart, which WGSL only has for arrays of vec4 and larger
  * - a sampler uniform becomes a texture and a sampler, with a define of its name that joins them where it is used
  * - inputs and outputs get locations, the same ones in both stages for what goes from one to the other
  * - a matrix that goes from the vertex to the fragment stage is passed as its columns
@@ -87,13 +92,15 @@ class GlslRewriter {
 
     private fun rewrite(source: String, stage: ShaderStageWebGPU, firstBinding: Int): RewrittenGlsl {
         val uniforms = mutableListOf<GlslUniform>()
+        val arrays = mutableListOf<GlslUniform>()
         val textures = mutableListOf<GlslTexture>()
         val attributes = mutableListOf<GlslAttribute>()
         val out = mutableListOf<String>()
         /** the matrices the vertex stage passes on, with their number of columns */
         val splits = mutableListOf<Pair<String, Int>>()
         val blockBinding = firstBinding
-        var binding = firstBinding + 1
+        val arraysBinding = firstBinding + 1
+        var binding = firstBinding + 2
         var blockLine = -1
         var depth = 0
         var location = 0
@@ -118,7 +125,13 @@ class GlslRewriter {
                         out.add("")
                     }
                     val array = typeArray.ifEmpty { nameArray }
-                    uniforms.add(GlslUniform(type, name, array.trim('[', ']', ' ').toIntOrNull()))
+                    if (array.isEmpty()) {
+                        uniforms.add(GlslUniform(type, name, null))
+                    } else {
+                        val size = array.trim('[', ']', ' ').toIntOrNull()
+                            ?: error("the size of the array uniform $name has to be a number")
+                        arrays.add(GlslUniform(type, name, size))
+                    }
                 }
                 continue
             }
@@ -161,11 +174,20 @@ class GlslRewriter {
 
         if (blockLine >= 0) {
             out[blockLine] = buildString {
-                appendLine("layout(set = 0, binding = $blockBinding) uniform OrUniforms_${stage.stageName} {")
-                for (uniform in uniforms) {
-                    appendLine("    ${uniform.type} ${uniform.name}${uniform.arraySize?.let { "[$it]" } ?: ""};")
+                if (uniforms.isNotEmpty()) {
+                    appendLine("layout(set = 0, binding = $blockBinding) uniform OrUniforms_${stage.stageName} {")
+                    for (uniform in uniforms) {
+                        appendLine("    ${uniform.type} ${uniform.name};")
+                    }
+                    appendLine("};")
                 }
-                append("};")
+                if (arrays.isNotEmpty()) {
+                    appendLine("layout(std430, set = 0, binding = $arraysBinding) readonly buffer OrArrays_${stage.stageName} {")
+                    for (uniform in arrays) {
+                        appendLine("    ${uniform.type} ${uniform.name}[${uniform.arraySize}];")
+                    }
+                    appendLine("};")
+                }
             }
         }
         var text = out.joinToString("\n")
@@ -182,7 +204,10 @@ class GlslRewriter {
         // the names of Vulkan, where these are unsigned
         text = text.replace(instanceId, "int(gl_InstanceIndex)").replace(vertexId, "int(gl_VertexIndex)")
             .replace("main(void)", "main()")
-        return RewrittenGlsl(text, blockBinding.takeIf { blockLine >= 0 }, uniforms, textures, attributes)
+        return RewrittenGlsl(
+            text, blockBinding.takeIf { uniforms.isNotEmpty() }, uniforms,
+            arraysBinding.takeIf { arrays.isNotEmpty() }, arrays, textures, attributes
+        )
     }
 
     private companion object {
@@ -208,16 +233,21 @@ class GlslRewriter {
 }
 
 /**
- * Where the members of a uniform block are, by the std140 rules that the translated shaders use.
+ * Where the members of a block are: by the std140 rules for a uniform block, by the std430 rules for a storage block,
+ * which are the rules the translated shaders use.
  *
  * @property size the size of the block in bytes
  */
-class UniformBlockLayoutWebGPU(uniforms: List<GlslUniform>) {
+class UniformBlockLayoutWebGPU(uniforms: List<GlslUniform>, std430: Boolean = false) {
     val offsets: Map<String, Int>
+
+    /** the distance in bytes between the elements of the uniforms that are arrays */
+    val strides: Map<String, Int>
     val size: Int
 
     init {
         val offsets = mutableMapOf<String, Int>()
+        val strides = mutableMapOf<String, Int>()
         var offset = 0
         for (uniform in uniforms) {
             var (alignment, size) = when (uniform.type) {
@@ -225,21 +255,24 @@ class UniformBlockLayoutWebGPU(uniforms: List<GlslUniform>) {
                 "vec2", "ivec2" -> 8 to 8
                 "vec3", "ivec3" -> 16 to 12
                 "vec4", "ivec4" -> 16 to 16
-                "mat2" -> 16 to 32
+                "mat2" -> if (std430) 8 to 16 else 16 to 32
                 "mat3" -> 16 to 48
                 "mat4" -> 16 to 64
                 else -> error("no layout for a uniform of type ${uniform.type}")
             }
             if (uniform.arraySize != null) {
-                // the elements of an array are aligned as a vec4
-                alignment = 16
-                size = (size + 15) / 16 * 16 * uniform.arraySize
+                // in a uniform block the elements of an array are aligned as a vec4
+                if (!std430) alignment = 16
+                val stride = (size + alignment - 1) / alignment * alignment
+                strides[uniform.name] = stride
+                size = stride * uniform.arraySize
             }
             offset = (offset + alignment - 1) / alignment * alignment
             offsets[uniform.name] = offset
             offset += size
         }
         this.offsets = offsets
-        size = (offset + 15) / 16 * 16
+        this.strides = strides
+        size = maxOf(16, (offset + 15) / 16 * 16)
     }
 }

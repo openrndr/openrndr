@@ -5,6 +5,7 @@ package org.openrndr.webgpu
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBindGroup
 import org.graphiks.webgpu.GPUBuffer
+import org.graphiks.webgpu.GPUBufferBindingType
 import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUShaderStage
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
@@ -34,14 +35,17 @@ class ShaderWebGPU(
     override val session: Session?
 ) : Shader {
 
-    /** the uniform block of a stage and the values of its uniforms */
-    private class Block(val binding: Int, val stage: GPUShaderStage, uniforms: List<GlslUniform>) {
-        val layout = UniformBlockLayoutWebGPU(uniforms)
+    /** the uniform block of a stage, or its storage block of arrays, and the values of its uniforms */
+    private class Block(val binding: Int, val stage: GPUShaderStage, uniforms: List<GlslUniform>, val storage: Boolean) {
+        val layout = UniformBlockLayoutWebGPU(uniforms, storage)
         val data = ArrayBuffer.allocate(layout.size.toULong())
+        val slots = uniforms.map {
+            Slot(this, layout.offsets.getValue(it.name).toULong(), (layout.strides[it.name] ?: 0).toULong(), it)
+        }
     }
 
-    /** where a uniform is in the block of a stage */
-    private class Slot(val block: Block, val offset: ULong, val uniform: GlslUniform)
+    /** where a uniform is in a block, and how far the elements of an array are apart */
+    private class Slot(val block: Block, val offset: ULong, val stride: ULong, val uniform: GlslUniform)
 
     private val device = driver.device
     val vertex: RewrittenGlsl
@@ -53,13 +57,13 @@ class ShaderWebGPU(
         val (vertex, fragment) = GlslRewriter().rewriteProgram(vertexSource, fragmentSource)
         this.vertex = vertex
         this.fragment = fragment
-        blocks = listOfNotNull(
-            vertex.blockBinding?.let { Block(it, GPUShaderStage.Vertex, vertex.uniforms) },
-            fragment.blockBinding?.let { Block(it, GPUShaderStage.Fragment, fragment.uniforms) }
-        )
-        slots = blocks.zip(listOf(vertex, fragment).filter { it.blockBinding != null }).flatMap { (block, shader) ->
-            shader.uniforms.map { Slot(block, block.layout.offsets.getValue(it.name).toULong(), it) }
-        }.groupBy { it.uniform.name }
+        blocks = listOf(vertex to GPUShaderStage.Vertex, fragment to GPUShaderStage.Fragment).flatMap { (shader, stage) ->
+            listOfNotNull(
+                shader.blockBinding?.let { Block(it, stage, shader.uniforms, false) },
+                shader.arraysBinding?.let { Block(it, stage, shader.arrays, true) }
+            )
+        }
+        slots = blocks.flatMap { it.slots }.groupBy { it.uniform.name }
     }
 
     val vertexModule = device.createShaderModule(
@@ -76,7 +80,8 @@ class ShaderWebGPU(
 
     private val bindGroupLayout = device.createBindGroupLayout(
         BindGroupLayoutDescriptor(blocks.map {
-            BindGroupLayoutEntry(it.binding.toUInt(), it.stage, buffer = BufferBindingLayout())
+            val type = if (it.storage) GPUBufferBindingType.ReadOnlyStorage else GPUBufferBindingType.Uniform
+            BindGroupLayoutEntry(it.binding.toUInt(), it.stage, buffer = BufferBindingLayout(type))
         })
     )
     val pipelineLayout = device.createPipelineLayout(PipelineLayoutDescriptor(listOf(bindGroupLayout)))
@@ -89,7 +94,10 @@ class ShaderWebGPU(
     fun createBindGroup(): Pair<GPUBindGroup, List<GPUBuffer>> {
         val buffers = blocks.map { block ->
             device.createBuffer(
-                BufferDescriptor(block.layout.size.toULong(), GPUBufferUsage.Uniform or GPUBufferUsage.CopyDst)
+                BufferDescriptor(
+                    block.layout.size.toULong(),
+                    (if (block.storage) GPUBufferUsage.Storage else GPUBufferUsage.Uniform) or GPUBufferUsage.CopyDst
+                )
             ).also { device.queue.writeBuffer(it, 0uL, block.data) }
         }
         val bindGroup = device.createBindGroup(
@@ -131,25 +139,45 @@ class ShaderWebGPU(
         }
     }
 
-    private fun array(name: String) {
-        if (name in slots) unsupported("the array uniform $name")
+    /** Writes the elements of an array uniform, [floats] gives the floats of an element. */
+    private fun floatArray(name: String, count: Int, floats: (Int) -> FloatArray) {
+        slots[name]?.forEach { slot ->
+            for (i in 0 until minOf(count, slot.uniform.arraySize ?: 0)) {
+                val values = floats(i)
+                for (j in values.indices) {
+                    slot.block.data.setFloat(slot.offset + i.toULong() * slot.stride + (j * 4).toULong(), values[j])
+                }
+            }
+        }
     }
 
-    override fun uniform(name: String, value: Matrix33) = floats(
-        name,
+    private fun intArray(name: String, count: Int, ints: (Int) -> IntArray) {
+        slots[name]?.forEach { slot ->
+            for (i in 0 until minOf(count, slot.uniform.arraySize ?: 0)) {
+                val values = ints(i)
+                for (j in values.indices) {
+                    slot.block.data.setInt(slot.offset + i.toULong() * slot.stride + (j * 4).toULong(), values[j])
+                }
+            }
+        }
+    }
+
+    private fun Matrix33.floats() = floatArrayOf(
         // the columns of a mat3 are aligned as a vec4
-        value.c0r0.toFloat(), value.c0r1.toFloat(), value.c0r2.toFloat(), 0f,
-        value.c1r0.toFloat(), value.c1r1.toFloat(), value.c1r2.toFloat(), 0f,
-        value.c2r0.toFloat(), value.c2r1.toFloat(), value.c2r2.toFloat(), 0f
+        c0r0.toFloat(), c0r1.toFloat(), c0r2.toFloat(), 0f,
+        c1r0.toFloat(), c1r1.toFloat(), c1r2.toFloat(), 0f,
+        c2r0.toFloat(), c2r1.toFloat(), c2r2.toFloat(), 0f
     )
 
-    override fun uniform(name: String, value: Matrix44) = floats(
-        name,
-        value.c0r0.toFloat(), value.c0r1.toFloat(), value.c0r2.toFloat(), value.c0r3.toFloat(),
-        value.c1r0.toFloat(), value.c1r1.toFloat(), value.c1r2.toFloat(), value.c1r3.toFloat(),
-        value.c2r0.toFloat(), value.c2r1.toFloat(), value.c2r2.toFloat(), value.c2r3.toFloat(),
-        value.c3r0.toFloat(), value.c3r1.toFloat(), value.c3r2.toFloat(), value.c3r3.toFloat()
+    private fun Matrix44.floats() = floatArrayOf(
+        c0r0.toFloat(), c0r1.toFloat(), c0r2.toFloat(), c0r3.toFloat(),
+        c1r0.toFloat(), c1r1.toFloat(), c1r2.toFloat(), c1r3.toFloat(),
+        c2r0.toFloat(), c2r1.toFloat(), c2r2.toFloat(), c2r3.toFloat(),
+        c3r0.toFloat(), c3r1.toFloat(), c3r2.toFloat(), c3r3.toFloat()
     )
+
+    override fun uniform(name: String, value: Matrix33) = floats(name, *value.floats())
+    override fun uniform(name: String, value: Matrix44) = floats(name, *value.floats())
 
     // shaders work with linear colors, as on the other drivers
     override fun uniform(name: String, value: ColorRGBa) = value.toLinear().let {
@@ -183,18 +211,42 @@ class ShaderWebGPU(
     override fun uniform(name: String, value: Int) = ints(name, value)
     override fun uniform(name: String, value: Boolean) = ints(name, value.int())
 
-    override fun uniform(name: String, value: Array<Matrix33>) = array(name)
-    override fun uniform(name: String, value: Array<Matrix44>) = array(name)
-    override fun uniform(name: String, value: Array<Vector4>) = array(name)
-    override fun uniform(name: String, value: Array<Vector3>) = array(name)
-    override fun uniform(name: String, value: Array<Vector2>) = array(name)
-    override fun uniform(name: String, value: Array<IntVector4>) = array(name)
-    override fun uniform(name: String, value: Array<IntVector3>) = array(name)
-    override fun uniform(name: String, value: Array<IntVector2>) = array(name)
-    override fun uniform(name: String, value: Array<ColorRGBa>) = array(name)
-    override fun uniform(name: String, value: Array<Double>) = array(name)
-    override fun uniform(name: String, value: FloatArray) = array(name)
-    override fun uniform(name: String, value: IntArray) = array(name)
+    override fun uniform(name: String, value: Array<Matrix33>) = floatArray(name, value.size) { value[it].floats() }
+    override fun uniform(name: String, value: Array<Matrix44>) = floatArray(name, value.size) { value[it].floats() }
+
+    override fun uniform(name: String, value: Array<Vector4>) = floatArray(name, value.size) {
+        value[it].let { v -> floatArrayOf(v.x.toFloat(), v.y.toFloat(), v.z.toFloat(), v.w.toFloat()) }
+    }
+
+    override fun uniform(name: String, value: Array<Vector3>) = floatArray(name, value.size) {
+        value[it].let { v -> floatArrayOf(v.x.toFloat(), v.y.toFloat(), v.z.toFloat()) }
+    }
+
+    override fun uniform(name: String, value: Array<Vector2>) = floatArray(name, value.size) {
+        value[it].let { v -> floatArrayOf(v.x.toFloat(), v.y.toFloat()) }
+    }
+
+    override fun uniform(name: String, value: Array<IntVector4>) = intArray(name, value.size) {
+        value[it].let { v -> intArrayOf(v.x, v.y, v.z, v.w) }
+    }
+
+    override fun uniform(name: String, value: Array<IntVector3>) = intArray(name, value.size) {
+        value[it].let { v -> intArrayOf(v.x, v.y, v.z) }
+    }
+
+    override fun uniform(name: String, value: Array<IntVector2>) = intArray(name, value.size) {
+        value[it].let { v -> intArrayOf(v.x, v.y) }
+    }
+
+    override fun uniform(name: String, value: Array<ColorRGBa>) = floatArray(name, value.size) {
+        value[it].toLinear().let { c -> floatArrayOf(c.r.toFloat(), c.g.toFloat(), c.b.toFloat(), c.alpha.toFloat()) }
+    }
+
+    override fun uniform(name: String, value: Array<Double>) =
+        floatArray(name, value.size) { floatArrayOf(value[it].toFloat()) }
+
+    override fun uniform(name: String, value: FloatArray) = floatArray(name, value.size) { floatArrayOf(value[it]) }
+    override fun uniform(name: String, value: IntArray) = intArray(name, value.size) { intArrayOf(value[it]) }
 
     override fun buffer(name: String, indexBuffer: IndexBuffer) = unsupported("buffers in shaders")
     override fun buffer(name: String, vertexBuffer: VertexBuffer) = unsupported("buffers in shaders")
