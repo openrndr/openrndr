@@ -34,6 +34,7 @@ class ComputeShaderWebGPU private constructor(
 
     // the passes of an encoder are executed in order, there is nothing to wait for
     override fun execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>) {
+        flushStorageBuffers()
         val (bindGroup, offsets) = bindGroup()
         val pass = driver.computePass()
         pass.setPipeline(pipeline)

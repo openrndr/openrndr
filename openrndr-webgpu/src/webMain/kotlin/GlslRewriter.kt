@@ -1,5 +1,9 @@
 package org.openrndr.webgpu
 
+import io.github.oshai.kotlinlogging.KotlinLogging
+
+private val logger = KotlinLogging.logger { }
+
 /**
  * The stage of a shader.
  *
@@ -123,6 +127,28 @@ class GlslRewriter {
         return rewrite(joined, ShaderStageWebGPU.COMPUTE, firstBinding)
     }
 
+    /** the uniforms of which an initial value was left out, to say so once */
+    private val initialValueWarnings = mutableSetOf<String>()
+
+    /** The parts of [text] between the commas that are not inside parentheses or brackets. */
+    private fun splitAtTopLevel(text: String): List<String> {
+        val parts = mutableListOf<String>()
+        var depth = 0
+        var start = 0
+        for ((index, c) in text.withIndex()) {
+            when (c) {
+                '(', '[', '{' -> depth++
+                ')', ']', '}' -> depth--
+                ',' -> if (depth == 0) {
+                    parts.add(text.substring(start, index))
+                    start = index + 1
+                }
+            }
+        }
+        parts.add(text.substring(start))
+        return parts
+    }
+
     /** a line of a shader, and whether the preprocessor keeps it */
     private class Line(val text: String, val active: Boolean)
 
@@ -222,8 +248,11 @@ class GlslRewriter {
             val flat = if (Regex("""\bflat\b""").containsMatchIn(qualifiers)) "flat " else ""
             val other = qualifiers.split(Regex("""\s+""")).filter { it.isNotEmpty() && it != "flat" }.joinToString(" ")
             // one line for every name that is declared, without its initial value
-            declarators.split(',').forEachIndexed { index, declarator ->
+            splitAtTopLevel(declarators).forEachIndexed { index, declarator ->
                 val name = declarator.substringBefore('=').trim()
+                if (kind == "uniform" && '=' in declarator && initialValueWarnings.add(name)) {
+                    logger.warn { "the initial value of the uniform $name is left out, uniforms start at zero with WebGPU" }
+                }
                 val bare = name.substringBefore('[').trim()
                 if (kind != "uniform") {
                     location?.let { declaredLocations[bare] = it + index }
@@ -243,7 +272,9 @@ class GlslRewriter {
         val source = when (stage) {
             // the size of a point is always one pixel in WebGPU
             ShaderStageWebGPU.VERTEX -> originalSource.replace(pointSize, "or_pointSize")
+            // WGSL has no position of a sample, the positions of the 4 samples of WebGPU are fixed
             ShaderStageWebGPU.FRAGMENT -> originalSource.replace(fragCoord, "or_fragCoord()")
+                .replace(samplePosition, "or_samplePositions[gl_SampleID]")
             ShaderStageWebGPU.COMPUTE -> originalSource
         }
         val uniforms = mutableListOf<GlslUniform>()
@@ -398,6 +429,9 @@ class GlslRewriter {
                 if (stage == ShaderStageWebGPU.VERTEX) {
                     appendLine("float or_pointSize;")
                 }
+                if (stage == ShaderStageWebGPU.FRAGMENT && samplePosition.containsMatchIn(originalSource)) {
+                    appendLine("const vec2 or_samplePositions[4] = vec2[4](vec2(0.375, 0.125), vec2(0.875, 0.375), vec2(0.125, 0.625), vec2(0.625, 0.875));")
+                }
                 if (readsFragment) {
                     // the y of a fragment goes up from the bottom row in OpenGL and down from the top row in WebGPU
                     appendLine("vec4 or_fragCoord() {")
@@ -467,6 +501,7 @@ class GlslRewriter {
         private val locationInLayout = Regex("""location\s*=\s*(\d+)""")
         private val storageBlockSpanningLines =
             Regex("""layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+\w+\s*\{[^}]*\}\s*\w*\s*;""")
+        private val samplePosition = Regex("""\bgl_SamplePosition\b""")
         private val fragCoord = Regex("""\bgl_FragCoord\b""")
         private val pointSize = Regex("""\bgl_PointSize\b""")
         private val mainFunction = Regex("""\bvoid\s+main\s*\(\s*(void)?\s*\)""")
@@ -512,9 +547,9 @@ class UniformBlockLayoutWebGPU(uniforms: List<GlslUniform>, std430: Boolean = fa
         for (uniform in uniforms) {
             var (alignment, size) = when (uniform.type) {
                 "float", "int", "uint", "bool" -> 4 to 4
-                "vec2", "ivec2" -> 8 to 8
-                "vec3", "ivec3" -> 16 to 12
-                "vec4", "ivec4" -> 16 to 16
+                "vec2", "ivec2", "uvec2", "bvec2" -> 8 to 8
+                "vec3", "ivec3", "uvec3", "bvec3" -> 16 to 12
+                "vec4", "ivec4", "uvec4", "bvec4" -> 16 to 16
                 "mat2" -> if (std430) 8 to 16 else 16 to 32
                 "mat3" -> 16 to 48
                 "mat4" -> 16 to 64

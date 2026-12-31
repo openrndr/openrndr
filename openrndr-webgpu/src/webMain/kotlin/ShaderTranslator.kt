@@ -97,7 +97,7 @@ class ShaderTranslatorGlslangNaga private constructor(private val translators: T
     private fun cacheKey(glsl: String, stage: ShaderStageWebGPU): String {
         var hash = 2166136261u
         for (c in glsl) hash = (hash xor c.code.toUInt()) * 16777619u
-        return "openrndr-wgsl-1:${stage.stageName}:${glsl.length}:${glsl.hashCode()}:$hash"
+        return "openrndr-wgsl-2:${stage.stageName}:${glsl.length}:${glsl.hashCode()}:$hash"
     }
 
     override fun translate(glsl: String, stage: ShaderStageWebGPU): String {
@@ -110,7 +110,11 @@ class ShaderTranslatorGlslangNaga private constructor(private val translators: T
             return it
         }
         return try {
-            translateGlsl(translators, glsl, stage.glslangStage).toString().also { sessionSet(key, it) }
+            val wgsl = translateGlsl(translators, glsl, stage.glslangStage).toString()
+            // GLSL has derivatives, and the texture lookups that use them, in branches that not all fragments take.
+            // WGSL rejects them there unless it is told not to.
+            val relaxed = if (stage == ShaderStageWebGPU.FRAGMENT) "diagnostic(off, derivative_uniformity);\n$wgsl" else wgsl
+            relaxed.also { sessionSet(key, it) }
         } catch (e: Throwable) {
             error("the ${stage.stageName} shader does not translate to WGSL: ${e.message}")
         } finally {

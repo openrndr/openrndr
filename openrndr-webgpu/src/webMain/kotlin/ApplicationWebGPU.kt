@@ -32,6 +32,25 @@ import kotlin.math.min
 
 private val logger = KotlinLogging.logger { }
 
+/**
+ * Gives [canvas] the size in CSS that it has now, in each direction in which its size on the page follows the number of
+ * its pixels: that is found by changing the number, once.
+ */
+@OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+private fun pinCssSize(canvas: HTMLCanvasElement): Unit = js(
+    """{
+        var width = canvas.clientWidth, height = canvas.clientHeight;
+        var pixelsWide = canvas.width, pixelsHigh = canvas.height;
+        canvas.width = pixelsWide + 16;
+        canvas.height = pixelsHigh + 16;
+        var followsWidth = canvas.clientWidth !== width, followsHeight = canvas.clientHeight !== height;
+        canvas.width = pixelsWide;
+        canvas.height = pixelsHigh;
+        if (followsWidth) canvas.style.width = width + 'px';
+        if (followsHeight) canvas.style.height = height + 'px';
+    }"""
+)
+
 @OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
 private fun hasWebGPU(): Boolean = js("!!(globalThis.navigator && globalThis.navigator.gpu)")
 
@@ -97,6 +116,8 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         val canvas = document.getElementById(ElementId(configuration.canvasId)) as? HTMLCanvasElement
             ?: error("failed to get canvas #${configuration.canvasId}")
         this.canvas = canvas
+        // a canvas without a size in CSS takes the size of its pixels, and would grow with every change of them
+        pinCssSize(canvas)
         resizeCanvas()
 
         val setupStart = performance.now().toKotlinDouble()

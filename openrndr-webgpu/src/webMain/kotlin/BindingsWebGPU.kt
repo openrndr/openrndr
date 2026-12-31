@@ -12,6 +12,7 @@ import org.graphiks.webgpu.GPUBufferBindingType
 import org.graphiks.webgpu.GPUShaderStage
 import org.graphiks.webgpu.GPUStorageTextureAccess
 import org.graphiks.webgpu.GPUTextureFormat
+import org.graphiks.webgpu.GPUTextureSampleType
 import org.graphiks.webgpu.GPUTextureView
 import org.graphiks.webgpu.GPUTextureViewDimension
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
@@ -122,13 +123,22 @@ abstract class BindingsWebGPU internal constructor(
             listOf(
                 BindGroupLayoutEntry(
                     texture.textureBinding.toUInt(), stage,
-                    texture = TextureBindingLayout(viewDimension = viewDimension(texture.type))
+                    texture = TextureBindingLayout(sampleType(texture.type), viewDimension(texture.type))
                 ),
                 BindGroupLayoutEntry(texture.samplerBinding.toUInt(), stage, sampler = SamplerBindingLayout())
             )
         })
     )
     val pipelineLayout = device.createPipelineLayout(PipelineLayoutDescriptor(listOf(bindGroupLayout)))
+
+    /**
+     * Submits what is recorded when a storage buffer that is bound is a view of a vertex buffer of which vertices are
+     * only in the vertex stream of the driver yet: the shader reads and writes the buffer itself. Called before a draw
+     * or a dispatch is recorded.
+     */
+    internal fun flushStorageBuffers() {
+        if (storageBuffers.values.any { it.owner?.hasPending == true }) driver.submit()
+    }
 
     /** what a bind group is made for: a buffer of the uniform stream and the textures that are sampled */
     private data class BindGroupKey(
@@ -138,8 +148,14 @@ abstract class BindingsWebGPU internal constructor(
         val images: List<Pair<ColorBufferWebGPU, Int>>
     )
 
+    private fun sampleType(samplerType: String) = when {
+        samplerType.startsWith("usampler") -> GPUTextureSampleType.Uint
+        samplerType.startsWith("isampler") -> GPUTextureSampleType.Sint
+        else -> GPUTextureSampleType.Float
+    }
+
     private fun viewDimension(samplerType: String) = when (samplerType) {
-        "sampler2D" -> GPUTextureViewDimension.TwoD
+        "sampler2D", "isampler2D", "usampler2D" -> GPUTextureViewDimension.TwoD
         "samplerCube" -> GPUTextureViewDimension.Cube
         "sampler2DArray" -> GPUTextureViewDimension.TwoDArray
         else -> unsupported("$samplerType uniforms")

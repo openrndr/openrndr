@@ -31,7 +31,8 @@ class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val p
     override fun bind() = driver.bind(this)
     override fun unbind() = driver.unbind(this)
 
-    override fun clearColor(index: Int, color: ColorRGBa) = driver.clear(color)
+    // the color of the canvas only, whatever is bound
+    override fun clearColor(index: Int, color: ColorRGBa) = driver.clearColor(this, color)
     override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth, stencil)
 
     private fun attachments(): Nothing = unsupported("attachments of the canvas")

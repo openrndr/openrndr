@@ -148,7 +148,13 @@ class VertexBufferWebGPU(
      */
     override fun shaderStorageBufferView(): ShaderStorageBuffer = view ?: ShaderStorageBufferWebGPU(
         driver, vertexFormat.shaderStorageFormat(vertexCount), session, buffer
-    ).also { view = it }
+    ).also {
+        it.owner = this
+        view = it
+    }
+
+    /** is a part of the vertices only in the vertex stream of the driver yet? */
+    internal val hasPending: Boolean get() = pendingData != null
 
     override fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) =
         unsupported("copying vertex buffers")

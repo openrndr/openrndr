@@ -34,8 +34,14 @@ class ShaderStorageBufferWebGPU internal constructor(
 ) : ShaderStorageBuffer {
     constructor(driver: DriverWebGPU, format: ShaderStorageFormat, session: Session?) : this(driver, format, session, null)
 
-    /** the size of the buffer in bytes, a multiple of 4 */
-    val size = maxOf(4, (format.size + 3) / 4 * 4)
+    /**
+     * the size of the buffer in bytes, a multiple of 4: that of the std430 layout that shaders see it in, in which
+     * the elements of an array of vec3 are 16 bytes apart, where the size of the format has 12
+     */
+    val size = maxOf(4, (maxOf(format.size, std430Size(format)) + 3) / 4 * 4)
+
+    /** the vertex buffer this is a view of */
+    internal var owner: VertexBufferWebGPU? = null
 
     val buffer: GPUBuffer = viewOf ?: driver.device.createBuffer(
         BufferDescriptor(
@@ -108,10 +114,10 @@ class ShaderStorageBufferWebGPU internal constructor(
         val writer = shadow.writer()
         writer.rewind()
         writer.putter()
-        require(writer.position == format.size) {
-            "incomplete members written (position: ${writer.position}, size: ${format.size}), likely violating the shader storage format $format"
+        require(writer.position == size) {
+            "incomplete members written (position: ${writer.position}, size: $size), likely violating the shader storage format $format"
         }
-        shadow.upload(0, format.size)
+        shadow.upload(0, size)
         return 1
     }
 
@@ -140,6 +146,13 @@ class ShaderStorageBufferWebGPU internal constructor(
 
 /** where a value of a shader storage format is in the std430 layout, and how many numbers of 4 bytes it has */
 private class Std430Slot(val offset: Int, val type: BufferPrimitiveType)
+
+/** The size of [format] in the std430 layout. */
+private fun std430Size(format: ShaderStorageFormat): Int {
+    val last = std430Slots(format).lastOrNull() ?: return 0
+    val alignment = format.elements.maxOfOrNull { it.alignmentInBytes() } ?: 4
+    return (last.offset + last.type.sizeInBytes + alignment - 1) / alignment * alignment
+}
 
 /** The values of [format] in the order in which they are written, with their place in the std430 layout. */
 private fun std430Slots(format: ShaderStorageFormat): List<Std430Slot> {
@@ -208,7 +221,7 @@ class ShaderStorageBufferShadowWebGPU(override val shaderStorageBuffer: ShaderSt
         }
 
         override var position: Int
-            get() = if (index >= slots.size) shaderStorageBuffer.format.size else slots[index].offset
+            get() = if (index >= slots.size) shaderStorageBuffer.size else slots[index].offset
             set(_) = unsupported("moving in a shader storage buffer")
         override var positionElements: Int
             get() = 0

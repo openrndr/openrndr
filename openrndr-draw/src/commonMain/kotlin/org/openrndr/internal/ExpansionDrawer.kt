@@ -803,7 +803,7 @@ internal class ExpansionDrawer {
     private fun drawCommands(shader: Shader, first: ExpansionCommand, count: Int, primitive: DrawPrimitive) {
         if (first.indexCount > 0) {
             Driver.instance.drawIndexedVertexBuffer(
-                shader, drawIndices!!, listOfBuffer(first.vertexBuffer), primitive, first.indexOffset * 4, count
+                shader, drawIndices!!, listOfBuffer(first.vertexBuffer), primitive, first.indexOffset, count
             )
         } else {
             Driver.instance.drawVertexBuffer(

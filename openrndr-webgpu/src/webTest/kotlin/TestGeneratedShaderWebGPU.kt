@@ -200,6 +200,31 @@ class TestGeneratedShaderWebGPU {
     }
 
     @Test
+    fun rewritesUniformsWithInitialValuesAndOfBooleanVectors() {
+        val (_, fragment) = GlslRewriter().rewriteProgram(
+            """
+            in vec3 a_position;
+            void main() {
+                gl_Position = vec4(a_position, 1.0);
+            }
+            """.trimIndent(),
+            """
+            uniform vec3 tint = vec3(1.0, 0.5, 0.2), shade;
+            uniform bvec2 mask;
+            uniform uvec3 counts;
+            out vec4 o_color;
+            void main() {
+                o_color = vec4(mask.x ? tint : shade, float(counts.x));
+            }
+            """.trimIndent()
+        )
+        // the commas of the initial value do not end the declaration of a name
+        assertEquals(listOf("tint", "shade", "mask", "counts"), fragment.uniforms.map { it.name })
+        val layout = UniformBlockLayoutWebGPU(fragment.uniforms)
+        assertEquals(listOf(0, 16, 32, 48), fragment.uniforms.map { layout.offsets.getValue(it.name) })
+    }
+
+    @Test
     fun drawsWithTheGeneratedRectangleShader() = runTest {
         val width = 100
         val height = 80

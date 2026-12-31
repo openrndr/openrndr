@@ -14,6 +14,7 @@ import org.graphiks.webgpu.GPUCompareFunction
 import org.graphiks.webgpu.GPUComputePassEncoder
 import org.graphiks.webgpu.GPUCullMode
 import org.graphiks.webgpu.GPUDevice
+import org.graphiks.webgpu.GPUFeatureName
 import org.graphiks.webgpu.GPUFrontFace
 import org.graphiks.webgpu.GPUIndexFormat
 import org.graphiks.webgpu.GPULoadOp
@@ -170,7 +171,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     }
 
     override fun createDynamicVertexBuffer(format: VertexFormat, vertexCount: Int, session: Session?): VertexBuffer =
-        VertexBufferWebGPU(this, format, vertexCount, session)
+        VertexBufferWebGPU(this, format, vertexCount, session).also { session?.track(it) }
 
     override fun createComputeShader(code: String, name: String, session: Session?): ComputeShader =
         ComputeShaderWebGPU(this, code, name, session).also { shaders.add(it) }
@@ -180,7 +181,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override fun createRenderTarget(
         width: Int, height: Int, contentScale: Double, multisample: BufferMultisample, session: Session?
     ): RenderTarget {
-        return RenderTargetWebGPU(this, width, height, contentScale, session, multisample)
+        return RenderTargetWebGPU(this, width, height, contentScale, session, multisample).also { session?.track(it) }
     }
 
     override fun createColorBuffer(
@@ -188,6 +189,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         multisample: BufferMultisample, levels: Int, session: Session?
     ): ColorBuffer {
         return ColorBufferWebGPU(this, width, height, contentScale, format, type, levels, session, multisample)
+            .also { session?.track(it) }
     }
 
     internal val samplers = SamplerCacheWebGPU(this)
@@ -223,6 +225,12 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     private val emptyColorBuffer by lazy {
         ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.UINT8, 1, null)
     }
+    private val emptyUnsignedColorBuffer by lazy {
+        ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.UINT32_INT, 1, null)
+    }
+    private val emptySignedColorBuffer by lazy {
+        ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.SINT32_INT, 1, null)
+    }
     private val emptyCubemap by lazy { CubemapWebGPU(this, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null) }
     private val emptyArrayTexture by lazy {
         ArrayTextureWebGPU(this, 1, 1, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null)
@@ -234,6 +242,8 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
      */
     internal fun emptyTexture(samplerType: String): SampledWebGPU = when (samplerType) {
         "sampler2D" -> emptyColorBuffer
+        "usampler2D" -> emptyUnsignedColorBuffer
+        "isampler2D" -> emptySignedColorBuffer
         "samplerCube" -> emptyCubemap
         "sampler2DArray" -> emptyArrayTexture
         else -> unsupported("$samplerType uniforms")
@@ -242,7 +252,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override fun createDepthBuffer(
         width: Int, height: Int, format: DepthFormat, multisample: BufferMultisample, session: Session?
     ): DepthBuffer {
-        return DepthBufferWebGPU(this, width, height, format, session, multisample)
+        return DepthBufferWebGPU(this, width, height, format, session, multisample).also { session?.track(it) }
     }
 
     /**
@@ -306,10 +316,11 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override fun createArrayTexture(
         width: Int, height: Int, layers: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
     ): ArrayTexture = ArrayTextureWebGPU(this, width, height, layers, format, type, levels, session)
+        .also { session?.track(it) }
 
     override fun createCubemap(
         width: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
-    ): Cubemap = CubemapWebGPU(this, width, format, type, levels, session)
+    ): Cubemap = CubemapWebGPU(this, width, format, type, levels, session).also { session?.track(it) }
 
     override fun createVolumeTexture(
         width: Int, height: Int, depth: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
@@ -323,13 +334,13 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         error("WebGPU has no atomic counter buffers")
 
     override fun createDynamicIndexBuffer(elementCount: Int, type: IndexType, session: Session?): IndexBuffer =
-        IndexBufferWebGPU(this, elementCount, type, session)
+        IndexBufferWebGPU(this, elementCount, type, session).also { session?.track(it) }
 
     override fun writeIndices(buffer: IndexBuffer, indices: IntArray, count: Int) =
         (buffer as IndexBufferWebGPU).write(indices, count)
 
     override fun createShaderStorageBuffer(format: ShaderStorageFormat, session: Session?): ShaderStorageBuffer =
-        ShaderStorageBufferWebGPU(this, format, session)
+        ShaderStorageBufferWebGPU(this, format, session).also { session?.track(it) }
 
     override fun createCommandBuffer(size: UInt, session: Session?): CommandBuffer<Command> =
         unsupported("command buffers")
@@ -408,7 +419,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         // the samples of the canvas are resolved to its texture, of which the view encodes linear colors as sRGB
         val resolveView = if (target is RenderTargetWebGPU) null else
             surface.currentTexture().createView(TextureViewDescriptor(format = surface.srgbFormat))
-        require(targetViews.isNotEmpty()) { "the render target has no color attachments" }
+        require(targetViews.isNotEmpty() || target.depthBuffer != null) { "the render target has no attachments" }
         views.addAll(targetViews)
         resolveView?.let { views.add(it) }
         // the color is linear, sRGB textures encode it
@@ -466,6 +477,13 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         bind(target)
         pendingDepthClear = depth
         pendingStencilClear = stencil
+        unbind(target)
+    }
+
+    /** Clears the color of [target], and not its depth and stencil buffer. */
+    internal fun clearColor(target: RenderTarget, color: ColorRGBa) {
+        bind(target)
+        pendingClear = color
         unbind(target)
     }
 
@@ -577,6 +595,11 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     )
 
     private val pipelines = mutableMapOf<PipelineKey, GPURenderPipeline>()
+    private val float32Formats = setOf(GPUTextureFormat.RGBA32Float, GPUTextureFormat.RG32Float, GPUTextureFormat.R32Float)
+    private val unblendedFormats = setOf(
+        GPUTextureFormat.RGBA8Uint, GPUTextureFormat.RGBA16Uint, GPUTextureFormat.RGBA32Uint,
+        GPUTextureFormat.RGBA32Sint, GPUTextureFormat.R32Uint
+    )
     private val disabledStencil = StencilStyle()
 
     /** a disabled test passes and keeps the stencil buffer as it is, whatever its operations are */
@@ -678,6 +701,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                 ),
                 primitive = PrimitiveState(
                     topology,
+                    // for strips that are drawn with indices, which are 32 bit
+                    stripIndexFormat = GPUIndexFormat.Uint32.takeIf {
+                        topology == GPUPrimitiveTopology.LineStrip || topology == GPUPrimitiveTopology.TriangleStrip
+                    },
                     // counter-clockwise faces are front faces as in OpenGL, the flip of y for textures turns them around
                     frontFace = if (key.offscreen) GPUFrontFace.CW else GPUFrontFace.CCW,
                     cullMode = when (key.cullTestPass) {
@@ -710,15 +737,23 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                     )
                 },
                 fragment = FragmentState(
-                    targets = key.targetFormats.map {
+                    targets = key.targetFormats.mapIndexed { index, format ->
                         val mask = key.channelWriteMask
                         var writeMask = GPUColorWrite.None
-                        if (mask.red) writeMask = writeMask or GPUColorWrite.Red
-                        if (mask.green) writeMask = writeMask or GPUColorWrite.Green
-                        if (mask.blue) writeMask = writeMask or GPUColorWrite.Blue
-                        if (mask.alpha) writeMask = writeMask or GPUColorWrite.Alpha
+                        // a target that the shader has no output for is left as it is, WebGPU does not take a
+                        // pipeline that could write it
+                        if (shader.fragment.attributes.any { it.location == index }) {
+                            if (mask.red) writeMask = writeMask or GPUColorWrite.Red
+                            if (mask.green) writeMask = writeMask or GPUColorWrite.Green
+                            if (mask.blue) writeMask = writeMask or GPUColorWrite.Blue
+                            if (mask.alpha) writeMask = writeMask or GPUColorWrite.Alpha
+                        }
+                        // 32 bit floats and integers are not blended, the first without a feature that not every
+                        // device has
+                        val blends = format !in unblendedFormats &&
+                                (format !in float32Formats || GPUFeatureName.Float32Blendable in surface.features)
                         // coverage takes the place of blending, as on the other drivers
-                        ColorTargetState(it, if (key.alphaToCoverage) null else blendState(key.blendMode), writeMask)
+                        ColorTargetState(format, if (key.alphaToCoverage || !blends) null else blendState(key.blendMode), writeMask)
                     },
                     module = shader.fragmentModule,
                     entryPoint = "main"
@@ -799,6 +834,8 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         } else {
             shader.uniform(GlslRewriter.FRAGMENT_Y_UNIFORM, -1.0f, surface.height.toFloat())
         }
+        // a storage buffer that is a view of a vertex buffer is read as the buffer is, not as its stream has it
+        shader.flushStorageBuffers()
         // where the vertices and the instances of the draw are read
         fun sources() = vertexBuffers.map {
             it as VertexBufferWebGPU
@@ -831,7 +868,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         (vertexBuffers + instanceAttributes).forEachIndexed { index, buffer ->
             val (source, offset) = sources[index]!!
             (buffer as VertexBufferWebGPU).usedEpoch = epoch
-            pass.setVertexBuffer(index.toUInt(), source, offset.toULong())
+            // the first instance is where the buffers of the instances start, and not the first instance of the
+            // draw: the index of an instance in a shader starts at 0 then, as gl_InstanceID does in OpenGL
+            val first = if (index < vertexBuffers.size) 0 else instanceOffset * buffer.vertexFormat.size
+            pass.setVertexBuffer(index.toUInt(), source, (offset + first).toULong())
         }
         val width = if (offscreen) target.effectiveWidth else surface.width
         val height = if (offscreen) target.effectiveHeight else surface.height
@@ -855,9 +895,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             val (source, offset) = indexSource!!
             indexBuffer.usedEpoch = epoch
             pass.setIndexBuffer(source, GPUIndexFormat.Uint32, offset.toULong())
-            pass.drawIndexed(vertexCount.toUInt(), instanceCount.toUInt(), firstIndex.toUInt(), 0, instanceOffset.toUInt())
+            pass.drawIndexed(vertexCount.toUInt(), instanceCount.toUInt(), firstIndex.toUInt(), 0, 0u)
         } else if (indices == null) {
-            pass.draw(vertexCount.toUInt(), instanceCount.toUInt(), vertexOffset.toUInt(), instanceOffset.toUInt())
+            pass.draw(vertexCount.toUInt(), instanceCount.toUInt(), vertexOffset.toUInt(), 0u)
         } else {
             val indexBuffer = device.createBuffer(
                 BufferDescriptor((indices.size * 4).toULong(), GPUBufferUsage.Index or GPUBufferUsage.CopyDst)
@@ -865,7 +905,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             device.queue.writeBuffer(indexBuffer, 0uL, ArrayBuffer.of(indices))
             frameBuffers.add(indexBuffer)
             pass.setIndexBuffer(indexBuffer, GPUIndexFormat.Uint32)
-            pass.drawIndexed(indices.size.toUInt(), instanceCount.toUInt(), 0u, 0, instanceOffset.toUInt())
+            pass.drawIndexed(indices.size.toUInt(), instanceCount.toUInt(), 0u, 0, 0u)
         }
     }
 
@@ -889,7 +929,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         indexOffset: Int, indexCount: Int, verticesPerPatch: Int
     ) = draw(
         shader, vertexBuffers, emptyList(), drawPrimitive, 0, indexCount, 0, 1,
-        indexBuffer as IndexBufferWebGPU, indexOffset / 4
+        indexBuffer as IndexBufferWebGPU, indexOffset
     )
 
     override fun drawIndexedInstances(
@@ -898,7 +938,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         instanceOffset: Int, instanceCount: Int, verticesPerPatch: Int
     ) = draw(
         shader, vertexBuffers, instanceAttributes, drawPrimitive, 0, indexCount, instanceOffset, instanceCount,
-        indexBuffer as IndexBufferWebGPU, indexOffset / 4
+        indexBuffer as IndexBufferWebGPU, indexOffset
     )
 
     override fun drawCommandBuffer(

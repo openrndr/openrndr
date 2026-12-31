@@ -17,7 +17,9 @@ if (process.platform === 'darwin') {
     });
 }
 
-if (process.env.GITHUB_ACTIONS) {
+// Elsewhere, and on GitHub Actions: the software adapter. Without these flags headless Chrome has no WebGPU at all
+// there, and every test would fail. Only Linux was tried.
+if (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS) {
     config.set({
         customLaunchers: {
             ChromeHeadlessWithWebGPU: {
@@ -48,9 +50,9 @@ config.set({
     browserNoActivityTimeout: 600000,
     client: {
         // read by the tests, see OffscreenCanvas.kt
-        openrndrWebGPUOffscreen: !!(process.env.GITHUB_ACTIONS || process.env.OPENRNDR_WEBGPU_OFFSCREEN),
+        openrndrWebGPUOffscreen: !!(process.platform !== 'darwin' || process.env.GITHUB_ACTIONS || process.env.OPENRNDR_WEBGPU_OFFSCREEN),
         mocha: {
-            timeout: process.env.GITHUB_ACTIONS ? 300000 : 30000
+            timeout: (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS) ? 300000 : 30000
         }
     }
 });

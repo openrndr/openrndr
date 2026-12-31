@@ -40,6 +40,13 @@ session storage of the page, so a page that is loaded again starts faster.
   `UINT8`, `FLOAT16` or `FLOAT32` color buffers, and are declared `readonly` or `writeonly` in the shader: WebGPU
   reads and writes one image only for a few formats with one channel.
 - The canvas always has 4 samples per pixel, as the canvas of the WebGL application has by the browser.
+- A uniform starts at zero. An initial value in its declaration, as `uniform float gain = 1.0;`, is left out with a
+  warning.
+- A color attachment that the fragment shader has no output for is left as it is.
+- Color buffers of integers, and of 32 bit floats on devices without `float32-blendable`, are drawn on without
+  blending.
+- A canvas of which the size on the page follows the number of its pixels, one without a size in CSS, is given the
+  size it has when the application starts as its size in CSS.
 - WebGPU does not fail the call that asks for something invalid, it reports the error a moment later. The driver logs
   every such error once. After `Driver.instance.enableErrorChecking()` it also fails, when the draws of a frame are
   submitted.
@@ -58,7 +65,8 @@ These are not done yet:
 
 - volume textures and array cubemaps
 - command buffers
-- integer samplers
+- integer samplers other than `isampler2D` and `usampler2D`, and integer color buffers other than `RGBa` with
+  `UINT8_INT`, `UINT16_INT`, `UINT32_INT` or `SINT32_INT` and `R` with `UINT32_INT`
 - image bindings of anything but color buffers
 - uniforms of struct types
 - more than one application with WebGPU on a page

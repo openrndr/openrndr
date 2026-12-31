@@ -9,6 +9,8 @@ import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.ShaderType
+import org.openrndr.draw.Shader
 import org.openrndr.draw.BufferAlignment
 import org.openrndr.draw.BufferMultisample
 import org.openrndr.draw.BufferPrimitiveType
@@ -23,6 +25,9 @@ import org.openrndr.draw.DepthRange
 import org.openrndr.draw.DepthTestPass
 import org.openrndr.draw.DrawPrimitive
 import org.openrndr.draw.ImageAccess
+import org.openrndr.draw.IndexType
+import org.openrndr.draw.indexBuffer
+import org.openrndr.webgpu.IndexBufferWebGPU
 import org.openrndr.draw.Drawer
 import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
@@ -1123,6 +1128,192 @@ class TestDrawerWebGPU {
             // and is reported once
             driver.submit()
             driver.device.pushErrorScope(GPUErrorFilter.Validation)
+        }) { }
+    }
+
+    @Test
+    fun buildsRenderTargetsWithDepthFirstOrDepthOnly() = frame({
+        // the depth buffer is cleared when it is attached, before there is a color buffer
+        val depthFirst = renderTarget(20, 10) {
+            depthBuffer()
+            colorBuffer()
+        }
+        val depthOnly = renderTarget(20, 10) {
+            depthBuffer()
+        }
+        isolatedWithTarget(depthOnly) {
+            ortho(depthOnly)
+            stroke = null
+            depthWrite = true
+            depthTestPass = DepthTestPass.LESS_OR_EQUAL
+            rectangle(0.0, 0.0, 10.0, 10.0)
+        }
+        isolatedWithTarget(depthFirst) {
+            ortho(depthFirst)
+            clear(blue)
+        }
+        clear(clear)
+        image(depthFirst.colorBuffer(0), 0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(blue, color(100, 50))
+    }
+
+    @Test
+    fun drawsOnATargetWithMoreAttachmentsThanTheShaderHasOutputs() = frame({
+        val target = renderTarget(20, 10) {
+            colorBuffer("color")
+            colorBuffer("normals", type = ColorType.FLOAT16)
+            depthBuffer()
+        }
+        target.clearColor(1, ColorRGBa(0.0, 1.0, 0.0, 1.0))
+        isolatedWithTarget(target) {
+            ortho(target)
+            stroke = null
+            fill = red
+            // the default shader of the drawer has one output
+            rectangle(0.0, 0.0, 20.0, 10.0)
+        }
+        clear(clear)
+        image(target.colorBuffer(0), 0.0, 0.0, 100.0, 100.0)
+        image(target.colorBuffer(1), 100.0, 0.0, 100.0, 100.0)
+    }) { color ->
+        assertColor(red, color(50, 50))
+        // the second attachment is left as it was
+        assertColor(green, color(150, 50))
+    }
+
+    @Test
+    fun drawsLineLoopsAndInstancesFromAnOffset() = frame({
+        clear(clear)
+        // a line loop, which is drawn as a line strip with indices
+        val loop = vertexBuffer(vertexFormat { position(3) }, 4)
+        loop.put {
+            for ((x, y) in listOf(20 to 20, 80 to 20, 80 to 80, 20 to 80)) write(Vector3(x.toDouble(), y.toDouble(), 0.0))
+        }
+        fill = ColorRGBa.WHITE
+        vertexBuffer(loop, DrawPrimitive.LINE_LOOP)
+
+        // the second and third of three instances: the index of an instance in the shader starts at 0, as in OpenGL
+        val bar = vertexBuffer(vertexFormat { position(3) }, 6)
+        bar.put {
+            for ((x, y) in listOf(0.0 to -1.0, 0.0 to 1.0, 0.1 to -1.0, 0.1 to -1.0, 0.0 to 1.0, 0.1 to 1.0)) {
+                write(Vector3(x, y, 0.0))
+            }
+        }
+        val instances = vertexBuffer(vertexFormat { attribute("offset", VertexElementType.VECTOR3_FLOAT32) }, 3)
+        instances.put {
+            write(Vector3(0.1, 0.0, 0.0)); write(Vector3(0.3, 0.0, 0.0)); write(Vector3(0.5, 0.0, 0.0))
+        }
+        val shader = Shader.createFromCode(
+            vsCode = Driver.instance.shaderConfiguration(ShaderType.VERTEX) + "\n" + """
+                in vec3 a_position;
+                in vec3 i_offset;
+                flat out int v_instance;
+                void main() {
+                    v_instance = gl_InstanceID;
+                    gl_Position = vec4(a_position + i_offset, 1.0);
+                }
+            """.trimIndent(),
+            fsCode = Driver.instance.shaderConfiguration(ShaderType.FRAGMENT) + "\n" + """
+                flat in int v_instance;
+                out vec4 o_color;
+                void main() {
+                    o_color = v_instance == 0 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 1.0, 0.0, 1.0);
+                }
+            """.trimIndent(),
+            name = "instances"
+        )
+        Driver.instance.setState(drawStyle)
+        Driver.instance.drawInstances(shader, listOf(bar), listOf(instances), DrawPrimitive.TRIANGLES, 0, 6, 1, 2)
+    }) { color ->
+        // the closing edge of the loop, from the last vertex back to the first
+        assertEquals(true, color(20, 50).r > 0.3, "the closing edge of the line loop")
+        assertEquals(true, color(50, 20).r > 0.3, "the first edge of the line loop")
+        assertColor(clear, color(50, 50))
+        // the first instance, at 110 to 120, is not drawn, the second is the first of the draw
+        assertColor(clear, color(115, 50))
+        assertColor(red, color(135, 50))
+        assertColor(green, color(155, 50))
+    }
+
+    @Test
+    fun drawsIndicesFromAnOffsetInIndices() = frame({
+        clear(clear)
+        // two bars, the second is drawn: its indices start at the fourth index
+        val bars = vertexBuffer(vertexFormat { position(3) }, 6)
+        bars.put {
+            for ((x, y) in listOf(10 to 0, 30 to 0, 10 to 100, 110 to 0, 130 to 0, 110 to 100)) {
+                write(Vector3(x.toDouble(), y.toDouble(), 0.0))
+            }
+        }
+        val indices = indexBuffer(6, IndexType.INT32)
+        (indices as IndexBufferWebGPU).write(IntArray(6) { it }, 6)
+        fill = red
+        vertexBuffer(indices, listOf(bars), DrawPrimitive.TRIANGLES, 3, 3)
+    }) { color ->
+        assertColor(clear, color(13, 10))
+        assertColor(red, color(113, 10))
+    }
+
+    @Test
+    fun drawsLinesThatAreNotSmoothOnAMultisampledTarget() = frame({
+        // the shader of these lines reads the position of each sample, which WGSL does not have
+        val target = renderTarget(200, 100, multisample = BufferMultisample.SampleCount(4)) {
+            colorBuffer()
+            depthBuffer()
+        }
+        val resolved = colorBuffer(200, 100)
+        isolatedWithTarget(target) {
+            ortho(target)
+            clear(clear)
+            drawStyle.smooth = false
+            stroke = red
+            strokeWeight = 10.0
+            lineSegment(20.0, 50.0, 180.0, 50.0)
+        }
+        target.colorBuffer(0).copyTo(resolved)
+        clear(clear)
+        image(resolved)
+    }) { color ->
+        assertColor(red, color(100, 50))
+        assertColor(clear, color(100, 20))
+    }
+
+    @Test
+    fun keepsDepthWhenTheColorOfTheCanvasIsCleared() = frame({
+        clear(clear)
+        stroke = null
+        depthWrite = true
+        depthTestPass = DepthTestPass.LESS_OR_EQUAL
+        isolated {
+            translate(0.0, 0.0, -0.2)
+            fill = red
+            rectangle(0.0, 0.0, 100.0, 100.0)
+        }
+        // the color only: what is drawn behind the red rectangle afterwards stays hidden where it was
+        RenderTarget.active.clearColor(0, blue)
+        isolated {
+            translate(0.0, 0.0, -0.6)
+            fill = green
+            rectangle(0.0, 0.0, 200.0, 100.0)
+        }
+    }) { color ->
+        assertColor(blue, color(50, 50))
+        assertColor(green, color(150, 50))
+    }
+
+    @Test
+    fun sizesShaderStorageBuffersForTheLayoutOfShaders() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            // the elements of an array of vec3 are 16 bytes apart in a shader
+            val storage = shaderStorageBuffer(shaderStorageFormat {
+                primitive("positions", BufferPrimitiveType.VECTOR3_FLOAT32, 4)
+            }) as ShaderStorageBufferWebGPU
+            assertEquals(64, storage.size)
+            storage.put { repeat(4) { write(Vector3(it + 1.0, 0.0, 0.0)) } }
+            val floats = FloatArray(16)
+            storage.readSuspend(floats)
+            assertEquals(listOf(1f, 2f, 3f, 4f), listOf(floats[0], floats[4], floats[8], floats[12]))
         }) { }
     }
 

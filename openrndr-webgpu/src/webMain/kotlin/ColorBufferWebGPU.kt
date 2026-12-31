@@ -79,6 +79,12 @@ internal fun textureFormat(format: ColorFormat, type: ColorType): Pair<GPUTextur
     ColorFormat.RGBa to ColorType.FLOAT32 -> GPUTextureFormat.RGBA32Float to 16
     ColorFormat.RG to ColorType.FLOAT32 -> GPUTextureFormat.RG32Float to 8
     ColorFormat.R to ColorType.FLOAT32 -> GPUTextureFormat.R32Float to 4
+    // integers, which shaders read with texelFetch from isampler2D and usampler2D
+    ColorFormat.RGBa to ColorType.UINT8_INT -> GPUTextureFormat.RGBA8Uint to 4
+    ColorFormat.RGBa to ColorType.UINT16_INT -> GPUTextureFormat.RGBA16Uint to 8
+    ColorFormat.RGBa to ColorType.UINT32_INT -> GPUTextureFormat.RGBA32Uint to 16
+    ColorFormat.RGBa to ColorType.SINT32_INT -> GPUTextureFormat.RGBA32Sint to 16
+    ColorFormat.R to ColorType.UINT32_INT -> GPUTextureFormat.R32Uint to 4
     else -> unsupported("color buffers of format $format and type $type")
 }
 
