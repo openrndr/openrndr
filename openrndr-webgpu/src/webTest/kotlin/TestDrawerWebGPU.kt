@@ -17,6 +17,7 @@ import org.openrndr.draw.CullTestPass
 import org.openrndr.draw.DepthRange
 import org.openrndr.draw.DepthTestPass
 import org.openrndr.draw.DrawPrimitive
+import org.openrndr.draw.ImageAccess
 import org.openrndr.draw.Drawer
 import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
@@ -26,6 +27,7 @@ import org.openrndr.draw.arrayTexture
 import org.openrndr.draw.colorBuffer
 import org.openrndr.draw.cubemap
 import org.openrndr.draw.filterShaderFromCode
+import org.openrndr.draw.imageBinding
 import org.openrndr.draw.loadImageSuspend
 import org.openrndr.draw.isolated
 import org.openrndr.draw.isolatedWithTarget
@@ -816,6 +818,33 @@ class TestDrawerWebGPU {
         }, prepare = {}) { color ->
             assertColor(red, color(100, 50))
         }
+    }
+
+    @Test
+    fun computesAnImage() = frame({
+        // not sRGB, which shaders can not write as an image
+        val image = colorBuffer(16, 8, type = ColorType.UINT8)
+        val shader = ComputeShader.fromCode(
+            """
+            #version 450
+            layout(local_size_x = 8, local_size_y = 8) in;
+            layout(rgba8) uniform writeonly image2D target;
+            uniform vec4 left;
+            void main() {
+                ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+                imageStore(target, p, p.x < 8 ? left : vec4(0.0, 1.0, 0.0, 1.0));
+            }
+            """.trimIndent(), "halves"
+        )
+        shader.uniform("left", Vector4(1.0, 0.0, 0.0, 1.0))
+        shader.image("target", 0, image.imageBinding(0, ImageAccess.WRITE))
+        shader.execute(2, 1)
+        clear(clear)
+        image.filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+        image(image, 0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(red, color(50, 50))
+        assertColor(green, color(150, 50))
     }
 
     @Test

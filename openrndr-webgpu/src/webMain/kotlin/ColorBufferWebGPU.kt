@@ -47,6 +47,10 @@ data class SamplerKey(
     val wrapV: WrapMode
 )
 
+private val storageFormats = setOf(
+    GPUTextureFormat.RGBA8Unorm, GPUTextureFormat.RGBA16Float, GPUTextureFormat.RGBA32Float, GPUTextureFormat.R32Float
+)
+
 /** The format of the texture of a color buffer, and the size of a pixel of it in bytes. */
 internal fun textureFormat(format: ColorFormat, type: ColorType): Pair<GPUTextureFormat, Int> = when (format to type) {
     ColorFormat.RGBa to ColorType.UINT8 -> GPUTextureFormat.RGBA8Unorm to 4
@@ -109,7 +113,9 @@ class ColorBufferWebGPU(
             // a multisampled texture is drawn on and resolved, nothing else
             usage = if (sampleCount > 1) GPUTextureUsage.RenderAttachment else
                 GPUTextureUsage.TextureBinding or GPUTextureUsage.RenderAttachment or
-                        GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc,
+                        GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc or
+                        // the formats that shaders can read and write as images
+                        (if (textureFormat in storageFormats) GPUTextureUsage.StorageBinding else GPUTextureUsage.None),
             mipLevelCount = levels.toUInt(),
             sampleCount = sampleCount.toUInt()
         )

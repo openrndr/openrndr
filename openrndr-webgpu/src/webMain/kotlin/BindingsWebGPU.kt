@@ -10,6 +10,8 @@ import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBindGroup
 import org.graphiks.webgpu.GPUBufferBindingType
 import org.graphiks.webgpu.GPUShaderStage
+import org.graphiks.webgpu.GPUStorageTextureAccess
+import org.graphiks.webgpu.GPUTextureFormat
 import org.graphiks.webgpu.GPUTextureViewDimension
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
 import org.graphiks.webgpu.descriptors.BindGroupEntry
@@ -19,6 +21,7 @@ import org.graphiks.webgpu.descriptors.BufferBinding
 import org.graphiks.webgpu.descriptors.BufferBindingLayout
 import org.graphiks.webgpu.descriptors.PipelineLayoutDescriptor
 import org.graphiks.webgpu.descriptors.SamplerBindingLayout
+import org.graphiks.webgpu.descriptors.StorageTextureBindingLayout
 import org.graphiks.webgpu.descriptors.TextureBindingLayout
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
@@ -73,6 +76,28 @@ abstract class BindingsWebGPU internal constructor(
     /** the storage blocks of the stages, with the stage they are in */
     private val storageBlocks = stages.flatMap { (shader, stage) -> shader.storageBlocks.map { it to stage } }
 
+    /** the images of the stages, with the stage they are in */
+    private val images = stages.flatMap { (shader, stage) -> shader.images.map { it to stage } }
+
+    /** the color buffers that are bound to the images, with their level, by name */
+    private val boundImages = mutableMapOf<String, Pair<ColorBufferWebGPU, Int>>()
+
+    private fun imageFormat(image: GlslImage) = when (image.format) {
+        "rgba8" -> GPUTextureFormat.RGBA8Unorm
+        "rgba16f" -> GPUTextureFormat.RGBA16Float
+        "rgba32f" -> GPUTextureFormat.RGBA32Float
+        "r32f" -> GPUTextureFormat.R32Float
+        else -> unsupported("images of format ${image.format}")
+    }
+
+    private fun imageAccess(image: GlslImage) = when (image.access) {
+        "writeonly" -> GPUStorageTextureAccess.WriteOnly
+        "readonly" -> GPUStorageTextureAccess.ReadOnly
+        // WebGPU reads and writes images of a few formats only
+        else -> if (image.format == "r32f") GPUStorageTextureAccess.ReadWrite else
+            error("the image ${image.name} of the shader $name is read and written, which WebGPU can only do for r32f, r32i and r32ui images: declare it readonly or writeonly")
+    }
+
     /** the buffers that are bound to the storage blocks, by the name of the block or of its instance */
     private val storageBuffers = mutableMapOf<String, ShaderStorageBufferWebGPU>()
 
@@ -87,6 +112,11 @@ abstract class BindingsWebGPU internal constructor(
         } + storageBlocks.map { (block, stage) ->
             val type = if (block.readOnly) GPUBufferBindingType.ReadOnlyStorage else GPUBufferBindingType.Storage
             BindGroupLayoutEntry(block.binding.toUInt(), stage, buffer = BufferBindingLayout(type))
+        } + images.map { (image, stage) ->
+            BindGroupLayoutEntry(
+                image.binding.toUInt(), stage,
+                storageTexture = StorageTextureBindingLayout(imageFormat(image), imageAccess(image))
+            )
         } + textures.flatMap { (texture, stage) ->
             listOf(
                 BindGroupLayoutEntry(
@@ -103,7 +133,8 @@ abstract class BindingsWebGPU internal constructor(
     private data class BindGroupKey(
         val chunk: Int,
         val textures: List<Pair<SampledWebGPU, SamplerKey>>,
-        val buffers: List<ShaderStorageBufferWebGPU>
+        val buffers: List<ShaderStorageBufferWebGPU>,
+        val images: List<Pair<ColorBufferWebGPU, Int>>
     )
 
     private fun viewDimension(samplerType: String) = when (samplerType) {
@@ -149,8 +180,16 @@ abstract class BindingsWebGPU internal constructor(
             storageBuffers[block.blockName] ?: storageBuffers[block.instanceName]
             ?: error("no buffer is bound to the storage block ${block.blockName} of the shader $name")
         }
+        val bound = images.map { (image, _) ->
+            val (colorBuffer, level) = boundImages[image.name]
+                ?: error("no image is bound to ${image.name} of the shader $name")
+            require(colorBuffer.textureFormat == imageFormat(image)) {
+                "the image ${image.name} of the shader $name is declared as ${image.format}, the color buffer that is bound to it is ${colorBuffer.format} ${colorBuffer.type}"
+            }
+            colorBuffer to level
+        }
         if (bindGroups.size > 256) clearBindGroups()
-        val bindGroup = bindGroups.getOrPut(BindGroupKey(chunk.id, sampled, buffers)) {
+        val bindGroup = bindGroups.getOrPut(BindGroupKey(chunk.id, sampled, buffers, bound)) {
             device.createBindGroup(
                 BindGroupDescriptor(bindGroupLayout, blocks.map { block ->
                     BindGroupEntry(
@@ -158,6 +197,8 @@ abstract class BindingsWebGPU internal constructor(
                     )
                 } + storageBlocks.zip(buffers).map { (block, buffer) ->
                     BindGroupEntry(block.first.binding.toUInt(), BufferBinding(buffer.buffer))
+                } + images.zip(bound).map { (image, target) ->
+                    BindGroupEntry(image.first.binding.toUInt(), target.first.levelView(target.second))
                 } + textures.zip(sampled).flatMap { (texture, bound) ->
                     listOf(
                         BindGroupEntry(texture.first.textureBinding.toUInt(), bound.first.sampledView),
@@ -306,8 +347,12 @@ abstract class BindingsWebGPU internal constructor(
         storageBuffers[name] = shaderStorageBuffer as ShaderStorageBufferWebGPU
     }
     override fun buffer(name: String, counterBuffer: AtomicCounterBuffer) = unsupported("atomic counter buffers")
-    override fun image(name: String, image: Int, imageBinding: ImageBinding) = unsupported("image bindings")
-    override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>) = unsupported("image bindings")
+    override fun image(name: String, image: Int, imageBinding: ImageBinding) {
+        if (imageBinding !is ColorBufferImageBinding) unsupported("${imageBinding::class.simpleName}")
+        boundImages[name] = imageBinding.colorBuffer as ColorBufferWebGPU to imageBinding.level
+    }
+
+    override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>) = unsupported("arrays of images")
 
     protected fun destroyBindings() {
         clearBindGroups()

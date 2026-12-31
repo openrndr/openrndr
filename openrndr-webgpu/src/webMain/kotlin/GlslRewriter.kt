@@ -21,6 +21,14 @@ class GlslTexture(val type: String, val name: String, val textureBinding: Int, v
 /** A storage block that the shader reads, by the name of the block and that of its instance. */
 class GlslStorageBlock(val blockName: String, val instanceName: String, val binding: Int, val readOnly: Boolean = true)
 
+/**
+ * An image that the shader reads or writes.
+ *
+ * @property format the format of the image in GLSL, as rgba8
+ * @property access readonly, writeonly, or empty for both
+ */
+class GlslImage(val name: String, val format: String, val access: String, val binding: Int)
+
 /** An input of the vertex stage or an output of the fragment stage. */
 class GlslAttribute(val type: String, val name: String, val location: Int)
 
@@ -39,7 +47,8 @@ class RewrittenGlsl(
     val arrays: List<GlslUniform>,
     val textures: List<GlslTexture>,
     val attributes: List<GlslAttribute>,
-    val storageBlocks: List<GlslStorageBlock> = emptyList()
+    val storageBlocks: List<GlslStorageBlock> = emptyList(),
+    val images: List<GlslImage> = emptyList()
 )
 
 /**
@@ -60,7 +69,8 @@ class RewrittenGlsl(
  * - the fragment stage reads the position of a fragment and the derivatives over y as OpenGL has them, through
  *   [FRAGMENT_Y_UNIFORM]
  * - the size of points is not written, it is one pixel in WebGPU
- * - storage blocks get a binding and are read only
+ * - storage blocks get a binding, and are read only in vertex and fragment shaders
+ * - images get a binding
  * - what the vertex stage passes on but the fragment stage does not read is dropped: WebGPU only guarantees 16
  *   locations between the stages, and the shaders of openrndr declare more than that
  *
@@ -125,6 +135,7 @@ class GlslRewriter {
         val textures = mutableListOf<GlslTexture>()
         val attributes = mutableListOf<GlslAttribute>()
         val storageBlocks = mutableListOf<GlslStorageBlock>()
+        val images = mutableListOf<GlslImage>()
         val out = mutableListOf<String>()
         /** the matrices the vertex stage passes on, with their number of columns */
         val splits = mutableListOf<Pair<String, Int>>()
@@ -149,6 +160,17 @@ class GlslRewriter {
                 storageBlocks.add(GlslStorageBlock(blockName, instanceName, binding, readOnly))
                 val access = if (readOnly) "readonly " else ""
                 out.add("layout(std430, set = 0, binding = ${binding++}) ${access}buffer $blockName {$body} $instanceName;")
+                continue
+            }
+            val image = if (top) imageDeclaration.find(line) else null
+            if (image != null) {
+                val (layout, before, after, name) = image.destructured
+                // the format is what the layout has besides a binding
+                val format = layout.split(",").map { it.trim() }.firstOrNull { it.isNotEmpty() && "=" !in it }
+                    ?: error("the image $name has no format, as in layout(rgba8)")
+                val access = (before + " " + after).split(Regex("""\s+""")).firstOrNull { it == "readonly" || it == "writeonly" } ?: ""
+                images.add(GlslImage(name, format, access, binding))
+                out.add("layout($format, set = 0, binding = ${binding++}) uniform $access image2D $name;")
                 continue
             }
             val uniform = if (top) uniformDeclaration.find(line) else null
@@ -277,7 +299,7 @@ class GlslRewriter {
             .replace("main(void)", "main()")
         return RewrittenGlsl(
             text, blockBinding.takeIf { uniforms.isNotEmpty() }, uniforms,
-            arraysBinding.takeIf { arrays.isNotEmpty() }, arrays, textures, attributes, storageBlocks
+            arraysBinding.takeIf { arrays.isNotEmpty() }, arrays, textures, attributes, storageBlocks, images
         )
     }
 
@@ -299,6 +321,9 @@ class GlslRewriter {
 
         private val storageBlockDeclaration =
             Regex("""^\s*layout\s*\([^)]*\)\s*((?:\w+\s+)*)buffer\s+(\w+)\s*\{(.*)\}\s*(\w*)\s*;""")
+        private val imageDeclaration = Regex(
+            """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:readonly\s+|writeonly\s+)*)uniform\s+((?:\w+\s+)*?)image2D\s+(\w+)\s*;"""
+        )
         private val storageBlockSpanningLines =
             Regex("""layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+\w+\s*\{[^}]*\}\s*\w*\s*;""")
         private val fragCoord = Regex("""\bgl_FragCoord\b""")
