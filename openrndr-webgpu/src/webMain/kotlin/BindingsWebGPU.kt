@@ -213,14 +213,6 @@ abstract class BindingsWebGPU internal constructor(
      * @return the bind group and the offsets of the uniform blocks in it, to set on a pass
      */
     fun bindGroup(): Pair<GPUBindGroup, List<UInt>> {
-        // dynamic offsets are multiples of 256 bytes
-        val sizes = blocks.map { (it.layout.size + 255) / 256 * 256 }
-        val (chunk, start) = driver.uniformStream.allocate(maxOf(256, sizes.sum()), 256)
-        var offset = start
-        val offsets = blocks.mapIndexed { index, block ->
-            device.queue.writeBuffer(chunk.buffer, offset.toULong(), block.data)
-            offset.toUInt().also { offset += sizes[index] }
-        }
         val sampled = textures.map { (texture, _) ->
             // a sampler uniform holds a texture unit, as in OpenGL
             val sampled = when (val bound = textureBindings.binding[textureUnits[texture.name] ?: 0]) {
@@ -229,6 +221,20 @@ abstract class BindingsWebGPU internal constructor(
                 else -> unsupported("${bound::class.simpleName} textures in shaders")
             }
             sampled to sampled.samplerKey
+        }
+        // the number of layers of the array textures, for the shaders that ask for their size
+        for ((index, texture) in textures.withIndex()) {
+            if (texture.first.type.endsWith("2DArray")) {
+                ints(GlslRewriter.layersUniform(texture.first.name), sampled[index].first.sampledLayers)
+            }
+        }
+        // dynamic offsets are multiples of 256 bytes
+        val sizes = blocks.map { (it.layout.size + 255) / 256 * 256 }
+        val (chunk, start) = driver.uniformStream.allocate(maxOf(256, sizes.sum()), 256)
+        var offset = start
+        val offsets = blocks.mapIndexed { index, block ->
+            device.queue.writeBuffer(chunk.buffer, offset.toULong(), block.data)
+            offset.toUInt().also { offset += sizes[index] }
         }
         val buffers = storageBlocks.map { (block, _) ->
             storageBuffers[block.blockName] ?: storageBuffers[block.instanceName]

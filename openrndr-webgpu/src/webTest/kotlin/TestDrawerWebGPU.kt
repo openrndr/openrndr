@@ -644,7 +644,10 @@ class TestDrawerWebGPU {
                 uvec4 v = texelFetch(p_layers, ivec3(0, 0, 1), 0);
                 ivec3 position = ivec3(0, 0, p_layer);
                 uvec4 w = texelFetch( p_layers , position, 0);
+                // its size, with the number of its layers
+                ivec3 size = textureSize(p_layers, 0);
                 x_fill = vec4(v.x == 5u ? 1.0 : 0.0, v.y == 6u && v.z == 7u ? 1.0 : 0.0, w == v && v.w == 8u ? 1.0 : 0.0, 1.0);
+                if (size != ivec3(1, 1, 2)) x_fill.rgb = vec3(0.0);
             """.trimIndent()
             parameter("layers", layers)
             parameter("layer", 1)

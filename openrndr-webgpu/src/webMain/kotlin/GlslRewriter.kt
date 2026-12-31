@@ -520,6 +520,12 @@ class GlslRewriter {
             require(blockLine >= 0) { "the fragment shader has no inputs or outputs" }
             uniforms.add(GlslUniform("vec2", FRAGMENT_Y_UNIFORM, null))
         }
+        // the number of layers of the array textures of which the shader asks the size
+        for (texture in textures.filter { it.type.endsWith("2DArray") }) {
+            if (Regex("""\btextureSize\s*\(\s*${texture.name}\s*,""").containsMatchIn(source)) {
+                uniforms.add(GlslUniform("int", layersUniform(texture.name), null))
+            }
+        }
         if (blockLine >= 0) {
             val arraysBlock = buildString {
                 if (arrays.isNotEmpty()) {
@@ -563,6 +569,9 @@ class GlslRewriter {
                     // together again, with something that is not a constant in it.
                     appendLine("ivec2 or_noConstant = ivec2(0);")
                     appendLine("#define or_texelFetchArray(or_s, or_p, or_l) texelFetch(or_s, ivec3((or_p).xy + or_noConstant, (or_p).z), or_l)")
+                    // and it takes the width and height of an array texture, but not the number of its layers: that
+                    // is a uniform, which the driver sets to that of the texture that is bound
+                    appendLine("#define or_textureSizeArray(or_s, or_layers, or_l) ivec3(textureSize(or_s, or_l).xy, or_layers)")
                 }
                 if (stage == ShaderStageWebGPU.VERTEX) {
                     appendLine("float or_pointSize;")
@@ -582,6 +591,10 @@ class GlslRewriter {
         var text = out.joinToString("\n")
         for (texture in textures.filter { it.type.endsWith("2DArray") }) {
             text = text.replace(Regex("""\btexelFetch\s*\(\s*${texture.name}\s*,"""), "or_texelFetchArray(${texture.name},")
+                .replace(
+                    Regex("""\btextureSize\s*\(\s*${texture.name}\s*,"""),
+                    "or_textureSizeArray(${texture.name}, ${layersUniform(texture.name)},"
+                )
         }
         if (stage == ShaderStageWebGPU.VERTEX) {
             // these go after main, also when it returns early
@@ -632,6 +645,9 @@ class GlslRewriter {
         }
 
     companion object {
+        /** the uniform that the driver sets to the number of layers of the array texture of the sampler [name] */
+        fun layersUniform(name: String) = "or_layers_$name"
+
         /** the uniform of the vertex stage that the driver sets to -1 to draw on the canvas, to 1 for a texture */
         const val FLIP_Y_UNIFORM = "or_flipY"
 

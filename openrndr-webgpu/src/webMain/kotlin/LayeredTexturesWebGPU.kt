@@ -33,6 +33,9 @@ import kotlin.js.unsafeCast
 interface SampledWebGPU {
     val sampledView: GPUTextureView
     val samplerKey: SamplerKey
+
+    /** the number of layers of an array texture, 1 for other textures */
+    val sampledLayers: Int get() = 1
 }
 
 /**
@@ -445,6 +448,7 @@ class ArrayTextureWebGPU(
 
     override val sampledView: GPUTextureView get() = texture.view
     override val samplerKey: SamplerKey get() = SamplerKey(filterMin, filterMag, wrapU, wrapV)
+    override val sampledLayers: Int get() = layers
 
     override fun fill(color: ColorRGBa, layer: Int, level: Int) = texture.fill(color, layer, level)
 
