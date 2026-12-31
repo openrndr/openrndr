@@ -39,7 +39,7 @@ import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.unsafeCast
 
 /** how a texture is sampled */
-internal data class SamplerKey(
+data class SamplerKey(
     val filterMin: MinifyingFilter,
     val filterMag: MagnifyingFilter,
     val wrapU: WrapMode,
@@ -76,7 +76,7 @@ class ColorBufferWebGPU(
     override val multisample: BufferMultisample = BufferMultisample.Disabled,
     /** the format of the texture when it is not the one of [format] and [type], as for the samples of the canvas */
     formatOverride: GPUTextureFormat? = null
-) : ColorBuffer() {
+) : ColorBuffer(), SampledWebGPU {
 
     /** the number of samples of a pixel: WebGPU has 1 and 4 */
     val sampleCount: Int = if (multisample is BufferMultisample.SampleCount) 4 else 1
@@ -121,7 +121,8 @@ class ColorBufferWebGPU(
     override var anisotropy: Double = 1.0
     override var flipV: Boolean = false
 
-    internal val samplerKey: SamplerKey get() = SamplerKey(filterMin, filterMag, wrapU, wrapV)
+    override val samplerKey: SamplerKey get() = SamplerKey(filterMin, filterMag, wrapU, wrapV)
+    override val sampledView: GPUTextureView get() = view
 
     override fun filter(filterMin: MinifyingFilter, filterMag: MagnifyingFilter) {
         this.filterMin = filterMin
@@ -268,10 +269,10 @@ class ColorBufferWebGPU(
     }
 
     override fun copyTo(target: ArrayTexture, layer: Int, fromLevel: Int, toLevel: Int) =
-        unsupported("array textures")
+        (target as ArrayTextureWebGPU).texture.copy(layer, toLevel, texture, 0, fromLevel, toOther = false)
 
     override fun generateMipmaps() {
-        if (sampleCount == 1) driver.mipmaps.generate(this)
+        if (sampleCount == 1) driver.mipmaps.generate(texture, textureFormat, levels)
     }
 
     private var destroyed = false
@@ -279,7 +280,7 @@ class ColorBufferWebGPU(
         if (!destroyed) {
             destroyed = true
             driver.submit()
-            driver.forget(this)
+            driver.forgetTextures()
             view.close()
             texture.close()
         }

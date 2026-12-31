@@ -1,0 +1,244 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
+package org.openrndr.webgpu
+
+import js.buffer.ArrayBufferLike
+import js.buffer.ArrayBufferView
+import org.graphiks.webgpu.ArrayBuffer
+import org.graphiks.webgpu.GPULoadOp
+import org.graphiks.webgpu.GPUStoreOp
+import org.graphiks.webgpu.GPUTexture
+import org.graphiks.webgpu.GPUTextureFormat
+import org.graphiks.webgpu.GPUTextureUsage
+import org.graphiks.webgpu.GPUTextureView
+import org.graphiks.webgpu.GPUTextureViewDimension
+import org.graphiks.webgpu.descriptors.Color
+import org.graphiks.webgpu.descriptors.Extent3D
+import org.graphiks.webgpu.descriptors.Origin3D
+import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
+import org.graphiks.webgpu.descriptors.RenderPassDescriptor
+import org.graphiks.webgpu.descriptors.TexelCopyBufferLayout
+import org.graphiks.webgpu.descriptors.TexelCopyTextureInfo
+import org.graphiks.webgpu.descriptors.TextureDescriptor
+import org.graphiks.webgpu.descriptors.TextureViewDescriptor
+import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.*
+import org.openrndr.utils.buffer.MPPBuffer
+import web.gl.TexImageSource
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.unsafeCast
+
+/** What a shader samples: a view of a texture and how it is sampled. */
+interface SampledWebGPU {
+    val sampledView: GPUTextureView
+    val samplerKey: SamplerKey
+}
+
+/**
+ * A texture of layers of the same size, which is what cubemaps and array textures are in WebGPU.
+ *
+ * @param dimension how shaders see the layers: as the sides of a cube or as the layers of an array
+ */
+internal class LayersWebGPU(
+    private val driver: DriverWebGPU,
+    val width: Int,
+    val height: Int,
+    val layers: Int,
+    format: ColorFormat,
+    type: ColorType,
+    val levels: Int,
+    dimension: GPUTextureViewDimension
+) {
+    val textureFormat: GPUTextureFormat
+    private val bytesPerPixel: Int
+
+    init {
+        val (textureFormat, bytesPerPixel) = textureFormat(format, type)
+        this.textureFormat = textureFormat
+        this.bytesPerPixel = bytesPerPixel
+    }
+
+    val texture: GPUTexture = driver.device.createTexture(
+        TextureDescriptor(
+            size = Extent3D(width.toUInt(), height.toUInt(), layers.toUInt()),
+            format = textureFormat,
+            usage = GPUTextureUsage.TextureBinding or GPUTextureUsage.RenderAttachment or
+                    GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc,
+            mipLevelCount = levels.toUInt()
+        )
+    )
+
+    /** the view of all layers and levels, which shaders sample */
+    val view: GPUTextureView = texture.createView(TextureViewDescriptor(dimension = dimension))
+
+    /** the view of one level of one layer, which is drawn on */
+    fun layerView(layer: Int, level: Int): GPUTextureView = texture.createView(
+        TextureViewDescriptor(
+            dimension = GPUTextureViewDimension.TwoD, baseMipLevel = level.toUInt(), mipLevelCount = 1u,
+            baseArrayLayer = layer.toUInt(), arrayLayerCount = 1u
+        )
+    )
+
+    fun write(
+        layer: Int, source: ArrayBufferView<ArrayBufferLike>, sourceFormat: ColorFormat, sourceType: ColorType,
+        x: Int, y: Int, width: Int, height: Int, level: Int
+    ) {
+        require(textureFormat(sourceFormat, sourceType).second == bytesPerPixel) {
+            "can't write $sourceFormat $sourceType to this texture, conversions are not supported yet"
+        }
+        require(source.byteLength >= width * height * bytesPerPixel) {
+            "the source has ${source.byteLength} bytes, $width by $height pixels need ${width * height * bytesPerPixel}"
+        }
+        // a write happens before the draws that are recorded but not submitted yet
+        driver.submit()
+        driver.device.queue.writeTexture(
+            TexelCopyTextureInfo(texture, level.toUInt(), Origin3D(x.toUInt(), y.toUInt(), layer.toUInt())),
+            ArrayBuffer.wrap(source.buffer.unsafeCast<js.buffer.ArrayBuffer>()),
+            TexelCopyBufferLayout(source.byteOffset.toULong(), (width * bytesPerPixel).toUInt(), height.toUInt()),
+            Extent3D(width.toUInt(), height.toUInt())
+        )
+    }
+
+    fun fill(color: ColorRGBa, layer: Int, level: Int) {
+        driver.submit()
+        val encoder = driver.device.createCommandEncoder()
+        val layerView = layerView(layer, level)
+        // sRGB textures encode the linear color
+        val linear = color.toLinear()
+        encoder.beginRenderPass(
+            RenderPassDescriptor(
+                listOf(
+                    RenderPassColorAttachment(
+                        layerView, GPULoadOp.Clear, GPUStoreOp.Store,
+                        clearValue = Color(linear.r, linear.g, linear.b, linear.alpha)
+                    )
+                )
+            )
+        ).end()
+        driver.device.queue.submit(listOf(encoder.finish()))
+        layerView.close()
+    }
+
+    /** Copies a level of a layer to or from a level of [other], a texture of one layer of the same size and format. */
+    fun copy(layer: Int, level: Int, other: GPUTexture, otherLayer: Int, otherLevel: Int, toOther: Boolean) {
+        driver.submit()
+        val encoder = driver.device.createCommandEncoder()
+        val here = TexelCopyTextureInfo(texture, level.toUInt(), Origin3D(0u, 0u, layer.toUInt()))
+        val there = TexelCopyTextureInfo(other, otherLevel.toUInt(), Origin3D(0u, 0u, otherLayer.toUInt()))
+        val size = Extent3D(maxOf(1, width shr level).toUInt(), maxOf(1, height shr level).toUInt())
+        if (toOther) encoder.copyTextureToTexture(here, there, size) else encoder.copyTextureToTexture(there, here, size)
+        driver.device.queue.submit(listOf(encoder.finish()))
+    }
+
+    fun generateMipmaps() = driver.mipmaps.generate(texture, textureFormat, levels, layers)
+
+    private var destroyed = false
+    fun destroy() {
+        if (!destroyed) {
+            destroyed = true
+            driver.submit()
+            driver.forgetTextures()
+            view.close()
+            texture.close()
+        }
+    }
+}
+
+/** A cubemap: a texture of six layers, in the order of [CubemapSide]. */
+class CubemapWebGPU(
+    driver: DriverWebGPU,
+    override val width: Int,
+    override val format: ColorFormat,
+    override val type: ColorType,
+    override val levels: Int,
+    override val session: Session?
+) : Cubemap, SampledWebGPU {
+    internal val layers = LayersWebGPU(driver, width, width, 6, format, type, levels, GPUTextureViewDimension.Cube)
+    private var filterMin = MinifyingFilter.LINEAR
+    private var filterMag = MagnifyingFilter.LINEAR
+
+    override val sampledView: GPUTextureView get() = layers.view
+    override val samplerKey: SamplerKey
+        get() = SamplerKey(filterMin, filterMag, WrapMode.CLAMP_TO_EDGE, WrapMode.CLAMP_TO_EDGE)
+
+    override fun filter(min: MinifyingFilter, mag: MagnifyingFilter) {
+        filterMin = min
+        filterMag = mag
+    }
+
+    override fun write(
+        side: CubemapSide, source: ArrayBufferView<ArrayBufferLike>, sourceFormat: ColorFormat, sourceType: ColorType,
+        x: Int, y: Int, width: Int, height: Int, level: Int
+    ) = layers.write(side.ordinal, source, sourceFormat, sourceType, x, y, width, height, level)
+
+    override fun write(
+        side: CubemapSide, source: MPPBuffer, sourceFormat: ColorFormat, sourceType: ColorType,
+        x: Int, y: Int, width: Int, height: Int, level: Int
+    ) {
+        @Suppress("UNCHECKED_CAST")
+        write(side, source.dataView as ArrayBufferView<ArrayBufferLike>, sourceFormat, sourceType, x, y, width, height, level)
+    }
+
+    override fun write(
+        side: CubemapSide, source: TexImageSource, sourceFormat: ColorFormat, sourceType: ColorType,
+        x: Int, y: Int, level: Int
+    ) = unsupported("writing images of the browser to cubemaps")
+
+    override fun copyTo(target: ColorBuffer, fromSide: CubemapSide, fromLevel: Int, toLevel: Int) =
+        layers.copy(fromSide.ordinal, fromLevel, (target as ColorBufferWebGPU).texture, 0, toLevel, toOther = true)
+
+    override fun copyTo(target: Cubemap, fromLevel: Int, toLevel: Int) {
+        target as CubemapWebGPU
+        for (side in 0 until 6) layers.copy(side, fromLevel, target.layers.texture, side, toLevel, toOther = true)
+    }
+
+    override fun copyTo(target: ArrayCubemap, layer: Int, fromLevel: Int, toLevel: Int) = unsupported("array cubemaps")
+    override fun generateMipmaps() = layers.generateMipmaps()
+
+    override fun destroy() {
+        layers.destroy()
+        session?.untrack(this)
+    }
+
+    override fun close() = destroy()
+}
+
+/** An array texture. */
+class ArrayTextureWebGPU(
+    driver: DriverWebGPU,
+    override val width: Int,
+    override val height: Int,
+    override val layers: Int,
+    override val format: ColorFormat,
+    override val type: ColorType,
+    override val levels: Int,
+    override val session: Session?
+) : ArrayTexture(), SampledWebGPU {
+    internal val texture = LayersWebGPU(driver, width, height, layers, format, type, levels, GPUTextureViewDimension.TwoDArray)
+
+    override var wrapU: WrapMode = WrapMode.CLAMP_TO_EDGE
+    override var wrapV: WrapMode = WrapMode.CLAMP_TO_EDGE
+    override var filterMin: MinifyingFilter = MinifyingFilter.LINEAR
+    override var filterMag: MagnifyingFilter = MagnifyingFilter.LINEAR
+    override var flipV: Boolean = false
+
+    override val sampledView: GPUTextureView get() = texture.view
+    override val samplerKey: SamplerKey get() = SamplerKey(filterMin, filterMag, wrapU, wrapV)
+
+    override fun fill(color: ColorRGBa, layer: Int, level: Int) = texture.fill(color, layer, level)
+
+    override fun copyTo(layer: Int, target: ColorBuffer, fromLevel: Int, toLevel: Int) =
+        texture.copy(layer, fromLevel, (target as ColorBufferWebGPU).texture, 0, toLevel, toOther = true)
+
+    override fun copyTo(layer: Int, target: ArrayTexture, targetLayer: Int, fromLevel: Int, toLevel: Int) =
+        texture.copy(layer, fromLevel, (target as ArrayTextureWebGPU).texture.texture, targetLayer, toLevel, toOther = true)
+
+    override fun generateMipmaps() = texture.generateMipmaps()
+
+    override fun destroy() {
+        texture.destroy()
+        session?.untrack(this)
+    }
+
+    override fun close() = destroy()
+}

@@ -4,7 +4,10 @@ import org.graphiks.webgpu.GPUFilterMode
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPURenderPipeline
 import org.graphiks.webgpu.GPUStoreOp
+import org.graphiks.webgpu.GPUTexture
 import org.graphiks.webgpu.GPUTextureFormat
+import org.graphiks.webgpu.GPUTextureView
+import org.graphiks.webgpu.GPUTextureViewDimension
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
 import org.graphiks.webgpu.descriptors.BindGroupEntry
 import org.graphiks.webgpu.descriptors.ColorTargetState
@@ -14,6 +17,7 @@ import org.graphiks.webgpu.descriptors.RenderPassDescriptor
 import org.graphiks.webgpu.descriptors.RenderPipelineDescriptor
 import org.graphiks.webgpu.descriptors.SamplerDescriptor
 import org.graphiks.webgpu.descriptors.ShaderModuleDescriptor
+import org.graphiks.webgpu.descriptors.TextureViewDescriptor
 import org.graphiks.webgpu.descriptors.VertexState
 
 private const val mipmapShader = """
@@ -54,35 +58,49 @@ internal class MipmapsWebGPU(private val driver: DriverWebGPU) {
     }
     private val pipelines = mutableMapOf<GPUTextureFormat, GPURenderPipeline>()
 
-    fun generate(colorBuffer: ColorBufferWebGPU) {
-        if (colorBuffer.levels < 2) return
+    /** Makes the levels after the first of every layer of [texture] from the level above it. */
+    fun generate(texture: GPUTexture, format: GPUTextureFormat, levels: Int, layers: Int = 1) {
+        if (levels < 2) return
         // the first level is as the recorded draws and writes leave it
         driver.submit()
-        val pipeline = pipelines.getOrPut(colorBuffer.textureFormat) {
+        val pipeline = pipelines.getOrPut(format) {
             device.createRenderPipeline(
                 RenderPipelineDescriptor(
                     vertex = VertexState(module, entryPoint = "vertexMain"),
-                    fragment = FragmentState(listOf(ColorTargetState(colorBuffer.textureFormat)), module, "fragmentMain"),
+                    fragment = FragmentState(listOf(ColorTargetState(format)), module, "fragmentMain"),
                     label = "mipmaps"
                 )
             )
         }
         val encoder = device.createCommandEncoder()
-        val views = (0 until colorBuffer.levels).map { colorBuffer.levelView(it) }
-        for (level in 1 until colorBuffer.levels) {
-            val bindGroup = device.createBindGroup(
-                BindGroupDescriptor(
-                    pipeline.getBindGroupLayout(0u),
-                    listOf(BindGroupEntry(0u, views[level - 1]), BindGroupEntry(1u, sampler))
+        val views = mutableListOf<GPUTextureView>()
+        for (layer in 0 until layers) {
+            val levelViews = (0 until levels).map {
+                texture.createView(
+                    TextureViewDescriptor(
+                        dimension = GPUTextureViewDimension.TwoD, baseMipLevel = it.toUInt(), mipLevelCount = 1u,
+                        baseArrayLayer = layer.toUInt(), arrayLayerCount = 1u
+                    )
                 )
-            )
-            val pass = encoder.beginRenderPass(
-                RenderPassDescriptor(listOf(RenderPassColorAttachment(views[level], GPULoadOp.Clear, GPUStoreOp.Store)))
-            )
-            pass.setPipeline(pipeline)
-            pass.setBindGroup(0u, bindGroup)
-            pass.draw(3u)
-            pass.end()
+            }
+            views.addAll(levelViews)
+            for (level in 1 until levels) {
+                val bindGroup = device.createBindGroup(
+                    BindGroupDescriptor(
+                        pipeline.getBindGroupLayout(0u),
+                        listOf(BindGroupEntry(0u, levelViews[level - 1]), BindGroupEntry(1u, sampler))
+                    )
+                )
+                val pass = encoder.beginRenderPass(
+                    RenderPassDescriptor(
+                        listOf(RenderPassColorAttachment(levelViews[level], GPULoadOp.Clear, GPUStoreOp.Store))
+                    )
+                )
+                pass.setPipeline(pipeline)
+                pass.setBindGroup(0u, bindGroup)
+                pass.draw(3u)
+                pass.end()
+            }
         }
         device.queue.submit(listOf(encoder.finish()))
         views.forEach { it.close() }

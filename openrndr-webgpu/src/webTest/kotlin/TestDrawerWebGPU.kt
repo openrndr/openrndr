@@ -10,6 +10,7 @@ import org.openrndr.draw.ChannelMask
 import org.openrndr.draw.ColorBuffer
 import org.openrndr.draw.ColorFormat
 import org.openrndr.draw.ColorType
+import org.openrndr.draw.CubemapSide
 import org.openrndr.draw.CullTestPass
 import org.openrndr.draw.DepthRange
 import org.openrndr.draw.DepthTestPass
@@ -19,7 +20,9 @@ import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
 import org.openrndr.draw.MinifyingFilter
 import org.openrndr.draw.RenderTarget
+import org.openrndr.draw.arrayTexture
 import org.openrndr.draw.colorBuffer
+import org.openrndr.draw.cubemap
 import org.openrndr.draw.filterShaderFromCode
 import org.openrndr.draw.loadImageSuspend
 import org.openrndr.draw.isolated
@@ -637,6 +640,73 @@ class TestDrawerWebGPU {
         rectangle(0.0, 0.0, 200.0, 100.0)
     }) { color ->
         assertColor(green, color(100, 50))
+    }
+
+    private fun solid(color: ColorRGBa, pixels: Int) = MPPBuffer.allocate(pixels * 4).apply {
+        repeat(pixels) {
+            for (value in listOf(color.r, color.g, color.b, 1.0)) put((value * 255).toInt().toByte())
+        }
+        rewind()
+    }
+
+    @Test
+    fun samplesACubemap() = frame({
+        clear(clear)
+        val cube = cubemap(2, levels = 2)
+        val colors = listOf(red, green, blue, ColorRGBa.WHITE, ColorRGBa(1.0, 1.0, 0.0, 1.0), ColorRGBa(0.0, 1.0, 1.0, 1.0))
+        for (side in CubemapSide.entries) {
+            cube.write(side, solid(colors[side.ordinal], 4), ColorFormat.RGBa, ColorType.UINT8_SRGB, 0, 0, 2, 2, 0)
+        }
+        cube.generateMipmaps()
+        stroke = null
+        shadeStyle = shadeStyle {
+            // the left half looks along x, the right half down y
+            fragmentTransform = """
+                vec3 direction = c_boundsPosition.x < 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, -1.0, 0.0);
+                x_fill = texture(p_cube, direction);
+            """.trimIndent()
+            parameter("cube", cube)
+        }
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(red, color(50, 50))
+        assertColor(ColorRGBa.WHITE, color(150, 50))
+    }
+
+    @Test
+    fun samplesAndDrawsOnAnArrayTexture() = frame({
+        val layers = arrayTexture(20, 10, 3)
+        layers.fill(red, 0, 0)
+        layers.fill(green, 1, 0)
+        // the third layer is drawn on
+        val target = renderTarget(20, 10) {
+            arrayTexture(layers, 2)
+        }
+        isolatedWithTarget(target) {
+            ortho(target)
+            clear(blue)
+            stroke = null
+            fill = ColorRGBa.WHITE
+            rectangle(0.0, 0.0, 10.0, 10.0)
+        }
+        clear(clear)
+        stroke = null
+        layers.filterMin = MinifyingFilter.NEAREST
+        layers.filterMag = MagnifyingFilter.NEAREST
+        shadeStyle = shadeStyle {
+            // three columns, one for every layer
+            fragmentTransform = """
+                float layer = floor(c_boundsPosition.x * 3.0);
+                x_fill = texture(p_layers, vec3(fract(c_boundsPosition.x * 3.0), 0.5, layer));
+            """.trimIndent()
+            parameter("layers", layers)
+        }
+        rectangle(0.0, 0.0, 180.0, 100.0)
+    }) { color ->
+        assertColor(red, color(30, 50))
+        assertColor(green, color(90, 50))
+        assertColor(ColorRGBa.WHITE, color(135, 50))
+        assertColor(blue, color(165, 50))
     }
 
     @Test

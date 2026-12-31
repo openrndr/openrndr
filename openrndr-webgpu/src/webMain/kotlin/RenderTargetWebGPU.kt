@@ -1,5 +1,7 @@
 package org.openrndr.webgpu
 
+import org.graphiks.webgpu.GPUTextureFormat
+import org.graphiks.webgpu.GPUTextureView
 import org.openrndr.Program
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
@@ -62,7 +64,7 @@ class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val p
 }
 
 /**
- * A render target that draws on color buffers.
+ * A render target that draws on color buffers, layers of array textures and sides of cubemaps.
  *
  * What is drawn has its bottom row in the first row of the color buffers, as in OpenGL.
  */
@@ -86,11 +88,32 @@ class RenderTargetWebGPU(
     override val hasDepthBuffer: Boolean get() = depthBuffer?.hasDepth == true
     override val hasStencilBuffer: Boolean get() = depthBuffer?.hasStencil == true
 
-    /** the color buffers that are drawn on, with their levels */
-    internal val colorBuffers: List<Pair<ColorBufferWebGPU, Int>>
+    /** what is drawn on: the level of a color buffer, of a layer of an array texture or of a side of a cubemap */
+    internal class Target(val format: GPUTextureFormat, val view: () -> GPUTextureView, val fill: (ColorRGBa) -> Unit)
+
+    internal val targets: List<Target>
         get() = colorAttachments.map {
-            it as ColorBufferAttachment
-            it.colorBuffer as ColorBufferWebGPU to it.level
+            when (it) {
+                is ColorBufferAttachment -> (it.colorBuffer as ColorBufferWebGPU).let { colorBuffer ->
+                    Target(colorBuffer.textureFormat, { colorBuffer.levelView(it.level) }) { color ->
+                        colorBuffer.fill(color, it.level)
+                    }
+                }
+
+                is ArrayTextureAttachment -> (it.arrayTexture as ArrayTextureWebGPU).texture.let { layers ->
+                    Target(layers.textureFormat, { layers.layerView(it.layer, it.level) }) { color ->
+                        layers.fill(color, it.layer, it.level)
+                    }
+                }
+
+                is CubemapAttachment -> (it.cubemap as CubemapWebGPU).layers.let { layers ->
+                    Target(layers.textureFormat, { layers.layerView(it.side.ordinal, it.level) }) { color ->
+                        layers.fill(color, it.side.ordinal, it.level)
+                    }
+                }
+
+                else -> unsupported("${it::class.simpleName} attachments")
+            }
         }
 
     override fun setBlendMode(index: Int, blendMode: BlendMode) {
@@ -128,11 +151,28 @@ class RenderTargetWebGPU(
         this.depthBuffer = depthBuffer
         ownsDepthBuffer = ownedByRenderTarget
     }
-    override fun attach(arrayTexture: ArrayTexture, layer: Int, level: Int, name: String?) = unsupported("array textures")
+    override fun attach(arrayTexture: ArrayTexture, layer: Int, level: Int, name: String?) {
+        require(sampleCount == 1) { "a multisampled render target does not draw on array textures" }
+        require(arrayTexture.width shr level == effectiveWidth && arrayTexture.height shr level == effectiveHeight) {
+            "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${arrayTexture.width shr level} x ${arrayTexture.height shr level} (level $level)"
+        }
+        driver.endPass()
+        colorAttachments.add(ArrayTextureAttachment(colorAttachments.size, name, arrayTexture, layer, level))
+        blendModes.add(BlendMode.OVER)
+    }
+
     override fun attach(arrayCubemap: ArrayCubemap, side: CubemapSide, layer: Int, level: Int, name: String?) =
         unsupported("array cubemaps")
 
-    override fun attach(cubemap: Cubemap, side: CubemapSide, level: Int, name: String?) = unsupported("cubemaps")
+    override fun attach(cubemap: Cubemap, side: CubemapSide, level: Int, name: String?) {
+        require(sampleCount == 1) { "a multisampled render target does not draw on cubemaps" }
+        require(cubemap.width shr level == effectiveWidth && cubemap.width shr level == effectiveHeight) {
+            "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${cubemap.width shr level} (level $level)"
+        }
+        driver.endPass()
+        colorAttachments.add(CubemapAttachment(colorAttachments.size, name, cubemap, side, level))
+        blendModes.add(BlendMode.OVER)
+    }
     override fun attach(volumeTexture: VolumeTexture, layer: Int, level: Int, name: String?) =
         unsupported("volume textures")
 
@@ -147,8 +187,7 @@ class RenderTargetWebGPU(
 
     override fun clearColor(index: Int, color: ColorRGBa) {
         driver.endPass()
-        val (colorBuffer, level) = colorBuffers[index]
-        colorBuffer.fill(color, level)
+        targets[index].fill(color)
     }
 
     override fun clearDepth(depth: Double, stencil: Int) = driver.clearDepth(this, depth, stencil)
