@@ -54,7 +54,10 @@ internal fun glData(vsync: Boolean, multisample: WindowMultisample): GLData = GL
 }
 
 /**
- * A canvas that is drawn with OpenGL, or OpenGL ES on Windows and Linux, through lwjgl3-awt
+ * A canvas that is drawn with OpenGL, or OpenGL ES on Windows and Linux, through lwjgl3-awt.
+ *
+ * The canvas has a context of its own, which it loses when it is removed from its user interface: its program is
+ * ended before that, see [beforeContextLost].
  */
 internal class GLCanvas(data: GLData) : AWTGLCanvas(data), CanvasSurface {
     override val canvas: Canvas get() = this
@@ -65,8 +68,22 @@ internal class GLCanvas(data: GLData) : AWTGLCanvas(data), CanvasSurface {
     private var glCapabilities: GLCapabilities? = null
     private var glesCapabilities: GLESCapabilities? = null
 
+    /**
+     * Called on AWT's event thread before the canvas is removed from its user interface, while its context is still
+     * there. lwjgl3-awt deletes the context of a canvas that is removed, and makes a new one when the canvas is added
+     * again: what a program made with the context is gone then.
+     */
+    var beforeContextLost: (() -> Unit)? = null
+
     init {
         ignoreRepaint = true
+    }
+
+    override fun removeNotify() {
+        if (context != 0L) {
+            beforeContextLost?.invoke()
+        }
+        super.removeNotify()
     }
 
     private val target = TargetGL()

@@ -24,6 +24,13 @@ properties, and change Swing or Compose state from a program with `SwingUtilitie
   Linux lwjgl3-awt makes the Vulkan surface of the canvas, on Linux for X11. All canvases draw with one device. The
   default is `gl`, the two cases above.
 
+## Removing a program from its user interface
+
+With Vulkan, and with ANGLE on macOS, a program goes on when its panel is removed from the user interface: it is drawn
+again when the panel is added again. With OpenGL through lwjgl3-awt a canvas loses its context when it is removed, and
+with it the shaders, buffers and render targets of its program. Such a program is ended when its panel is removed, its
+extensions are shut down first; the panel stays empty when it is added again. Make a new panel instead, or use Vulkan.
+
 ## Not supported
 
 Child windows, fullscreen windows, moving the cursor, window hit tests and manual presentation. Resource and draw

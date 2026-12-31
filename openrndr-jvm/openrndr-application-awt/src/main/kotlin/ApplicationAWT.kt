@@ -20,6 +20,7 @@ import java.awt.image.BufferedImage
 import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.swing.JFrame
 import javax.swing.SwingUtilities
 import javax.swing.WindowConstants
@@ -53,12 +54,17 @@ class ApplicationAWT internal constructor(
         else -> GLCanvas(glData(configuration.vsync, configuration.multisample))
     }
 
+    init {
+        (surface as? GLCanvas)?.beforeContextLost = ::endBeforeContextLoss
+    }
+
     private val canvas: Canvas get() = surface.canvas
     private var frame: JFrame? = null
 
     /** events from AWT's event thread, delivered on the render thread */
     private val events = ConcurrentLinkedQueue<() -> Unit>()
 
+    @Volatile
     private var setUp = false
 
     @Volatile
@@ -103,6 +109,19 @@ class ApplicationAWT internal constructor(
                 setupProgram()
             }
             drawProgram()
+        }
+    }
+
+    /**
+     * Ends the program of a canvas that is about to lose its context, and waits for the render thread to shut its
+     * extensions down while the context is there. Called on AWT's event thread.
+     */
+    private fun endBeforeContextLoss() {
+        if (!setUp || ended.count == 0L) return
+        logger.info { "the canvas is removed and loses its OpenGL context, its program is ended" }
+        exitRequested = true
+        if (!ended.await(2, TimeUnit.SECONDS)) {
+            logger.warn { "the program did not end before its canvas lost its OpenGL context" }
         }
     }
 
