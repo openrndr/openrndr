@@ -13,6 +13,7 @@ import org.graphiks.webgpu.GPUPrimitiveTopology
 import org.graphiks.webgpu.GPURenderPassEncoder
 import org.graphiks.webgpu.GPURenderPipeline
 import org.graphiks.webgpu.GPUStoreOp
+import org.graphiks.webgpu.GPUTextureFormat
 import org.graphiks.webgpu.GPUTextureView
 import org.graphiks.webgpu.GPUVertexFormat
 import org.graphiks.webgpu.GPUVertexStepMode
@@ -45,10 +46,10 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * The start of a driver that draws with WebGPU.
  *
  * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, which can
- * sample color buffers. There are no render targets, depth buffers or index buffers yet, creating one fails with a
- * message that says so.
+ * sample color buffers, and on render targets with color buffers. There are no depth buffers or index buffers yet,
+ * creating one fails with a message that says so.
  *
- * What is drawn is recorded in a render pass and reaches the canvas with [submit], which the application calls at the
+ * What is drawn is recorded in render passes and reaches the canvas with [submit], which the application calls at the
  * end of a frame.
  *
  * @param surface the canvas and the device that draws on it
@@ -141,7 +142,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     override fun createRenderTarget(
         width: Int, height: Int, contentScale: Double, multisample: BufferMultisample, session: Session?
-    ): RenderTarget = unsupported("render targets")
+    ): RenderTarget {
+        if (multisample != BufferMultisample.Disabled) unsupported("multisampled render targets")
+        return RenderTargetWebGPU(this, width, height, contentScale, session)
+    }
 
     override fun createColorBuffer(
         width: Int, height: Int, contentScale: Double, format: ColorFormat, type: ColorType,
@@ -212,9 +216,11 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     private var encoder: GPUCommandEncoder? = null
     private var pass: GPURenderPassEncoder? = null
-    private var view: GPUTextureView? = null
 
-    /** the color to clear the canvas with when the next render pass starts */
+    /** the views of the render passes that are recorded */
+    private val views = mutableListOf<GPUTextureView>()
+
+    /** the color to clear the active render target with when the next render pass starts */
     private var pendingClear: ColorRGBa? = null
 
     /** the buffers of the uniforms of the recorded draws */
@@ -223,43 +229,73 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override val activeRenderTarget: RenderTarget
         get() = targets.lastOrNull() ?: error("no render target is bound")
 
-    /** The render pass on the canvas, started when there is none. */
+    internal fun bind(target: RenderTarget) {
+        endPass()
+        targets.addLast(target)
+    }
+
+    internal fun unbind(target: RenderTarget) {
+        require(targets.lastOrNull() === target) { "the render target is not the one that was bound last" }
+        endPass()
+        targets.removeLast()
+    }
+
+    /** the formats of what the active render target draws on */
+    private fun targetFormats(target: RenderTarget): List<GPUTextureFormat> = when (target) {
+        is RenderTargetWebGPU -> target.colorBuffers.map { it.first.textureFormat }
+        else -> listOf(surface.srgbFormat)
+    }
+
+    /** The render pass on the active render target, started when there is none. */
     private fun pass(): GPURenderPassEncoder {
         pass?.let { return it }
         val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
-        val view = surface.surface.getCurrentTexture().texture.createView(TextureViewDescriptor(format = surface.srgbFormat))
-        this.view = view
-        // the color is linear, the view of the canvas encodes it as sRGB
+        val target = activeRenderTarget
+        val targetViews = when (target) {
+            is RenderTargetWebGPU -> target.colorBuffers.map { (colorBuffer, level) -> colorBuffer.levelView(level) }
+            // the view of the canvas encodes linear colors as sRGB
+            else -> listOf(
+                surface.surface.getCurrentTexture().texture.createView(TextureViewDescriptor(format = surface.srgbFormat))
+            )
+        }
+        require(targetViews.isNotEmpty()) { "the render target has no color attachments" }
+        views.addAll(targetViews)
+        // the color is linear, sRGB textures encode it
         val clear = pendingClear?.toLinear()
         pendingClear = null
         return encoder.beginRenderPass(
             RenderPassDescriptor(
-                listOf(
+                targetViews.map { view ->
                     RenderPassColorAttachment(
                         view = view,
                         loadOp = if (clear != null) GPULoadOp.Clear else GPULoadOp.Load,
                         storeOp = GPUStoreOp.Store,
                         clearValue = clear?.let { Color(it.r, it.g, it.b, it.alpha) }
                     )
-                )
+                }
             )
         ).also { pass = it }
     }
 
-    /**
-     * Sends what is recorded to the GPU. The application does this at the end of a frame, the driver before it
-     * changes a buffer that recorded draws read.
-     */
-    fun submit() {
+    /** Ends the render pass on the active render target, after which another target can be drawn on. */
+    internal fun endPass() {
         if (pendingClear != null) {
             pass()
         }
         pass?.end()
         pass = null
+    }
+
+    /**
+     * Sends what is recorded to the GPU. The application does this at the end of a frame, the driver before it
+     * changes a buffer or a texture that recorded draws read.
+     */
+    fun submit() {
+        endPass()
         encoder?.let { device.queue.submit(listOf(it.finish())) }
         encoder = null
-        view?.close()
-        view = null
+        views.forEach { it.close() }
+        views.clear()
         frameBuffers.forEach { it.close() }
         frameBuffers.clear()
     }
@@ -306,7 +342,8 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         val vertexFormats: List<VertexFormat>,
         val instanceFormats: List<VertexFormat>,
         val primitive: DrawPrimitive,
-        val blendMode: BlendMode
+        val blendMode: BlendMode,
+        val targetFormats: List<GPUTextureFormat>
     )
 
     private val pipelines = mutableMapOf<PipelineKey, GPURenderPipeline>()
@@ -357,7 +394,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                 ),
                 primitive = PrimitiveState(topology),
                 fragment = FragmentState(
-                    targets = listOf(ColorTargetState(surface.srgbFormat, blendState(key.blendMode))),
+                    targets = key.targetFormats.map { ColorTargetState(it, blendState(key.blendMode)) },
                     module = shader.fragmentModule,
                     entryPoint = "main"
                 ),
@@ -381,12 +418,15 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     ) {
         shader as ShaderWebGPU
         if (vertexCount == 0 || instanceCount == 0) return
+        val target = activeRenderTarget
+        val offscreen = target is RenderTargetWebGPU
         val pipeline = pipeline(
             PipelineKey(
                 shader, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
-                drawPrimitive, blendMode
+                drawPrimitive, blendMode, targetFormats(target)
             )
         )
+        shader.uniform(GlslRewriter.FLIP_Y_UNIFORM, if (offscreen) 1.0f else -1.0f)
         val (bindGroup, buffers) = shader.createBindGroup()
         frameBuffers.addAll(buffers)
 
@@ -396,9 +436,8 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         (vertexBuffers + instanceAttributes).forEachIndexed { index, buffer ->
             pass.setVertexBuffer(index.toUInt(), (buffer as VertexBufferWebGPU).buffer)
         }
-        val target = activeRenderTarget
-        val width = surface.width
-        val height = surface.height
+        val width = if (offscreen) target.effectiveWidth else surface.width
+        val height = if (offscreen) target.effectiveHeight else surface.height
         val clip = clip
         if (clip == null) {
             pass.setScissorRect(0u, 0u, width.toUInt(), height.toUInt())
@@ -406,9 +445,13 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             // the clip rectangle has its origin in the top-left corner, as the scissor rectangle of WebGPU
             val scale = target.contentScale
             val x0 = (clip.x * scale).toInt().coerceIn(0, width)
-            val y0 = (clip.y * scale).toInt().coerceIn(0, height)
             val x1 = ((clip.x + clip.width) * scale).toInt().coerceIn(x0, width)
-            val y1 = ((clip.y + clip.height) * scale).toInt().coerceIn(y0, height)
+            var y0 = (clip.y * scale).toInt().coerceIn(0, height)
+            var y1 = ((clip.y + clip.height) * scale).toInt().coerceIn(y0, height)
+            if (offscreen) {
+                // textures are drawn on with their bottom row first
+                y0 = height - y1.also { y1 = height - y0 }
+            }
             pass.setScissorRect(x0.toUInt(), y0.toUInt(), (x1 - x0).toUInt(), (y1 - y0).toUInt())
         }
         pass.draw(vertexCount.toUInt(), instanceCount.toUInt(), vertexOffset.toUInt(), instanceOffset.toUInt())

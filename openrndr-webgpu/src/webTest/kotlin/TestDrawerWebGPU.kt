@@ -9,6 +9,8 @@ import org.openrndr.draw.Drawer
 import org.openrndr.draw.MagnifyingFilter
 import org.openrndr.draw.MinifyingFilter
 import org.openrndr.draw.colorBuffer
+import org.openrndr.draw.isolatedWithTarget
+import org.openrndr.draw.renderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.shadeStyle
 import org.openrndr.internal.Driver
@@ -209,6 +211,33 @@ class TestDrawerWebGPU {
         rectangle(Rectangle(0.0, 0.0, 200.0, 100.0))
     }) { color ->
         assertColor(green, color(100, 50))
+    }
+
+    @Test
+    fun drawsOnARenderTarget() = frame({
+        val target = renderTarget(100, 50) {
+            colorBuffer()
+        }
+        isolatedWithTarget(target) {
+            ortho(target)
+            clear(blue)
+            stroke = null
+            fill = red
+            // the top-left quarter
+            rectangle(0.0, 0.0, 50.0, 25.0)
+            // clipped to the bottom-right quarter
+            drawStyle.clip = Rectangle(50.0, 25.0, 50.0, 25.0)
+            fill = green
+            rectangle(0.0, 0.0, 100.0, 50.0)
+        }
+        clear(clear)
+        target.colorBuffer(0).filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+        image(target.colorBuffer(0), 0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(red, color(50, 25))
+        assertColor(blue, color(150, 25))
+        assertColor(blue, color(50, 75))
+        assertColor(green, color(150, 75))
     }
 
     @Test

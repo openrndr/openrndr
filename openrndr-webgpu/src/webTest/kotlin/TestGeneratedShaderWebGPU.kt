@@ -128,7 +128,7 @@ class TestGeneratedShaderWebGPU {
             """.trimIndent()
         )
         assertTrue("layout(location = 3) flat out vec4 v_matrix_3;" in vertex.source)
-        assertTrue("    v_matrix_3 = v_matrix[3];\n    gl_Position.y = -gl_Position.y;\n}" in vertex.source)
+        assertTrue("    v_matrix_3 = v_matrix[3];\n    gl_Position.y *= or_flipY;\n}" in vertex.source)
         assertTrue("layout(location = 3) flat in vec4 v_matrix_3;" in fragment.source)
         assertTrue("#define v_matrix mat4(v_matrix_0, v_matrix_1, v_matrix_2, v_matrix_3)" in fragment.source)
     }
@@ -204,7 +204,9 @@ class TestGeneratedShaderWebGPU {
             "u_modelViewScalingFactor" to floatArrayOf(1f),
             "u_viewDimensions" to floatArrayOf(width.toFloat(), height.toFloat()),
             "u_strokeAlignment" to floatArrayOf(0.5f),
-            "u_miterLimit" to floatArrayOf(4f)
+            "u_miterLimit" to floatArrayOf(4f),
+            // the canvas
+            "or_flipY" to floatArrayOf(-1f)
             // u_smooth is 0 for hard edges, u_lineJoin and u_paintOrder are 0
         )
         val vertexUniforms = buffer(device, uniformData(vertex, uniforms), GPUBufferUsage.Uniform)

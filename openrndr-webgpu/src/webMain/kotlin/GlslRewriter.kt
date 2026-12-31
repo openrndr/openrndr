@@ -50,7 +50,7 @@ class RewrittenGlsl(
  * - inputs and outputs get locations, the same ones in both stages for what goes from one to the other
  * - a matrix that goes from the vertex to the fragment stage is passed as its columns
  *
- * - the vertex stage keeps the clip space of OpenGL, with y up
+ * - the vertex stage gets a uniform, [FLIP_Y_UNIFORM], with which the driver chooses which way up it draws
  * - what the vertex stage passes on but the fragment stage does not read is dropped: WebGPU only guarantees 16
  *   locations between the stages, and the shaders of openrndr declare more than that
  *
@@ -111,6 +111,12 @@ class GlslRewriter {
             if (extension.containsMatchIn(line)) continue
 
             val uniform = if (top) uniformDeclaration.find(line) else null
+            val inOut = if (top) inOutDeclaration.find(line) else null
+            if ((uniform != null || inOut != null) && blockLine < 0) {
+                // the blocks of the uniforms go before the first declaration
+                blockLine = out.size
+                out.add("")
+            }
             if (uniform != null) {
                 val (type, typeArray, name, nameArray) = uniform.destructured
                 if (opaqueType.containsMatchIn(type)) {
@@ -120,10 +126,6 @@ class GlslRewriter {
                     out.add("layout(set = 0, binding = ${binding++}) uniform sampler ${name}_sampler;")
                     out.add("#define $name $type(${name}_texture, ${name}_sampler)")
                 } else {
-                    if (blockLine < 0) {
-                        blockLine = out.size
-                        out.add("")
-                    }
                     val array = typeArray.ifEmpty { nameArray }
                     if (array.isEmpty()) {
                         uniforms.add(GlslUniform(type, name, null))
@@ -136,7 +138,6 @@ class GlslRewriter {
                 continue
             }
 
-            val inOut = if (top) inOutDeclaration.find(line) else null
             if (inOut != null) {
                 val (flat, direction, type, name) = inOut.destructured
                 val varying = (stage == ShaderStageWebGPU.VERTEX) == (direction == "out")
@@ -172,6 +173,10 @@ class GlslRewriter {
             out.add(line)
         }
 
+        if (stage == ShaderStageWebGPU.VERTEX) {
+            require(blockLine >= 0) { "the vertex shader has no inputs or outputs" }
+            uniforms.add(GlslUniform("float", FLIP_Y_UNIFORM, null))
+        }
         if (blockLine >= 0) {
             out[blockLine] = buildString {
                 if (uniforms.isNotEmpty()) {
@@ -196,8 +201,10 @@ class GlslRewriter {
             val copies = splits.flatMap { (name, columns) ->
                 (0 until columns).map { "    ${name}_$it = $name[$it];" }
             // the translator takes the shader for one of Vulkan, where y points down, and flips y. The shaders of
-            // openrndr are written for OpenGL, where y points up as in WebGPU, so this undoes the flip.
-            } + "    gl_Position.y = -gl_Position.y;"
+            // openrndr are written for OpenGL, where y points up as in WebGPU, so the driver undoes the flip with
+            // -1 for the canvas. With 1 the flip stays, which puts the bottom row of what is drawn in the first row
+            // of a texture, where OpenGL has it.
+            } + "    gl_Position.y *= $FLIP_Y_UNIFORM;"
             val end = text.lastIndexOf('}')
             text = text.substring(0, end) + copies.joinToString("\n") + "\n" + text.substring(end)
         }
@@ -210,17 +217,20 @@ class GlslRewriter {
         )
     }
 
-    private companion object {
-        val identifier = Regex("""\b[A-Za-z_]\w*\b""")
+    companion object {
+        /** the uniform of the vertex stage that the driver sets to -1 to draw on the canvas, to 1 for a texture */
+        const val FLIP_Y_UNIFORM = "or_flipY"
+
+        private val identifier = Regex("""\b[A-Za-z_]\w*\b""")
         // the generators for browsers write the precision qualifiers of OpenGL ES, which mean nothing here
-        val extension = Regex("""^\s*#extension""")
-        val uniformDeclaration = Regex("""^\s*uniform\s+(?:(?:highp|mediump|lowp)\s+)?(\w+)\s*(\[[^\]]*\])?\s+(\w+)\s*(\[[^\]]*\])?\s*;""")
-        val inOutDeclaration = Regex("""^\s*(flat\s+)?(in|out)\s+(?:(?:highp|mediump|lowp)\s+)?(\w+)\s+(\w+)\s*;""")
-        val opaqueType = Regex("""^(sampler|isampler|usampler|image|iimage|uimage|texture)""")
-        val instanceId = Regex("""\bgl_InstanceID\b""")
-        val vertexId = Regex("""\bgl_VertexID\b""")
-        val matrixColumns = mapOf("mat2" to 2, "mat3" to 3, "mat4" to 4)
-        val textureTypes = mapOf(
+        private val extension = Regex("""^\s*#extension""")
+        private val uniformDeclaration = Regex("""^\s*uniform\s+(?:(?:highp|mediump|lowp)\s+)?(\w+)\s*(\[[^\]]*\])?\s+(\w+)\s*(\[[^\]]*\])?\s*;""")
+        private val inOutDeclaration = Regex("""^\s*(flat\s+)?(in|out)\s+(?:(?:highp|mediump|lowp)\s+)?(\w+)\s+(\w+)\s*;""")
+        private val opaqueType = Regex("""^(sampler|isampler|usampler|image|iimage|uimage|texture)""")
+        private val instanceId = Regex("""\bgl_InstanceID\b""")
+        private val vertexId = Regex("""\bgl_VertexID\b""")
+        private val matrixColumns = mapOf("mat2" to 2, "mat3" to 3, "mat4" to 4)
+        private val textureTypes = mapOf(
             "sampler2D" to "texture2D",
             "sampler3D" to "texture3D",
             "samplerCube" to "textureCube",
