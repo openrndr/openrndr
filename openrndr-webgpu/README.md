@@ -53,6 +53,7 @@ session storage of the page, so a page that is loaded again starts faster.
   numbers and constructors: `vec3(1.0, 0.5, 0.2)`, `mat3(1.0)`, `float[2](0.5, 2.0)`. Another expression is left out
   with a warning, and the uniform starts at zero.
 - A color attachment that the fragment shader has no output for is left as it is.
+- An index buffer of 16 bit indices keeps its indices as 32 bit ones.
 - Textures of integers are color buffers of format `R`, `RG` or `RGBa`, array textures and volume textures, with the
   8, 16 and 32 bit integer types. Shaders read them with `texelFetch` from `isampler2D`, `usampler2D`,
   `isampler2DArray`, `usampler2DArray`, `isampler3D` and `usampler3D`.
@@ -101,8 +102,8 @@ WebGPU does not have these:
 
 These are not done yet:
 
-- image bindings of anything but a level of a color buffer, and arrays of images
-- index buffers of 16 bit indices, and index buffers in shaders
+- image bindings of anything but a level of a color buffer or of a side of a cubemap, and arrays of images
+- index buffers in shaders
 - uniform blocks of shade styles; and vector font maps, which no driver of openrndr has
 - cubemaps of integers in shaders: WebGPU reads integers by the position of a pixel only, which a cubemap has not
 

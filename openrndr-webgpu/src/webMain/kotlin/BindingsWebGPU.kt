@@ -111,8 +111,21 @@ abstract class BindingsWebGPU internal constructor(
     /** the images of the stages, with the stage they are in */
     private val images = stages.flatMap { (shader, stage) -> shader.images.map { it to stage } }
 
-    /** the color buffers that are bound to the images, with their level, by name */
-    private val boundImages = mutableMapOf<String, Pair<ColorBufferWebGPU, Int>>()
+    /**
+     * What is bound to an image: a level of a color buffer, or of a side of a cubemap.
+     *
+     * @property layer the side of a cubemap, 0 for a color buffer
+     */
+    private data class BoundImage(val texture: Any, val layer: Int, val level: Int) {
+        val textureFormat: GPUTextureFormat
+            get() = (texture as? ColorBufferWebGPU)?.textureFormat ?: (texture as CubemapWebGPU).layers.textureFormat
+
+        fun view(): GPUTextureView =
+            (texture as? ColorBufferWebGPU)?.levelView(level) ?: (texture as CubemapWebGPU).layers.layerView(layer, level)
+    }
+
+    /** what is bound to the images, by name */
+    private val boundImages = mutableMapOf<String, BoundImage>()
 
     private fun imageFormat(image: GlslImage) = when (image.format) {
         "rgba8" -> GPUTextureFormat.RGBA8Unorm
@@ -175,7 +188,7 @@ abstract class BindingsWebGPU internal constructor(
         val chunk: Int,
         val textures: List<Pair<SampledWebGPU, SamplerKey>>,
         val buffers: List<ShaderStorageBufferWebGPU>,
-        val images: List<Pair<ColorBufferWebGPU, Int>>
+        val images: List<BoundImage>
     )
 
     private fun sampleType(samplerType: String) = when {
@@ -241,12 +254,12 @@ abstract class BindingsWebGPU internal constructor(
             ?: error("no buffer is bound to the storage block ${block.blockName} of the shader $name")
         }
         val bound = images.map { (image, _) ->
-            val (colorBuffer, level) = boundImages[image.name]
+            val target = boundImages[image.name]
                 ?: error("no image is bound to ${image.name} of the shader $name")
-            require(colorBuffer.textureFormat == imageFormat(image)) {
-                "the image ${image.name} of the shader $name is declared as ${image.format}, the color buffer that is bound to it is ${colorBuffer.format} ${colorBuffer.type}"
+            require(target.textureFormat == imageFormat(image)) {
+                "the image ${image.name} of the shader $name is declared as ${image.format}, what is bound to it is ${target.texture}"
             }
-            colorBuffer to level
+            target
         }
         if (bindGroups.size > 256) clearBindGroups()
         val bindGroup = bindGroups.getOrPut(BindGroupKey(chunk.id, sampled, buffers, bound)) {
@@ -259,7 +272,7 @@ abstract class BindingsWebGPU internal constructor(
                     BindGroupEntry(block.first.binding.toUInt(), BufferBinding(buffer.buffer))
                 } + images.zip(bound).map { (image, target) ->
                     BindGroupEntry(
-                        image.first.binding.toUInt(), target.first.levelView(target.second).also { imageViews.add(it) }
+                        image.first.binding.toUInt(), target.view().also { imageViews.add(it) }
                     )
                 } + textures.zip(sampled).flatMap { (texture, bound) ->
                     listOf(
@@ -413,8 +426,14 @@ abstract class BindingsWebGPU internal constructor(
     }
     override fun buffer(name: String, counterBuffer: AtomicCounterBuffer) = unsupported("atomic counter buffers")
     override fun image(name: String, image: Int, imageBinding: ImageBinding) {
-        if (imageBinding !is ColorBufferImageBinding) unsupported("${imageBinding::class.simpleName}")
-        boundImages[name] = imageBinding.colorBuffer as ColorBufferWebGPU to imageBinding.level
+        boundImages[name] = when (imageBinding) {
+            is ColorBufferImageBinding -> BoundImage(imageBinding.colorBuffer as ColorBufferWebGPU, 0, imageBinding.level)
+            // a side of a cubemap is an image of two dimensions, as a color buffer
+            is CubemapLayerImageBinding -> BoundImage(
+                imageBinding.cubemap as CubemapWebGPU, imageBinding.side.ordinal, imageBinding.level
+            )
+            else -> unsupported("${imageBinding::class.simpleName}")
+        }
     }
 
     override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>) = unsupported("arrays of images")

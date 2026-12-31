@@ -68,7 +68,9 @@ internal class LayersWebGPU(
             size = Extent3D(width.toUInt(), height.toUInt(), layers.toUInt()),
             format = textureFormat,
             usage = GPUTextureUsage.TextureBinding or GPUTextureUsage.RenderAttachment or
-                    GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc,
+                    GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc or
+                    // the formats that shaders can read and write as images, a layer at a time
+                    (if (textureFormat in storageFormats) GPUTextureUsage.StorageBinding else GPUTextureUsage.None),
             mipLevelCount = levels.toUInt()
         )
     )

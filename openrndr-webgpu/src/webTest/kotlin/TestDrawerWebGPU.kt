@@ -30,6 +30,7 @@ import org.openrndr.draw.IndexType
 import org.openrndr.draw.indexBuffer
 import org.openrndr.webgpu.IndexBufferWebGPU
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.CubemapLayerImageBinding
 import org.openrndr.draw.arrayTexture
 import org.openrndr.draw.indexedCommand
 import org.openrndr.draw.indexedCommandBuffer
@@ -1629,6 +1630,53 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(red, color(50, 50))
         assertColor(green, color(150, 50))
+    }
+
+    @Test
+    fun computesASideOfACubemap() = frame({
+        val cube = cubemap(8, type = ColorType.UINT8)
+        for (side in CubemapSide.entries) cube.write(side, MPPBuffer.allocate(8 * 8 * 4), ColorFormat.RGBa, ColorType.UINT8, 0, 0, 8, 8, 0)
+        val shader = ComputeShader.fromCode(
+            """
+            #version 450
+            layout(local_size_x = 8, local_size_y = 8) in;
+            layout(rgba8) uniform writeonly image2D target;
+            void main() {
+                imageStore(target, ivec2(gl_GlobalInvocationID.xy), vec4(0.0, 1.0, 0.0, 1.0));
+            }
+            """.trimIndent(), "side"
+        )
+        shader.image("target", 0, CubemapLayerImageBinding(cube, CubemapSide.POSITIVE_Y, 0, ImageAccess.WRITE))
+        shader.execute(1, 1)
+        clear(clear)
+        stroke = null
+        // the side that was computed on the left, another side on the right
+        shadeStyle = shadeStyle {
+            fragmentTransform = "x_fill = vec4(texture(p_cube, c_boundsPosition.x < 0.5 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)).rgb, 1.0);"
+            parameter("cube", cube)
+        }
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(green, color(50, 50))
+        assertColor(clear, color(150, 50))
+    }
+
+    @Test
+    fun drawsWithAnIndexBufferOf16BitIndices() = frame({
+        clear(clear)
+        stroke = null
+        val corners = vertexBuffer(vertexFormat { position(3) }, 4)
+        corners.put {
+            for ((dx, dy) in listOf(0 to 0, 0 to 20, 20 to 0, 20 to 20)) write(Vector3(10.0 + dx, 10.0 + dy, 0.0))
+        }
+        val indices = indexBuffer(6, IndexType.INT16)
+        (indices as IndexBufferWebGPU).write(intArrayOf(0, 1, 2, 2, 1, 3), 6)
+        fill = red
+        vertexBuffer(indices, listOf(corners), DrawPrimitive.TRIANGLES)
+    }) { color ->
+        assertColor(red, color(20, 20))
+        assertColor(red, color(27, 27))
+        assertColor(clear, color(50, 20))
     }
 
     @Test

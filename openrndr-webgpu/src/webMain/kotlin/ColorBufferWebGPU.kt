@@ -63,7 +63,7 @@ data class SamplerKey(
     val wrapV: WrapMode
 )
 
-private val storageFormats = setOf(
+internal val storageFormats = setOf(
     GPUTextureFormat.RGBA8Unorm, GPUTextureFormat.RGBA16Float, GPUTextureFormat.RGBA32Float, GPUTextureFormat.R32Float
 )
 

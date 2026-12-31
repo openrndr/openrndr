@@ -19,9 +19,8 @@ class IndexBufferWebGPU(
     override val type: IndexType,
     override val session: Session?
 ) : IndexBuffer {
-    init {
-        if (type != IndexType.INT32) unsupported("index buffers of type $type")
-    }
+    // Indices are written as integers of 32 bits whatever the type is, see [write], and are kept that way: an index
+    // buffer of 16 bit indices takes twice the memory it would in OpenGL.
 
     val buffer: GPUBuffer = driver.device.createBuffer(
         BufferDescriptor(maxOf(4, indexCount * 4).toULong(), GPUBufferUsage.Index or GPUBufferUsage.CopyDst)
