@@ -64,6 +64,9 @@ session storage of the page, so a page that is loaded again starts faster.
 - The applications of a page draw with one driver and one device, each on its own canvas. What one program makes,
   another can draw: with the WebGL driver every canvas has a context of its own that shares nothing. The programs
   are set up next to each other, one that waits for an image does not hold up the others.
+- Every application has sessions of its own: `Session.root` and `Session.active` are those of the program that is
+  set up or drawn. Closing an application ends them, which destroys what its program and its drawer made, also when
+  another program was still drawing it.
 - The commands of a command buffer are each drawn with an indirect draw, WebGPU has no draw of several. A first
   instance other than 0 needs the `indirect-first-instance` feature of WebGPU, and the index of an instance in a
   shader then counts from that first instance. `read` gives the commands that were written, not what a compute

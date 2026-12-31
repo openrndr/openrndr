@@ -5,6 +5,7 @@ import org.graphiks.webgpu.GPUDeviceLostReason
 import js.numbers.JsNumbers.toKotlinDouble
 import org.openrndr.*
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.Session
 import org.openrndr.draw.defaultFontUrl
 import org.openrndr.draw.font.internal.CachingFontDriver
 import org.openrndr.draw.font.internal.FontDriver
@@ -75,19 +76,12 @@ private fun hasWebGPU(): Boolean = js("!!(globalThis.navigator && globalThis.nav
  * coroutines that each draw on their own canvas can then wait next to each other.
  */
 private class CanvasCurrent(
-    private val driver: DriverWebGPU, private val canvas: CanvasWebGPU, private val delegate: ContinuationInterceptor?
+    private val application: ApplicationWebGPU, private val delegate: ContinuationInterceptor?
 ) : AbstractCoroutineContextElement(ContinuationInterceptor), ContinuationInterceptor {
     override fun <T> interceptContinuation(continuation: Continuation<T>): Continuation<T> {
         val current = object : Continuation<T> {
             override val context: CoroutineContext get() = continuation.context
-            override fun resumeWith(result: Result<T>) {
-                val previous = driver.makeCurrent(canvas)
-                try {
-                    continuation.resumeWith(result)
-                } finally {
-                    driver.makeCurrent(previous)
-                }
-            }
+            override fun resumeWith(result: Result<T>) = application.turn { continuation.resumeWith(result) }
         }
         // on the dispatcher the coroutine had
         return delegate?.interceptContinuation(current) ?: current
@@ -179,7 +173,7 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         // the programs are set up next to each other: whenever the set up of this one goes on, after it waited for an
         // image or a font, the driver draws on its canvas
         val programStart = performance.now().toKotlinDouble()
-        withContext(CanvasCurrent(driver, canvasState, currentCoroutineContext()[ContinuationInterceptor])) {
+        withContext(CanvasCurrent(this, currentCoroutineContext()[ContinuationInterceptor])) {
             program.setup()
         }
         // the program listens to touches and pinches once it is set up
@@ -238,10 +232,46 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         val translatorTime = since(translatorStart)
         this.driver = driver
         this.canvasState = canvasState
+        // what the program and its drawer make is of the sessions of this application
+        sessions = listOf(Session(null))
+        // not with turn(): this waits for the fonts, and the applications that draw meanwhile each take their turn
         val previous = driver.makeCurrent(canvasState)
         try {
             setupProgram(canvas, driver, setupStart, deviceTime, translatorTime)
         } finally {
+            driver.makeCurrent(previous)
+        }
+    }
+
+    /**
+     * the sessions of this application: its root session, and what the program left open on top of it. They are the
+     * session stack while the application has its turn.
+     */
+    private var sessions: List<Session> = emptyList()
+
+    /** the session that tracks what the program and its drawer make, which ends when the application is closed */
+    val session: Session? get() = sessions.firstOrNull()
+
+    /**
+     * Runs [block] as this application: the driver draws on its canvas, and its sessions are the session stack, so
+     * that what is made is of this application. Afterwards the application that had its turn goes on.
+     */
+    internal fun <T> turn(block: () -> T): T {
+        val driver = driver ?: return block()
+        val canvasState = canvasState ?: return block()
+        // an application that is closed has no sessions anymore
+        if (sessions.isEmpty() || driver.closed) return block()
+        val previous = driver.makeCurrent(canvasState)
+        val stack = Session.stack
+        val others = stack.toList()
+        stack.clear()
+        stack.addAll(sessions)
+        try {
+            return block()
+        } finally {
+            sessions = stack.toList()
+            stack.clear()
+            stack.addAll(others)
             driver.makeCurrent(previous)
         }
     }
@@ -271,10 +301,12 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         }
 
         val fontTime = since(fontStart)
-        program.drawer = Drawer(Driver.instance)
+        turn {
+            program.drawer = Drawer(Driver.instance)
+            ProgramRenderTargetWebGPU(driver, program).bind()
+        }
         referenceTime = performance.now().toKotlinDouble()
         windowTitle = configuration.title
-        ProgramRenderTargetWebGPU(driver, program).bind()
 
         val size = windowSize
         program.width = size.x.toInt()
@@ -307,12 +339,15 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     private var closed = false
 
     /**
-     * Stops drawing the program and gives up its canvas. The device is given up with the last application that draws
-     * with it; until then what the program made stays on the device, unless the program destroys it.
+     * Stops drawing the program, destroys what the program and its drawer made, and gives up its canvas. The device
+     * is given up with the last application that draws with it.
      */
     fun close() {
         if (closed) return
         closed = true
+        // what the program and its drawer made, while the device is still there
+        if (driver?.closed == false) turn { sessions.firstOrNull()?.end() }
+        sessions = emptyList()
         canvasState?.let { driver?.removeCanvas(it) }
     }
 
@@ -329,8 +364,7 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         val canvasState = canvasState ?: return
         if (driver.deviceLost || closed) return
         // the driver draws on the canvas of this application, until the application that was drawing continues
-        val previous = driver.makeCurrent(canvasState)
-        try {
+        turn {
             if (resizeCanvas()) {
                 program.window.sized.trigger(WindowEvent(WindowEventType.RESIZED, Vector2.ZERO, windowSize, true))
             }
@@ -361,8 +395,6 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
                     }
                 }
             }
-        } finally {
-            driver.makeCurrent(previous)
         }
         requestAnimationFrame {
             loop()

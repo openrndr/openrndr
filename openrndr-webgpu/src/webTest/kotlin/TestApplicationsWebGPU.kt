@@ -80,6 +80,58 @@ class TestApplicationsWebGPU {
     }
 
     @Test
+    fun destroysWhatAProgramMadeWhenItsApplicationIsClosed() = runTest {
+        val made = arrayOfNulls<ColorBuffer>(2)
+        val frames = IntArray(2)
+        val applications = List(2) { index ->
+            createCanvas("openrndr-canvas-$index")
+            val program = ProgramImplementation()
+            program.extend {
+                if (made[index] == null) made[index] = colorBuffer(8, 8)
+                frames[index]++
+                program.drawer.clear(if (index == 0) ColorRGBa.RED else ColorRGBa.GREEN)
+                program.drawer.fill = ColorRGBa.WHITE
+                program.drawer.circle(20.0, 20.0, 5.0)
+                // text, of which the images of the font are of the application too
+                program.drawer.text("text", 10.0, 50.0)
+            }
+            ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-$index" })
+        }
+        try {
+            applications.forEach { it.setup() }
+            val driver = applications[0].driver!!
+            applications.forEach { it.loop() }
+            repeat(3) { nextFrame() }
+            assertTrue(frames.all { it > 0 })
+            // what each program and its drawer made is in the session of its application
+            val sessions = applications.map { it.session!! }
+            assertTrue(sessions[0] !== sessions[1])
+            for (index in 0..1) {
+                assertTrue(made[index] in sessions[index].colorBuffers, "the color buffer of program $index")
+                assertTrue(sessions[index].vertexBuffers.isNotEmpty() && sessions[index].shaders.isNotEmpty())
+            }
+
+            // closing the second application destroys what it made, the first one draws on, text included
+            applications[1].close()
+            assertEquals(
+                listOf(0, 0, 0),
+                listOf(sessions[1].colorBuffers.size, sessions[1].vertexBuffers.size, sessions[1].shaders.size)
+            )
+            assertTrue(made[0] in sessions[0].colorBuffers)
+            driver.device.pushErrorScope(GPUErrorFilter.Validation)
+            val before = frames[0]
+            repeat(3) { nextFrame() }
+            assertTrue(frames[0] > before)
+            assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
+            assertEquals(emptyList(), driver.surface.errors.take())
+            assertFalse(driver.closed)
+        } finally {
+            applications.forEach { it.close() }
+            closeDriver()
+        }
+    }
+
+    @Test
     fun keepsTheDeviceWhenASurfaceIsClosedTwice() = runTest {
         createCanvas("openrndr-canvas-0")
         val application = ApplicationWebGPU(ProgramImplementation(), Configuration().apply { canvasId = "openrndr-canvas-0" })

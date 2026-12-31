@@ -80,6 +80,9 @@ class CanvasWebGPU internal constructor(
     internal var depth: DepthBufferWebGPU? = null
     internal var samples: ColorBufferWebGPU? = null
 
+    /** the images of the fonts that are drawn on the canvas */
+    internal val fontMaps: FontMapManager by lazy { FontImageMapManager() }
+
     /** set when a canvas without samples was drawn on, and its buffer is not copied to its texture yet */
     internal var dirty = false
 
@@ -216,7 +219,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     """.trimIndent()
 
     override val shaderGenerators: ShaderGenerators by lazy { ShaderGeneratorsGLCommon() }
-    override val fontImageMapManager: FontMapManager by lazy { FontImageMapManager() }
+    // of the canvas: the images of the fonts are of the application that draws on it, and end with it
+    override val fontImageMapManager: FontMapManager get() = canvas.fontMaps
     override val fontVectorMapManager: FontMapManager get() = unsupported("vector font maps")
 
     override val properties: DriverProperties by lazy {
