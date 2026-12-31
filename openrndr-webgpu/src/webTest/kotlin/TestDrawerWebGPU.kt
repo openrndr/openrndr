@@ -30,6 +30,8 @@ import org.openrndr.draw.IndexType
 import org.openrndr.draw.indexBuffer
 import org.openrndr.webgpu.IndexBufferWebGPU
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.VolumeTextureImageBinding
+import org.openrndr.draw.ArrayTextureImageBinding
 import org.openrndr.draw.CubemapLayerImageBinding
 import org.openrndr.draw.arrayTexture
 import org.openrndr.draw.indexedCommand
@@ -1659,6 +1661,52 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(green, color(50, 50))
         assertColor(clear, color(150, 50))
+    }
+
+    @Test
+    fun computesTheLayersOfAnArrayTextureAndOfAVolumeTexture() = frame({
+        // every layer gets a color of its own: red, green
+        val layers = arrayTexture(4, 4, 2, type = ColorType.UINT8)
+        val volume = Driver.instance.createVolumeTexture(4, 4, 2, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+                as VolumeTextureWebGPU
+        val shader = ComputeShader.fromCode(
+            """
+            #version 450
+            layout(local_size_x = 4, local_size_y = 4, local_size_z = 2) in;
+            layout(rgba8) uniform writeonly image2DArray layers;
+            layout(rgba8) uniform writeonly image3D volume;
+            void main() {
+                ivec3 p = ivec3(gl_GlobalInvocationID);
+                vec4 color = p.z == 0 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 1.0, 0.0, 1.0);
+                imageStore(layers, p, color);
+                imageStore(volume, p, color.grba);
+            }
+            """.trimIndent(), "layers"
+        )
+        shader.image("layers", 0, ArrayTextureImageBinding(layers, 0, ImageAccess.WRITE))
+        shader.image("volume", 1, VolumeTextureImageBinding(volume, 0, ImageAccess.WRITE))
+        shader.execute(1, 1, 1)
+        clear(clear)
+        stroke = null
+        volume.filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+        // the layers of the array texture on the left half, those of the volume texture on the right half
+        shadeStyle = shadeStyle {
+            fragmentTransform = """
+                float layer = fract(c_boundsPosition.x * 2.0) < 0.5 ? 0.0 : 1.0;
+                x_fill = c_boundsPosition.x < 0.5
+                    ? texture(p_layers, vec3(0.5, 0.5, layer))
+                    : texture(p_volume, vec3(0.5, 0.5, layer * 0.5 + 0.25));
+            """.trimIndent()
+            parameter("layers", layers)
+            parameter("volume", volume)
+        }
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(red, color(25, 50))
+        assertColor(green, color(75, 50))
+        // the volume texture got the colors with red and green swapped
+        assertColor(green, color(125, 50))
+        assertColor(red, color(175, 50))
     }
 
     @Test

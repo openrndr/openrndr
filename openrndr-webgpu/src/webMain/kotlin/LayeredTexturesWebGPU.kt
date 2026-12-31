@@ -78,6 +78,11 @@ internal class LayersWebGPU(
     /** the view of all layers and levels, which shaders sample */
     val view: GPUTextureView = texture.createView(TextureViewDescriptor(dimension = dimension))
 
+    /** the view of all layers of one level, which a shader reads and writes as an image of layers */
+    fun levelView(level: Int): GPUTextureView = texture.createView(
+        TextureViewDescriptor(dimension = GPUTextureViewDimension.TwoDArray, baseMipLevel = level.toUInt(), mipLevelCount = 1u)
+    )
+
     /** the view of one level of one layer, which is drawn on */
     fun layerView(layer: Int, level: Int): GPUTextureView = texture.createView(
         TextureViewDescriptor(
@@ -332,7 +337,9 @@ class VolumeTextureWebGPU(
             size = Extent3D(width.toUInt(), height.toUInt(), depth.toUInt()),
             format = textureFormat,
             usage = GPUTextureUsage.TextureBinding or GPUTextureUsage.RenderAttachment or
-                    GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc,
+                    GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc or
+                    // the formats that shaders can read and write as images
+                    (if (textureFormat in storageFormats) GPUTextureUsage.StorageBinding else GPUTextureUsage.None),
             mipLevelCount = levels.toUInt(),
             dimension = GPUTextureDimension.ThreeD
         )

@@ -60,6 +60,7 @@ session storage of the page, so a page that is loaded again starts faster.
 - `texelFetch` from an array texture and `textureSize` of one are rewritten, the translator only takes the first in
   one form and does not give the number of layers: that is a uniform the driver sets. It is done for a sampler
   uniform that is named in the call, not for a sampler that a function gets as a parameter.
+  `imageLoad` and `imageStore` of an `image2DArray` are rewritten in the same way.
 - Volume textures and array cubemaps have nothing to write them with in the interface of openrndr for the browser.
   They are drawn on through a render target, an array cubemap is copied to from a cubemap, and `VolumeTextureWebGPU`
   and `ArrayCubemapWebGPU` have `write` and `fill` of their own.
@@ -95,6 +96,7 @@ WebGPU does not have these:
 - reading a vertex buffer or a shader storage buffer back without waiting: `readSuspend` waits for it
 - wrap modes other than clamp to edge, repeat and mirrored repeat
 - atomic counter buffers and buffer textures
+- arrays of images
 - resolving the depth of a multisampled render target
 - drawing on all layers of a texture at once (`attachLayered`), which takes a geometry shader
 
@@ -102,7 +104,7 @@ WebGPU does not have these:
 
 These are not done yet:
 
-- image bindings of anything but a level of a color buffer or of a side of a cubemap, and arrays of images
+- image bindings of cubemaps and array cubemaps as a whole, and of a single layer of an array or volume texture
 - index buffers in shaders
 - uniform blocks of shade styles; and vector font maps, which no driver of openrndr has
 - cubemaps of integers in shaders: WebGPU reads integers by the position of a pixel only, which a cubemap has not

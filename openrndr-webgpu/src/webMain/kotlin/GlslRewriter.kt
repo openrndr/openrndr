@@ -113,8 +113,9 @@ class GlslStorageBlock(val blockName: String, val instanceName: String, val bind
  *
  * @property format the format of the image in GLSL, as rgba8
  * @property access readonly, writeonly, or empty for both
+ * @property type image2D, image2DArray or image3D
  */
-class GlslImage(val name: String, val format: String, val access: String, val binding: Int)
+class GlslImage(val name: String, val format: String, val access: String, val binding: Int, val type: String = "image2D")
 
 /** An input of the vertex stage or an output of the fragment stage. */
 class GlslAttribute(val type: String, val name: String, val location: Int)
@@ -416,13 +417,13 @@ class GlslRewriter {
             }
             val image = if (top) imageDeclaration.find(line) else null
             if (image != null) {
-                val (layout, before, after, name) = image.destructured
+                val (layout, before, after, type, name) = image.destructured
                 // the format is what the layout has besides a binding
                 val format = layout.split(",").map { it.trim() }.firstOrNull { it.isNotEmpty() && "=" !in it }
                     ?: error("the image $name has no format, as in layout(rgba8)")
                 val access = (before + " " + after).split(Regex("""\s+""")).firstOrNull { it == "readonly" || it == "writeonly" } ?: ""
-                images.add(GlslImage(name, format, access, binding))
-                out.add("layout($format, set = 0, binding = ${binding++}) uniform $access image2D $name;")
+                images.add(GlslImage(name, format, access, binding, type))
+                out.add("layout($format, set = 0, binding = ${binding++}) uniform $access $type $name;")
                 continue
             }
             val uniform = if (top) uniformDeclaration.find(line) else null
@@ -526,6 +527,24 @@ class GlslRewriter {
                 uniforms.add(GlslUniform("int", layersUniform(texture.name), null))
             }
         }
+        // The translator only takes texelFetch from an array texture, and imageLoad and imageStore of an array image,
+        // with a position that is put together where it is used, and not one that is a variable or a constant: the
+        // position is put together again, with something that is not a constant in it. And it takes the width and
+        // height of an array texture, but not the number of its layers: that is a uniform, which the driver sets to
+        // that of the texture that is bound.
+        val arrayHelpers = if (textures.none { it.type.endsWith("2DArray") } && images.none { it.type == "image2DArray" }) "" else
+            """
+            ivec2 or_noConstant = ivec2(0);
+            #define or_texelFetchArray(or_s, or_p, or_l) texelFetch(or_s, ivec3((or_p).xy + or_noConstant, (or_p).z), or_l)
+            #define or_textureSizeArray(or_s, or_layers, or_l) ivec3(textureSize(or_s, or_l).xy, or_layers)
+            #define or_imageLoadArray(or_i, or_p) imageLoad(or_i, ivec3((or_p).xy + or_noConstant, (or_p).z))
+            #define or_imageStoreArray(or_i, or_p, or_v) imageStore(or_i, ivec3((or_p).xy + or_noConstant, (or_p).z), or_v)
+            """.trimIndent() + "\n"
+        if (blockLine < 0 && arrayHelpers.isNotEmpty()) {
+            // a shader without uniforms, inputs or outputs: after its version
+            val version = out.indexOfFirst { it.trimStart().startsWith("#version") }
+            out.add(version + 1, arrayHelpers)
+        }
         if (blockLine >= 0) {
             val arraysBlock = buildString {
                 if (arrays.isNotEmpty()) {
@@ -565,16 +584,7 @@ class GlslRewriter {
                     appendLine("};")
                 }
                 if (!late) append(arraysBlock)
-                if (textures.any { it.type.endsWith("2DArray") }) {
-                    // The translator only takes texelFetch from an array texture with a position that is put
-                    // together where it is used, and not one that is a variable or a constant: the position is put
-                    // together again, with something that is not a constant in it.
-                    appendLine("ivec2 or_noConstant = ivec2(0);")
-                    appendLine("#define or_texelFetchArray(or_s, or_p, or_l) texelFetch(or_s, ivec3((or_p).xy + or_noConstant, (or_p).z), or_l)")
-                    // and it takes the width and height of an array texture, but not the number of its layers: that
-                    // is a uniform, which the driver sets to that of the texture that is bound
-                    appendLine("#define or_textureSizeArray(or_s, or_layers, or_l) ivec3(textureSize(or_s, or_l).xy, or_layers)")
-                }
+                append(arrayHelpers)
                 if (stage == ShaderStageWebGPU.VERTEX) {
                     appendLine("float or_pointSize;")
                 }
@@ -591,6 +601,10 @@ class GlslRewriter {
             }
         }
         var text = out.joinToString("\n")
+        for (image in images.filter { it.type == "image2DArray" }) {
+            text = text.replace(Regex("""\bimageStore\s*\(\s*${image.name}\s*,"""), "or_imageStoreArray(${image.name},")
+                .replace(Regex("""\bimageLoad\s*\(\s*${image.name}\s*,"""), "or_imageLoadArray(${image.name},")
+        }
         for (texture in textures.filter { it.type.endsWith("2DArray") }) {
             text = text.replace(Regex("""\btexelFetch\s*\(\s*${texture.name}\s*,"""), "or_texelFetchArray(${texture.name},")
                 .replace(
@@ -668,7 +682,7 @@ class GlslRewriter {
         private val storageBlockDeclaration =
             Regex("""^\s*layout\s*\([^)]*\)\s*((?:\w+\s+)*)buffer\s+(\w+)\s*\{(.*)\}\s*(\w*)\s*;""")
         private val imageDeclaration = Regex(
-            """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:readonly\s+|writeonly\s+)*)uniform\s+((?:\w+\s+)*?)image2D\s+(\w+)\s*;"""
+            """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:readonly\s+|writeonly\s+)*)uniform\s+((?:\w+\s+)*?)(image2DArray|image2D|image3D)\s+(\w+)\s*;"""
         )
         private val directiveLine = Regex("""^\s*#\s*(\w+)(.*)$""")
         private val definedCondition = Regex("""(!?)\s*defined\s*\(?\s*(\w+)\s*\)?""")

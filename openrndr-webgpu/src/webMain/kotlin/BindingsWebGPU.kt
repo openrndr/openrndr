@@ -112,16 +112,34 @@ abstract class BindingsWebGPU internal constructor(
     private val images = stages.flatMap { (shader, stage) -> shader.images.map { it to stage } }
 
     /**
-     * What is bound to an image: a level of a color buffer, or of a side of a cubemap.
+     * What is bound to an image: a level of a color buffer or of a side of a cubemap, which are images of two
+     * dimensions, a level of an array texture, or a level of a volume texture.
      *
-     * @property layer the side of a cubemap, 0 for a color buffer
+     * @property layer the side of a cubemap, 0 for the others
      */
     private data class BoundImage(val texture: Any, val layer: Int, val level: Int) {
         val textureFormat: GPUTextureFormat
-            get() = (texture as? ColorBufferWebGPU)?.textureFormat ?: (texture as CubemapWebGPU).layers.textureFormat
+            get() = when (texture) {
+                is ColorBufferWebGPU -> texture.textureFormat
+                is CubemapWebGPU -> texture.layers.textureFormat
+                is ArrayTextureWebGPU -> texture.texture.textureFormat
+                else -> (texture as VolumeTextureWebGPU).textureFormat
+            }
 
-        fun view(): GPUTextureView =
-            (texture as? ColorBufferWebGPU)?.levelView(level) ?: (texture as CubemapWebGPU).layers.layerView(layer, level)
+        /** the type of image in GLSL that this is */
+        val type: String
+            get() = when (texture) {
+                is ArrayTextureWebGPU -> "image2DArray"
+                is VolumeTextureWebGPU -> "image3D"
+                else -> "image2D"
+            }
+
+        fun view(): GPUTextureView = when (texture) {
+            is ColorBufferWebGPU -> texture.levelView(level)
+            is CubemapWebGPU -> texture.layers.layerView(layer, level)
+            is ArrayTextureWebGPU -> texture.texture.levelView(level)
+            else -> (texture as VolumeTextureWebGPU).levelView(level)
+        }
     }
 
     /** what is bound to the images, by name */
@@ -160,7 +178,14 @@ abstract class BindingsWebGPU internal constructor(
         } + images.map { (image, stage) ->
             BindGroupLayoutEntry(
                 image.binding.toUInt(), stage,
-                storageTexture = StorageTextureBindingLayout(imageFormat(image), imageAccess(image))
+                storageTexture = StorageTextureBindingLayout(
+                    imageFormat(image), imageAccess(image),
+                    viewDimension = when (image.type) {
+                        "image2DArray" -> GPUTextureViewDimension.TwoDArray
+                        "image3D" -> GPUTextureViewDimension.ThreeD
+                        else -> GPUTextureViewDimension.TwoD
+                    }
+                )
             )
         } + textures.flatMap { (texture, stage) ->
             listOf(
@@ -256,6 +281,9 @@ abstract class BindingsWebGPU internal constructor(
         val bound = images.map { (image, _) ->
             val target = boundImages[image.name]
                 ?: error("no image is bound to ${image.name} of the shader $name")
+            require(target.type == image.type) {
+                "the image ${image.name} of the shader $name is declared as ${image.type}, what is bound to it is ${target.texture}"
+            }
             require(target.textureFormat == imageFormat(image)) {
                 "the image ${image.name} of the shader $name is declared as ${image.format}, what is bound to it is ${target.texture}"
             }
@@ -432,6 +460,9 @@ abstract class BindingsWebGPU internal constructor(
             is CubemapLayerImageBinding -> BoundImage(
                 imageBinding.cubemap as CubemapWebGPU, imageBinding.side.ordinal, imageBinding.level
             )
+            // all layers of an array texture, and all of a volume texture
+            is ArrayTextureImageBinding -> BoundImage(imageBinding.arrayTexture as ArrayTextureWebGPU, 0, imageBinding.level)
+            is VolumeTextureImageBinding -> BoundImage(imageBinding.volumeTexture as VolumeTextureWebGPU, 0, imageBinding.level)
             else -> unsupported("${imageBinding::class.simpleName}")
         }
     }
