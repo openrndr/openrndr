@@ -1,5 +1,6 @@
 package org.openrndr.awt
 
+import io.github.oshai.kotlinlogging.KotlinLogging
 import org.lwjgl.opengl.GL
 import org.lwjgl.opengl.GLCapabilities
 import org.lwjgl.opengl.awt.AWTGLCanvas
@@ -12,7 +13,10 @@ import org.openrndr.internal.gl3.DriverTypeGL
 import org.openrndr.platform.Platform
 import org.openrndr.platform.PlatformType
 import org.openrndr.Program
+import java.awt.AWTException
 import java.awt.Canvas
+
+private val logger = KotlinLogging.logger { }
 
 /**
  * The context attributes of OPENRNDR's OpenGL or OpenGL ES contexts
@@ -90,7 +94,16 @@ internal class GLCanvas(data: GLData) : AWTGLCanvas(data), CanvasSurface {
         }
         this.frame = frame
         try {
-            render()
+            try {
+                render()
+            } catch (e: RuntimeException) {
+                // software renderers and remote displays may have no swap control, lwjgl3-awt then makes no context
+                // for a canvas that asks for a swap interval
+                if (context != 0L || data.swapInterval == null || e.cause !is AWTException) throw e
+                logger.warn { "no OpenGL context with a swap interval (${e.cause?.message}), the canvas is drawn without vsync" }
+                data.swapInterval = null
+                render()
+            }
         } finally {
             this.frame = null
         }
