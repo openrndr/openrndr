@@ -5,6 +5,7 @@ import org.graphiks.webgpu.GPUTextureFormat
 import org.graphiks.webgpu.GPUTextureUsage
 import org.graphiks.webgpu.GPUTextureView
 import org.graphiks.webgpu.descriptors.Extent3D
+import org.graphiks.webgpu.descriptors.TexelCopyTextureInfo
 import org.graphiks.webgpu.descriptors.TextureDescriptor
 import org.openrndr.draw.BufferMultisample
 import org.openrndr.draw.DepthBuffer
@@ -34,7 +35,10 @@ class DepthBufferWebGPU(
 
     val texture: GPUTexture = driver.device.createTexture(
         TextureDescriptor(
-            Extent3D(width.toUInt(), height.toUInt()), textureFormat, GPUTextureUsage.RenderAttachment,
+            Extent3D(width.toUInt(), height.toUInt()), textureFormat,
+            // a depth buffer without samples can be copied
+            if (sampleCount > 1) GPUTextureUsage.RenderAttachment else
+                GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc or GPUTextureUsage.CopyDst,
             sampleCount = sampleCount.toUInt()
         )
     )
@@ -44,7 +48,20 @@ class DepthBufferWebGPU(
     override fun resolveTo(target: DepthBuffer) {
     }
 
-    override fun copyTo(target: DepthBuffer) = unsupported("copying depth buffers")
+    /** Copies depth and stencil to [target], which has the same size and format. Not for multisampled buffers. */
+    override fun copyTo(target: DepthBuffer) {
+        target as DepthBufferWebGPU
+        require(sampleCount == 1 && target.sampleCount == 1) { "multisampled depth buffers can not be copied" }
+        require(target.width == width && target.height == height && target.textureFormat == textureFormat) {
+            "a depth buffer is copied to one of the same size and format"
+        }
+        driver.submit()
+        val encoder = driver.device.createCommandEncoder()
+        encoder.copyTextureToTexture(
+            TexelCopyTextureInfo(texture), TexelCopyTextureInfo(target.texture), Extent3D(width.toUInt(), height.toUInt())
+        )
+        driver.device.queue.submit(listOf(encoder.finish()))
+    }
 
     private var destroyed = false
     override fun destroy() {

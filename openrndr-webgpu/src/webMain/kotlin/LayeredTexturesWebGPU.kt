@@ -27,6 +27,7 @@ import org.openrndr.draw.*
 import org.openrndr.utils.buffer.MPPBuffer
 import web.gl.TexImageSource
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
 import kotlin.js.unsafeCast
 
 /** What a shader samples: a view of a texture and how it is sampled. */
@@ -100,6 +101,17 @@ internal class LayersWebGPU(
             ArrayBuffer.wrap(source.buffer.unsafeCast<js.buffer.ArrayBuffer>()),
             TexelCopyBufferLayout(source.byteOffset.toULong(), (width * bytesPerPixel).toUInt(), height.toUInt()),
             Extent3D(width.toUInt(), height.toUInt())
+        )
+    }
+
+    /** Writes an image of the browser to a layer, with its bottom row in the first row as color buffers have it. */
+    fun writeImage(layer: Int, source: TexImageSource, x: Int, y: Int, width: Int, height: Int, level: Int) {
+        driver.submit()
+        copyExternalImage(
+            (driver.device.queue as org.graphiks.webgpu.browser.Queue).handler.unsafeCast<JsAny>(),
+            source.unsafeCast<JsAny>(),
+            (texture as org.graphiks.webgpu.browser.Texture).handler.unsafeCast<JsAny>(),
+            level, x, y, width, height, layer
         )
     }
 
@@ -186,7 +198,11 @@ class CubemapWebGPU(
     override fun write(
         side: CubemapSide, source: TexImageSource, sourceFormat: ColorFormat, sourceType: ColorType,
         x: Int, y: Int, level: Int
-    ) = unsupported("writing images of the browser to cubemaps")
+    ) {
+        // the image covers the side from (x, y) on, up to its own size
+        val size = maxOf(1, width shr level)
+        layers.writeImage(side.ordinal, source, x, y, size - x, size - y, level)
+    }
 
     override fun copyTo(target: ColorBuffer, fromSide: CubemapSide, fromLevel: Int, toLevel: Int) =
         (target as ColorBufferWebGPU).copiedTo(toLevel) { buffer, level ->

@@ -79,6 +79,7 @@ session storage of the page, so a page that is loaded again starts faster.
   instance other than 0 needs the `indirect-first-instance` feature of WebGPU, and the index of an instance in a
   shader then counts from that first instance. `read` gives the commands that were written, not what a compute
   shader made of them.
+- Where a program leaves the canvas partly transparent the page shows through it, as with the canvas of WebGL.
 - A program is not drawn while its canvas is scrolled out of view, as with the WebGL application; set `drawOutOfView`
   in the configuration to draw it anyway.
 - WebGPU does not fail the call that asks for something invalid, it reports the error a moment later. The driver logs
@@ -90,6 +91,10 @@ session storage of the page, so a page that is loaded again starts faster.
 WebGPU does not have these:
 
 - geometry and tessellation shaders
+- index buffers of 16 bit indices are not made, and index buffers are not read in shaders
+- reading a vertex buffer or a shader storage buffer back without waiting: `readSuspend` waits for it
+- wrap modes other than clamp to edge, repeat and mirrored repeat
+- vector font maps, and uniform blocks of shade styles
 - atomic counter buffers and buffer textures
 - resolving the depth of a multisampled render target
 - drawing on all layers of a texture at once (`attachLayered`), which takes a geometry shader
@@ -98,8 +103,8 @@ WebGPU does not have these:
 
 These are not done yet:
 
+- image bindings of anything but a level of a color buffer, and arrays of images
 - cubemaps of integers in shaders: WebGPU reads integers by the position of a pixel only, which a cubemap has not
-- image bindings of anything but color buffers
 
 What is not supported fails with a message that says so.
 

@@ -3,6 +3,7 @@ package org.openrndr.webgpu
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.graphiks.webgpu.GPUAdapter
 import org.graphiks.webgpu.GPUBufferUsage
+import org.graphiks.webgpu.browser.GPUCanvasAlphaMode
 import org.graphiks.webgpu.GPUDevice
 import org.graphiks.webgpu.GPUFeatureName
 import org.graphiks.webgpu.GPULoadOp
@@ -240,7 +241,10 @@ class SurfaceWebGPU private constructor(
                     viewFormats = setOf(srgbFormat(format)),
                     // copy source, to read the pixels of the canvas, and destination: a canvas without samples is
                     // drawn on a buffer that keeps what was drawn, which is copied to the canvas
-                    usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc or GPUTextureUsage.CopyDst
+                    usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc or GPUTextureUsage.CopyDst,
+                    // as the canvas of WebGL: where a program leaves the canvas partly transparent the page shows
+                    // through, the colors of openrndr are multiplied with their alpha
+                    alphaMode = GPUCanvasAlphaMode.Premultiplied
                 )
             )
         }

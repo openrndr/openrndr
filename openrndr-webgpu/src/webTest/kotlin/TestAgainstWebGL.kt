@@ -76,10 +76,15 @@ class TestAgainstWebGL {
             for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
                 val color = pixels.color(x, y)
                 val offset = (y * pixels.width + x) * 4
-                result[offset] = (color.r * 255).toInt()
-                result[offset + 1] = (color.g * 255).toInt()
-                result[offset + 2] = (color.b * 255).toInt()
-                result[offset + 3] = (color.alpha * 255).toInt()
+                // The pixels of WebGL are read through the browser, which gives colors that are not multiplied with
+                // their alpha, as the canvas has them: these are divided by it too.
+                val alpha = color.alpha
+                fun channel(value: Double) =
+                    ((if (alpha > 0.0 && alpha < 1.0) minOf(1.0, value / alpha) else value) * 255).toInt()
+                result[offset] = channel(color.r)
+                result[offset + 1] = channel(color.g)
+                result[offset + 2] = channel(color.b)
+                result[offset + 3] = (alpha * 255).toInt()
             }
             return result
         } finally {
@@ -212,6 +217,18 @@ class TestAgainstWebGL {
             vertexBuffer(vertices, DrawPrimitive.TRIANGLE_FAN)
         },
         "gray fill" to { stroke = null; fill = ColorRGBa(0.5, 0.25, 0.75, 1.0); rectangle(0.0, 0.0, 200.0, 100.0) },
+        // every blend mode, on a gradient: a half transparent color over a part of it
+        *BlendMode.entries.map { mode ->
+            "blend mode $mode" to fun Drawer.() {
+                stroke = null
+                shadeStyle = shadeStyle { fragmentTransform = "x_fill.rgb = vec3(c_boundsPosition.xy, 0.5);" }
+                rectangle(0.0, 0.0, 200.0, 100.0)
+                shadeStyle = null
+                drawStyle.blendMode = mode
+                fill = ColorRGBa(0.8, 0.4, 0.2, 0.5)
+                rectangle(40.0, 20.0, 120.0, 60.0)
+            }
+        }.toTypedArray(),
         // the filters of openrndr-filter, the shared ones and new ones
         "filter: copy" to { filtered(copy) },
         "filter: linearize" to { filtered(linearize) },

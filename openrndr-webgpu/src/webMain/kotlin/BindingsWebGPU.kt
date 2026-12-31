@@ -403,8 +403,11 @@ abstract class BindingsWebGPU internal constructor(
     override fun uniform(name: String, value: FloatArray) = floatArray(name, value.size) { floatArrayOf(value[it]) }
     override fun uniform(name: String, value: IntArray) = intArray(name, value.size) { intArrayOf(value[it]) }
 
-    override fun buffer(name: String, indexBuffer: IndexBuffer) = unsupported("buffers in shaders")
-    override fun buffer(name: String, vertexBuffer: VertexBuffer) = unsupported("buffers in shaders")
+    override fun buffer(name: String, indexBuffer: IndexBuffer) = unsupported("index buffers in shaders")
+
+    // as the view of the vertices that a compute style gets
+    override fun buffer(name: String, vertexBuffer: VertexBuffer) =
+        buffer(name, vertexBuffer.shaderStorageBufferView())
     override fun buffer(name: String, shaderStorageBuffer: ShaderStorageBuffer) {
         storageBuffers[name] = shaderStorageBuffer as ShaderStorageBufferWebGPU
     }

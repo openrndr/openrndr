@@ -40,8 +40,8 @@ import kotlin.js.ExperimentalWasmJsInterop
 import kotlin.js.JsAny
 import kotlin.js.unsafeCast
 
-private fun copyExternalImage(
-    queue: JsAny, source: JsAny, texture: JsAny, level: Int, x: Int, y: Int, width: Int, height: Int
+internal fun copyExternalImage(
+    queue: JsAny, source: JsAny, texture: JsAny, level: Int, x: Int, y: Int, width: Int, height: Int, layer: Int = 0
 ): Unit = js(
     """{
         var from = {};
@@ -50,7 +50,7 @@ private fun copyExternalImage(
         var to = {};
         to.texture = texture;
         to.mipLevel = level;
-        to.origin = [x, y];
+        to.origin = [x, y, layer];
         queue.copyExternalImageToTexture(from, to, [width, height]);
     }"""
 )

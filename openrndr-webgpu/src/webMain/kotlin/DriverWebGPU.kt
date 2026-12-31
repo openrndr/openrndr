@@ -700,14 +700,20 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         fun state(
             source: GPUBlendFactor, destination: GPUBlendFactor, operation: GPUBlendOperation = GPUBlendOperation.Add
         ) = BlendComponent(operation, source, destination).let { BlendState(it, it) }
+        // as the WebGL driver blends
         return when (blendMode) {
+            BlendMode.SUBTRACT -> BlendState(
+                BlendComponent(GPUBlendOperation.ReverseSubtract, GPUBlendFactor.SrcAlpha, GPUBlendFactor.One),
+                BlendComponent(GPUBlendOperation.Add, GPUBlendFactor.One, GPUBlendFactor.One)
+            )
+            BlendMode.MULTIPLY -> state(GPUBlendFactor.Dst, GPUBlendFactor.OneMinusSrcAlpha)
+            BlendMode.REMOVE -> state(GPUBlendFactor.Zero, GPUBlendFactor.OneMinusSrcAlpha)
             BlendMode.OVER -> state(GPUBlendFactor.One, GPUBlendFactor.OneMinusSrcAlpha)
             BlendMode.BLEND -> state(GPUBlendFactor.SrcAlpha, GPUBlendFactor.OneMinusSrcAlpha)
             BlendMode.ADD -> state(GPUBlendFactor.One, GPUBlendFactor.One)
             BlendMode.REPLACE -> null
             BlendMode.MIN -> state(GPUBlendFactor.One, GPUBlendFactor.One, GPUBlendOperation.Min)
             BlendMode.MAX -> state(GPUBlendFactor.One, GPUBlendFactor.One, GPUBlendOperation.Max)
-            else -> unsupported("the blend mode $blendMode")
         }
     }
 

@@ -18,6 +18,7 @@ import org.openrndr.draw.shaderStorageFormat
 import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgl.BufferWriterWebGL
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.unsafeCast
 
 /** The vertices of a vertex buffer in memory, which is where they are written before they are uploaded. */
 class VertexBufferShadowWebGPU(override val vertexBuffer: VertexBufferWebGPU) : VertexBufferShadow {
@@ -137,8 +138,21 @@ class VertexBufferWebGPU(
         )
     }
 
-    override fun write(source: MPPBuffer, targetByteOffset: Int, sourceByteOffset: Int, byteLength: Int) =
-        unsupported("writing a buffer to a vertex buffer")
+    override fun write(source: MPPBuffer, targetByteOffset: Int, sourceByteOffset: Int, byteLength: Int) {
+        if (byteLength == 0) return
+        require(byteLength % 4 == 0 && targetByteOffset % 4 == 0) { "vertices are written in multiples of 4 bytes" }
+        require(targetByteOffset + byteLength <= vertexFormat.size * vertexCount) {
+            "$byteLength bytes from $targetByteOffset do not fit in a vertex buffer of ${vertexFormat.size * vertexCount} bytes"
+        }
+        // after the recorded draws, which read the buffer as it was
+        driver.submit()
+        val view = source.dataView
+        driver.device.queue.writeBuffer(
+            buffer, targetByteOffset.toULong(),
+            org.graphiks.webgpu.ArrayBuffer.wrap(view.buffer.unsafeCast<ArrayBuffer>()),
+            (view.byteOffset + sourceByteOffset).toULong(), byteLength.toULong()
+        )
+    }
 
     private var view: ShaderStorageBufferWebGPU? = null
 
@@ -156,8 +170,19 @@ class VertexBufferWebGPU(
     /** is a part of the vertices only in the vertex stream of the driver yet? */
     internal val hasPending: Boolean get() = pendingData != null
 
-    override fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) =
-        unsupported("copying vertex buffers")
+    override fun copyTo(target: VertexBuffer, sourceOffset: Int, targetOffset: Int, sizeInBytes: Int) {
+        target as VertexBufferWebGPU
+        if (sizeInBytes == 0) return
+        require(sourceOffset % 4 == 0 && targetOffset % 4 == 0 && sizeInBytes % 4 == 0) {
+            "vertices are copied in multiples of 4 bytes"
+        }
+        require(target !== this) { "a vertex buffer is copied to another one" }
+        // what was streamed is in both buffers themselves after this
+        driver.submit()
+        val encoder = driver.device.createCommandEncoder()
+        encoder.copyBufferToBuffer(buffer, sourceOffset.toULong(), target.buffer, targetOffset.toULong(), sizeInBytes.toULong())
+        driver.device.queue.submit(listOf(encoder.finish()))
+    }
 
     override fun destroy() {
         if (!destroyed) {

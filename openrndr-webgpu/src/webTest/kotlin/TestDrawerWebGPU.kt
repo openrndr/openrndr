@@ -705,6 +705,89 @@ class TestDrawerWebGPU {
     }
 
     @Test
+    fun copiesAndWritesVertexBuffers() = frame({
+        clear(clear)
+        stroke = null
+        val format = vertexFormat { position(3) }
+        // a triangle that is copied to another buffer, which is drawn
+        val triangle = vertexBuffer(format, 3)
+        triangle.put { write(Vector3(10.0, 10.0, 0.0)); write(Vector3(60.0, 10.0, 0.0)); write(Vector3(10.0, 60.0, 0.0)) }
+        val copy = vertexBuffer(format, 3)
+        triangle.copyTo(copy)
+        fill = red
+        vertexBuffer(copy, DrawPrimitive.TRIANGLES)
+        // a triangle that is written from a buffer of bytes, from the second float of it on
+        val floats = MPPBuffer.allocate(10 * 4)
+        floats.putFloat(-1.0f)
+        for (value in listOf(110.0, 10.0, 0.0, 160.0, 10.0, 0.0, 110.0, 60.0, 0.0)) floats.putFloat(value.toFloat())
+        floats.rewind()
+        val written = vertexBuffer(format, 3)
+        written.write(floats, 0, 4, 36)
+        fill = green
+        vertexBuffer(written, DrawPrimitive.TRIANGLES)
+    }) { color ->
+        assertColor(red, color(20, 20))
+        assertColor(green, color(120, 20))
+        assertColor(clear, color(80, 20))
+    }
+
+    @Test
+    fun copiesDepthBuffers() = frame({
+        clear(clear)
+        stroke = null
+        // a near rectangle on the left half of a render target
+        val first = renderTarget(200, 100) { colorBuffer(); depthBuffer() }
+        isolatedWithTarget(first) {
+            ortho(first)
+            clear(ColorRGBa.BLACK)
+            depthWrite = true
+            depthTestPass = DepthTestPass.LESS_OR_EQUAL
+            translate(0.0, 0.0, -0.2)
+            fill = red
+            rectangle(0.0, 0.0, 100.0, 100.0)
+        }
+        // its depth, copied to another render target: a rectangle that is further away only shows on the right
+        val second = renderTarget(200, 100) { colorBuffer(); depthBuffer() }
+        first.depthBuffer!!.copyTo(second.depthBuffer!!)
+        // the color only, the depth is what was copied
+        second.clearColor(0, ColorRGBa.BLACK)
+        isolatedWithTarget(second) {
+            ortho(second)
+            depthWrite = true
+            depthTestPass = DepthTestPass.LESS_OR_EQUAL
+            translate(0.0, 0.0, -0.6)
+            fill = green
+            rectangle(0.0, 0.0, 200.0, 100.0)
+        }
+        image(second.colorBuffer(0))
+    }) { color ->
+        assertColor(ColorRGBa.BLACK, color(50, 50))
+        assertColor(green, color(150, 50))
+    }
+
+    @Test
+    fun writesAnImageOfTheBrowserToASideOfACubemap() = frame({
+        clear(clear)
+        stroke = null
+        val cube = cubemap(4)
+        for (side in CubemapSide.entries) {
+            cube.write(side, halfTransparentCanvas(4, 4).unsafeCast<TexImageSource>(), ColorFormat.RGBa, ColorType.UINT8, 0, 0, 0)
+        }
+        cube.filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+        // the left half of the canvas that was written is red, the right half is transparent
+        shadeStyle = shadeStyle {
+            fragmentTransform = "x_fill = texture(p_cube, vec3(1.0, 0.0, c_boundsPosition.x * 1.6 - 0.8));"
+            parameter("cube", cube)
+        }
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        val left = color(20, 50)
+        val right = color(180, 50)
+        // one half of the side is red and the other is not drawn
+        assertTrue((left.r > 0.9) != (right.r > 0.9), "$left and $right")
+    }
+
+    @Test
     fun drawsWithParametersThatAreStructs() = frame({
         fun light(color: ColorRGBa, gain: Double, weight: Double) = TestLight().also {
             it.color = color
