@@ -305,6 +305,10 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.SINT32_INT, 1, null)
     }
     private val emptyCubemap by lazy { CubemapWebGPU(this, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null) }
+    private val emptyArrayCubemap by lazy { ArrayCubemapWebGPU(this, 1, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null) }
+    private val emptyVolumeTexture by lazy {
+        VolumeTextureWebGPU(this, 1, 1, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null)
+    }
     private val emptyArrayTexture by lazy {
         ArrayTextureWebGPU(this, 1, 1, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null)
     }
@@ -319,6 +323,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         "isampler2D" -> emptySignedColorBuffer
         "samplerCube" -> emptyCubemap
         "sampler2DArray" -> emptyArrayTexture
+        "samplerCubeArray" -> emptyArrayCubemap
+        "sampler3D" -> emptyVolumeTexture
         else -> unsupported("$samplerType uniforms")
     }
 
@@ -392,7 +398,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
 
     override fun createArrayCubemap(
         width: Int, layers: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
-    ): ArrayCubemap = unsupported("array cubemaps")
+    ): ArrayCubemap = ArrayCubemapWebGPU(this, width, layers, format, type, levels, session)
+        .also { session?.track(it) }
 
     override fun createArrayTexture(
         width: Int, height: Int, layers: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
@@ -405,7 +412,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
 
     override fun createVolumeTexture(
         width: Int, height: Int, depth: Int, format: ColorFormat, type: ColorType, levels: Int, session: Session?
-    ): VolumeTexture = unsupported("volume textures")
+    ): VolumeTexture = VolumeTextureWebGPU(this, width, height, depth, format, type, levels, session)
+        .also { session?.track(it) }
 
     override fun createBufferTexture(
         elementCount: Int, format: ColorFormat, type: ColorType, session: Session?
@@ -498,10 +506,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         // before the encoder is taken: buffers of another size submit what is recorded
         if (target !is RenderTargetWebGPU) canvasBuffers()
         val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
-        val targetViews = when (target) {
-            is RenderTargetWebGPU -> target.targets.map { it.view() }
-            else -> listOf(canvasSampleBuffer().levelView(0))
-        }
+        val targets = (target as? RenderTargetWebGPU)?.targets
+        val targetViews = targets?.map { it.view() } ?: listOf(canvasSampleBuffer().levelView(0))
         // the samples of the canvas are resolved to its texture, of which the view encodes linear colors as sRGB
         val resolveView = if (target is RenderTargetWebGPU) null else
             surface.currentTexture().createView(TextureViewDescriptor(format = surface.srgbFormat))
@@ -522,6 +528,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
                         view = view,
                         loadOp = if (clear != null) GPULoadOp.Clear else GPULoadOp.Load,
                         storeOp = GPUStoreOp.Store,
+                        // the layer of a volume texture
+                        depthSlice = targets?.get(index)?.depthSlice?.toUInt(),
                         resolveTarget = resolveView,
                         clearValue = clear?.let { Color(it.r, it.g, it.b, if (opaque[index]) 1.0 else it.alpha) }
                     )

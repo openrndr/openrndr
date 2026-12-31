@@ -46,6 +46,9 @@ session storage of the page, so a page that is loaded again starts faster.
   numbers and constructors: `vec3(1.0, 0.5, 0.2)`, `mat3(1.0)`, `float[2](0.5, 2.0)`. Another expression is left out
   with a warning, and the uniform starts at zero.
 - A color attachment that the fragment shader has no output for is left as it is.
+- Volume textures and array cubemaps have nothing to write them with in the interface of openrndr for the browser.
+  They are drawn on through a render target, an array cubemap is copied to from a cubemap, and `VolumeTextureWebGPU`
+  and `ArrayCubemapWebGPU` have `write` and `fill` of their own.
 - A color buffer of format `RGB` is a texture with four channels of which the alpha is kept at 1, WebGPU has no
   textures with three. It takes as much memory as one of format `RGBa`.
 - Color buffers of integers, and of 32 bit floats on devices without `float32-blendable`, are drawn on without
@@ -71,7 +74,7 @@ WebGPU does not have these:
 
 These are not done yet:
 
-- volume textures and array cubemaps
+- mipmaps of volume textures, and drawing on all layers of a texture at once (`attachLayered`)
 - command buffers
 - integer samplers other than `isampler2D` and `usampler2D`, and integer color buffers other than `RGBa` with
   `UINT8_INT`, `UINT16_INT`, `UINT32_INT` or `SINT32_INT` and `R` with `UINT32_INT`

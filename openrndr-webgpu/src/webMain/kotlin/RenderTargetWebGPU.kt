@@ -94,6 +94,8 @@ class RenderTargetWebGPU(
         val format: GPUTextureFormat, val view: () -> GPUTextureView,
         /** without alpha: the alpha of the texture stays 1 */
         val opaque: Boolean = false,
+        /** the layer of a texture of three dimensions that is drawn on, of which [view] is a level */
+        val depthSlice: Int? = null,
         val fill: (ColorRGBa) -> Unit
     )
 
@@ -115,6 +117,19 @@ class RenderTargetWebGPU(
                 is CubemapAttachment -> (it.cubemap as CubemapWebGPU).layers.let { layers ->
                     Target(layers.textureFormat, { layers.layerView(it.side.ordinal, it.level) }) { color ->
                         layers.fill(color, it.side.ordinal, it.level)
+                    }
+                }
+
+                is ArrayCubemapAttachment -> (it.arrayCubemap as ArrayCubemapWebGPU).let { cubemaps ->
+                    val layer = cubemaps.textureLayer(it.side, it.layer)
+                    Target(cubemaps.texture.textureFormat, { cubemaps.texture.layerView(layer, it.level) }) { color ->
+                        cubemaps.texture.fill(color, layer, it.level)
+                    }
+                }
+
+                is VolumeTextureAttachment -> (it.volumeTexture as VolumeTextureWebGPU).let { volume ->
+                    Target(volume.textureFormat, { volume.levelView(it.level) }, depthSlice = it.layer) { color ->
+                        volume.fill(color, it.layer, it.level)
                     }
                 }
 
@@ -167,8 +182,15 @@ class RenderTargetWebGPU(
         blendModes.add(BlendMode.OVER)
     }
 
-    override fun attach(arrayCubemap: ArrayCubemap, side: CubemapSide, layer: Int, level: Int, name: String?) =
-        unsupported("array cubemaps")
+    override fun attach(arrayCubemap: ArrayCubemap, side: CubemapSide, layer: Int, level: Int, name: String?) {
+        require(sampleCount == 1) { "a multisampled render target does not draw on array cubemaps" }
+        require(arrayCubemap.width shr level == effectiveWidth && arrayCubemap.width shr level == effectiveHeight) {
+            "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${arrayCubemap.width shr level} (level $level)"
+        }
+        driver.endPass()
+        colorAttachments.add(ArrayCubemapAttachment(colorAttachments.size, name, arrayCubemap, side, layer, level))
+        blendModes.add(BlendMode.OVER)
+    }
 
     override fun attach(cubemap: Cubemap, side: CubemapSide, level: Int, name: String?) {
         require(sampleCount == 1) { "a multisampled render target does not draw on cubemaps" }
@@ -179,8 +201,15 @@ class RenderTargetWebGPU(
         colorAttachments.add(CubemapAttachment(colorAttachments.size, name, cubemap, side, level))
         blendModes.add(BlendMode.OVER)
     }
-    override fun attach(volumeTexture: VolumeTexture, layer: Int, level: Int, name: String?) =
-        unsupported("volume textures")
+    override fun attach(volumeTexture: VolumeTexture, layer: Int, level: Int, name: String?) {
+        require(sampleCount == 1) { "a multisampled render target does not draw on volume textures" }
+        require(volumeTexture.width shr level == effectiveWidth && volumeTexture.height shr level == effectiveHeight) {
+            "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${volumeTexture.width shr level} x ${volumeTexture.height shr level} (level $level)"
+        }
+        driver.endPass()
+        colorAttachments.add(VolumeTextureAttachment(colorAttachments.size, name, volumeTexture, layer, level))
+        blendModes.add(BlendMode.OVER)
+    }
 
     override fun attachLayered(arrayTexture: ArrayTexture, level: Int, name: String?) = unsupported("array textures")
     override fun attachLayered(arrayCubemap: ArrayCubemap, level: Int, name: String?) = unsupported("array cubemaps")

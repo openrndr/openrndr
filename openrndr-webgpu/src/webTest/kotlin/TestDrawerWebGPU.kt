@@ -72,6 +72,8 @@ import org.openrndr.shape.Rectangle
 import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.DriverWebGPU
+import org.openrndr.webgpu.ArrayCubemapWebGPU
+import org.openrndr.webgpu.VolumeTextureWebGPU
 import org.openrndr.webgpu.PixelsWebGPU
 import org.openrndr.webgpu.ShaderStorageBufferWebGPU
 import web.dom.ElementId
@@ -355,6 +357,119 @@ class TestDrawerWebGPU {
                 target.colorBuffer(0).bytes()
             )
         }) { }
+    }
+
+    @Test
+    fun samplesAndDrawsOnVolumeTextures() = runTest {
+        var volume: VolumeTextureWebGPU? = null
+        runFrame({
+            clear(clear)
+            val made = Driver.instance.createVolumeTexture(4, 4, 2, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+                    as VolumeTextureWebGPU
+            volume = made
+            // red in the first layer, green in the second one
+            val pixels = MPPBuffer.allocate(4 * 4 * 2 * 4)
+            for (layer in 0 until 2) repeat(16) {
+                listOf(if (layer == 0) 255 else 0, if (layer == 1) 255 else 0, 0, 255).forEach { pixels.put(it.toByte()) }
+            }
+            pixels.rewind()
+            made.write(pixels)
+            made.filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+            fun sample(z: Double, x: Double) {
+                shadeStyle = shadeStyle {
+                    fragmentTransform = "x_fill = texture(p_volume, vec3(0.5, 0.5, p_z));"
+                    parameter("volume", made)
+                    parameter("z", z)
+                }
+                rectangle(x, 0.0, 50.0, 100.0)
+            }
+            stroke = null
+            sample(0.25, 0.0)
+            sample(0.75, 50.0)
+            // the second layer is drawn on: blue, with a white left half
+            val target = renderTarget(4, 4) { volumeTexture(made, 1) }
+            isolatedWithTarget(target) {
+                ortho(target)
+                clear(blue)
+                shadeStyle = null
+                fill = ColorRGBa.WHITE
+                rectangle(0.0, 0.0, 2.0, 4.0)
+            }
+            shadeStyle = shadeStyle {
+                fragmentTransform = "x_fill = texture(p_volume, vec3(c_boundsPosition.x, 0.5, 0.75));"
+                parameter("volume", made)
+            }
+            rectangle(100.0, 0.0, 100.0, 100.0)
+        }, prepare = {}) { color ->
+            assertColor(red, color(25, 50))
+            assertColor(green, color(75, 50))
+            assertColor(ColorRGBa.WHITE, color(120, 50))
+            assertColor(blue, color(180, 50))
+        }
+        assertTrue(volume != null)
+    }
+
+    @Test
+    fun copiesALayerOfAVolumeTexture() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            val volume = Driver.instance.createVolumeTexture(2, 2, 3, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+                    as VolumeTextureWebGPU
+            volume.fill(red, 0)
+            volume.fill(green, 1)
+            volume.fill(blue, 2)
+            val layer = colorBuffer(2, 2)
+            val bytes = MPPBuffer.allocate(16)
+            volume.copyTo(layer, 1)
+            @Suppress("UNCHECKED_CAST")
+            layer.readSuspend(bytes.dataView as ArrayBufferView<ArrayBufferLike>)
+            assertEquals(listOf(0, 255, 0, 255), List(4) { bytes.dataView.getUint8(it).toInt() and 0xff })
+            volume.copyTo(layer, 2)
+            @Suppress("UNCHECKED_CAST")
+            layer.readSuspend(bytes.dataView as ArrayBufferView<ArrayBufferLike>)
+            assertEquals(listOf(0, 0, 255, 255), List(4) { bytes.dataView.getUint8(12 + it).toInt() and 0xff })
+        }) { }
+    }
+
+    @Test
+    fun samplesAndDrawsOnArrayCubemaps() = frame({
+        clear(clear)
+        val cubes = Driver.instance.createArrayCubemap(2, 2, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+                as ArrayCubemapWebGPU
+        // the first cubemap is red, the second one green with a blue side that is drawn on through a render target
+        for (side in CubemapSide.entries) {
+            cubes.fill(red, side, 0)
+            cubes.fill(green, side, 1)
+        }
+        val target = renderTarget(2, 2) { arrayCubemap(cubes, CubemapSide.POSITIVE_X, 1) }
+        isolatedWithTarget(target) { clear(blue) }
+        // the second cubemap, copied to a cubemap
+        val cube = cubemap(2)
+        cubes.copyTo(1, cube)
+
+        stroke = null
+        fun sample(direction: Vector3, layer: Int, x: Double) {
+            shadeStyle = shadeStyle {
+                fragmentTransform = "x_fill = texture(p_cubes, vec4(p_direction, float(p_layer)));"
+                parameter("cubes", cubes)
+                parameter("direction", direction)
+                parameter("layer", layer)
+            }
+            rectangle(x, 0.0, 40.0, 100.0)
+        }
+        sample(Vector3.UNIT_X, 0, 0.0)
+        sample(Vector3.UNIT_X, 1, 40.0)
+        sample(-Vector3.UNIT_X, 1, 80.0)
+        shadeStyle = shadeStyle {
+            fragmentTransform = "x_fill = texture(p_cube, c_boundsPosition.x < 0.5 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0));"
+            parameter("cube", cube)
+        }
+        rectangle(120.0, 0.0, 80.0, 100.0)
+    }) { color ->
+        assertColor(red, color(20, 50))
+        assertColor(blue, color(60, 50))
+        assertColor(green, color(100, 50))
+        assertColor(blue, color(140, 50))
+        assertColor(green, color(180, 50))
     }
 
     @Test

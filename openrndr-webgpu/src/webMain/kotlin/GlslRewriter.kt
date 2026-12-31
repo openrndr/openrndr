@@ -614,6 +614,7 @@ class GlslRewriter {
             "sampler2D" to "texture2D",
             "sampler3D" to "texture3D",
             "samplerCube" to "textureCube",
+            "samplerCubeArray" to "textureCubeArray",
             "sampler2DArray" to "texture2DArray",
             "isampler2D" to "itexture2D",
             "usampler2D" to "utexture2D",

@@ -187,6 +187,8 @@ abstract class BindingsWebGPU internal constructor(
         "sampler2D", "isampler2D", "usampler2D" -> GPUTextureViewDimension.TwoD
         "samplerCube" -> GPUTextureViewDimension.Cube
         "sampler2DArray" -> GPUTextureViewDimension.TwoDArray
+        "samplerCubeArray" -> GPUTextureViewDimension.CubeArray
+        "sampler3D" -> GPUTextureViewDimension.ThreeD
         else -> unsupported("$samplerType uniforms")
     }
 
