@@ -12,15 +12,24 @@ import kotlin.js.js
 /** Translates the GLSL of openrndr, after [GlslRewriter], to the WGSL that WebGPU takes. */
 interface ShaderTranslator {
     /** @throws IllegalStateException when the source does not compile, with the messages of the compiler */
-    suspend fun translate(glsl: String, stage: ShaderStageWebGPU): String
+    fun translate(glsl: String, stage: ShaderStageWebGPU): String
 }
 
-/** glslang and naga, as loaded by [importTranslators] */
+/** the module of glslang and naga, as loaded by [importTranslators] */
 private external interface Translators : JsAny
 
+// 'glslang-wasm-module' is the Emscripten module of the glslang-wasm package, which the package itself only gives
+// through functions that return promises. webpack.config.d/glslang.js has the alias for it.
 private fun importTranslators(): Promise<Translators> = js(
-    """Promise.all([import('glslang-wasm'), import('naga-wasm')]).then(function (modules) {
-        return Promise.all([modules[0].createGlslang(), modules[1].init()]).then(function (loaded) {
+    """Promise.all([import('glslang-wasm-module'), import('naga-wasm')]).then(function (modules) {
+        var options = {};
+        options.print = function () {};
+        options.printErr = function () {};
+        return Promise.all([modules[0].default(options), modules[1].init()]).then(function (loaded) {
+            if (!loaded[0]._initialize()) {
+                throw new Error('glslang initialization failed');
+            }
+            loaded[0].resolveInclude = function () { return 0; };
             var translators = {};
             translators.glslang = loaded[0];
             translators.naga = modules[1];
@@ -29,39 +38,47 @@ private fun importTranslators(): Promise<Translators> = js(
     })"""
 )
 
-private fun translateGlsl(translators: Translators, source: String, stage: String): Promise<JsString> = js(
+// the arguments of _check are those of the compile function of glslang-wasm: the Vulkan client, no default version or
+// includes, SPIR-V 1.0, which is what naga reads
+private fun translateGlsl(translators: Translators, source: String, stage: Int): JsString = js(
     """(function () {
-        var options = {};
-        options.stage = stage;
-        options.client = 'vulkan';
-        options.spirvVersion = '1.0';
-        return translators.glslang.compile(source, options).then(function (result) {
-            if (!result.spirv) {
-                throw new Error(result.log);
-            }
-            var input = {};
-            input.from = 'spirv';
-            input.to = 'wgsl';
-            input.source = result.spirv;
-            return translators.naga.translate(input);
-        });
+        var glslang = translators.glslang;
+        var sourcePointer = glslang.stringToNewUTF8(source);
+        var emptyPointer = glslang.stringToNewUTF8('');
+        var log = glslang.UTF8ToString(
+            glslang._check(sourcePointer, emptyPointer, stage, 2, 100, 1, 0, emptyPointer, 0, 65536, 0, 0, 1, 0)
+        );
+        glslang._free(sourcePointer);
+        glslang._free(emptyPointer);
+        var length = glslang._spirvLength();
+        if (!length) {
+            throw new Error(log);
+        }
+        var start = glslang._spirvData() / 4;
+        var input = {};
+        input.from = 'spirv';
+        input.to = 'wgsl';
+        input.source = glslang.HEAPU32.slice(start, start + length);
+        return translators.naga.translate(input);
     })()"""
 )
 
 /**
  * Translates GLSL to SPIR-V with glslang and SPIR-V to WGSL with naga, both as WebAssembly.
  *
- * The two modules are about 4 MB together (1.4 MB compressed). They are loaded when the first shader is translated.
+ * The two modules are about 4 MB together (1.4 MB compressed), [load] fetches them.
  */
-class ShaderTranslatorGlslangNaga : ShaderTranslator {
-    private var translators: Translators? = null
+class ShaderTranslatorGlslangNaga private constructor(private val translators: Translators) : ShaderTranslator {
 
-    override suspend fun translate(glsl: String, stage: ShaderStageWebGPU): String {
-        val translators = translators ?: importTranslators().await().also { translators = it }
+    override fun translate(glsl: String, stage: ShaderStageWebGPU): String {
         return try {
-            translateGlsl(translators, glsl, stage.stageName).await().toString()
+            translateGlsl(translators, glsl, stage.glslangStage).toString()
         } catch (e: Throwable) {
             error("the ${stage.stageName} shader does not translate to WGSL: ${e.message}")
         }
+    }
+
+    companion object {
+        suspend fun load(): ShaderTranslatorGlslangNaga = ShaderTranslatorGlslangNaga(importTranslators().await())
     }
 }

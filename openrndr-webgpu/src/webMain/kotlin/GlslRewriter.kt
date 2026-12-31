@@ -1,9 +1,14 @@
 package org.openrndr.webgpu
 
-/** The stage of a shader, with the name the translator knows it by. */
-enum class ShaderStageWebGPU(val stageName: String) {
-    VERTEX("vertex"),
-    FRAGMENT("fragment")
+/**
+ * The stage of a shader.
+ *
+ * @property stageName the name of the stage in messages and in the names of uniform blocks
+ * @property glslangStage the number glslang knows the stage by
+ */
+enum class ShaderStageWebGPU(val stageName: String, val glslangStage: Int) {
+    VERTEX("vertex", 0),
+    FRAGMENT("fragment", 4)
 }
 
 /** A uniform of a plain type, a member of the uniform block of its stage. */

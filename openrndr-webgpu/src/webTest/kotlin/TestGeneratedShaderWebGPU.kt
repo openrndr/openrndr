@@ -148,7 +148,7 @@ class TestGeneratedShaderWebGPU {
         device.pushErrorScope(GPUErrorFilter.Validation)
 
         val (vertex, fragment) = GlslRewriter().rewriteProgram(generatedRectangleVertexShader, generatedRectangleFragmentShader)
-        val translator = ShaderTranslatorGlslangNaga()
+        val translator = ShaderTranslatorGlslangNaga.load()
         val vertexModule = device.createShaderModule(
             ShaderModuleDescriptor(translator.translate(vertex.source, ShaderStageWebGPU.VERTEX))
         )

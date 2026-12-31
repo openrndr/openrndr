@@ -7,3 +7,10 @@ config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:/, (resourc
 }));
 config.resolve = config.resolve || {};
 config.resolve.fallback = Object.assign({}, config.resolve.fallback, { module: false, fs: false, path: false, url: false });
+
+// the Emscripten module of glslang-wasm, which the package does not export. openrndr-webgpu calls it directly to
+// compile shaders without waiting for a promise.
+const path = require('path');
+config.resolve.alias = Object.assign({}, config.resolve.alias, {
+    'glslang-wasm-module': path.join(path.dirname(require.resolve('glslang-wasm')), 'glslang.js')
+});
