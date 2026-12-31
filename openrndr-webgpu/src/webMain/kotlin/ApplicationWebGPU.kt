@@ -16,6 +16,7 @@ import org.openrndr.internal.ImageDriver
 import org.openrndr.internal.KeyboardDriver
 import org.openrndr.math.Vector2
 import org.openrndr.textshapingdriver.harfbuzzjs.TextShapingDriverHarfBuzzJs
+import org.openrndr.webgl.ApplicationWebGL
 import org.openrndr.webgl.CanvasInput
 import org.openrndr.webgl.KeyboardDriverWebGL
 import web.animations.requestAnimationFrame
@@ -34,7 +35,8 @@ private val logger = KotlinLogging.logger { }
  * An application that draws its program on a canvas with WebGPU.
  *
  * This is the start of it: the program is set up and drawn every frame, and the canvas follows the size it has on the
- * page, with the input of the canvas. A page can have one such application.
+ * page, with the input of the canvas. A page can have one such application. In a browser without WebGPU the program
+ * is drawn with WebGL instead.
  */
 class ApplicationWebGPU(override var program: Program, override var configuration: Configuration) : Application() {
     init {
@@ -49,6 +51,10 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     private var referenceTime = 0.0
 
     private var input: CanvasInput? = null
+
+    /** the application that draws the program with WebGL, when the browser has no WebGPU */
+    var fallback: ApplicationWebGL? = null
+        private set
 
     /**
      * Gives the canvas the number of pixels it covers on the page.
@@ -90,7 +96,15 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         resizeCanvas()
 
         logger.debug { "requesting a WebGPU device" }
-        val surface = SurfaceWebGPU.create(canvas)
+        val surface = try {
+            SurfaceWebGPU.create(canvas)
+        } catch (e: Throwable) {
+            // the canvas has no context yet, so it can still get one of WebGL. The application of WebGL makes itself
+            // the application of the program, only the set up and the frames are passed on to it.
+            logger.warn { "WebGPU is not available (${e.message}), the program is drawn with WebGL" }
+            fallback = ApplicationWebGL(program, configuration).also { it.setup() }
+            return
+        }
         // the translators of the shaders are fetched here, so that shaders can be created without waiting
         val driver = DriverWebGPU(surface, ShaderTranslatorGlslangNaga.load())
         this.driver = driver
@@ -130,6 +144,10 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     }
 
     override fun loop() {
+        fallback?.let {
+            it.loop()
+            return
+        }
         if (resizeCanvas()) {
             program.window.sized.trigger(WindowEvent(WindowEventType.RESIZED, Vector2.ZERO, windowSize, true))
         }
