@@ -88,8 +88,17 @@ class SurfaceWebGPU private constructor(
     /** the optional features of WebGPU that the device has */
     val features: Set<GPUFeatureName> = emptySet(),
     /** what the device rejected */
-    val errors: ErrorsWebGPU = ErrorsWebGPU()
+    val errors: ErrorsWebGPU = ErrorsWebGPU(),
+    /** counts the surfaces of the device */
+    private val users: Users = Users()
 ) : AutoCloseable {
+    internal class Users {
+        var count = 0
+    }
+
+    init {
+        users.count++
+    }
 
     val width: Int get() = canvas.width
     val height: Int get() = canvas.height
@@ -181,8 +190,11 @@ class SurfaceWebGPU private constructor(
     override fun close() {
         offscreenTexture?.close()
         surface.close()
-        device.close()
-        adapter.close()
+        // the device is given up with its last surface
+        if (--users.count == 0) {
+            device.close()
+            adapter.close()
+        }
     }
 
     /** the format of the views of the canvas that take linear colors and store them as sRGB */
@@ -205,6 +217,30 @@ class SurfaceWebGPU private constructor(
         }
 
         /**
+         * Configures [canvas] for the device of [other], so that one driver can draw on both.
+         */
+        fun create(canvas: HTMLCanvasElement, other: SurfaceWebGPU): SurfaceWebGPU {
+            val surface = canvas.unsafeCast<org.graphiks.webgpu.browser.HTMLCanvasElement>().getCanvasSurface()
+            configure(surface, other.device, other.format)
+            return SurfaceWebGPU(
+                canvas, other.adapter, other.device, surface, other.format, other.features, other.errors, other.users
+            )
+        }
+
+        private fun configure(surface: CanvasSurface, device: GPUDevice, format: GPUTextureFormat) {
+            surface.configure(
+                SurfaceConfiguration(
+                    device = device,
+                    format = format,
+                    // the driver draws linear colors into a view that encodes them as sRGB
+                    viewFormats = setOf(srgbFormat(format)),
+                    // copy source, to read the pixels of the canvas
+                    usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc
+                )
+            )
+        }
+
+        /**
          * Requests a WebGPU device and configures [canvas] for it.
          *
          * @throws IllegalStateException when the browser has no WebGPU, or no adapter or device for it
@@ -221,16 +257,7 @@ class SurfaceWebGPU private constructor(
             ).getOrThrow()
             val surface = canvas.unsafeCast<org.graphiks.webgpu.browser.HTMLCanvasElement>().getCanvasSurface()
             val format = surface.preferredCanvasFormat ?: GPUTextureFormat.BGRA8Unorm
-            surface.configure(
-                SurfaceConfiguration(
-                    device = device,
-                    format = format,
-                    // the driver draws linear colors into a view that encodes them as sRGB
-                    viewFormats = setOf(srgbFormat(format)),
-                    // copy source, to read the pixels of the canvas
-                    usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc
-                )
-            )
+            configure(surface, device, format)
             return SurfaceWebGPU(canvas, adapter, device, surface, format, features.toSet(), errors)
         }
     }

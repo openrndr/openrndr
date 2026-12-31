@@ -61,6 +61,24 @@ private var nextContextID = 1L
 internal fun unsupported(what: String): Nothing = error("$what: not supported by the WebGPU driver yet")
 
 /**
+ * What the driver keeps of one canvas: the bound render targets, and the buffers that are drawn on for the canvas.
+ * A page can have several canvases that are drawn on by one driver, with one device; see [DriverWebGPU.makeCurrent].
+ */
+class CanvasWebGPU internal constructor(val surface: SurfaceWebGPU) {
+    /** the bound render targets, the last one is drawn on */
+    internal val targets = ArrayDeque<RenderTarget>()
+    internal var depth: DepthBufferWebGPU? = null
+    internal var samples: ColorBufferWebGPU? = null
+
+    internal fun destroyBuffers() {
+        depth?.destroy()
+        depth = null
+        samples?.destroy()
+        samples = null
+    }
+}
+
+/**
  * The start of a driver that draws with WebGPU.
  *
  * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, which can
@@ -73,15 +91,70 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * What is drawn is recorded in render passes and reaches the canvas with [submit], which the application calls at the
  * end of a frame.
  *
- * @param surface the canvas and the device that draws on it
+ * One driver draws on all canvases of a page, one at a time: on the one that was [made current][makeCurrent]. What
+ * is made with the driver can be drawn on each of them.
+ *
+ * @param surface the first canvas, and the device that draws on it
  * @param translator translates the GLSL of openrndr to WGSL
  */
-class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver, IndexBufferWriter,
+class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver, IndexBufferWriter,
     ShareGroups {
+    private val canvases = mutableListOf(CanvasWebGPU(surface))
+
+    /** the canvas that is drawn on when no render target is bound */
+    var canvas: CanvasWebGPU = canvases[0]
+        private set
+
+    /** the surface of the [canvas] that is drawn on now */
+    val surface: SurfaceWebGPU get() = canvas.surface
     val device: GPUDevice = surface.device
 
-    /** the bound render targets, the last one is drawn on */
-    internal val targets = ArrayDeque<RenderTarget>()
+    /** set when the device was lost, after which nothing is drawn anymore */
+    var deviceLost = false
+
+    /** set when the driver was [closed][close] */
+    var closed = false
+        private set
+
+    /** the bound render targets of the canvas, the last one is drawn on */
+    internal val targets: ArrayDeque<RenderTarget> get() = canvas.targets
+
+    /**
+     * Adds a canvas that the driver draws on. Its [surface] is of the device of the driver, see [SurfaceWebGPU.create].
+     */
+    fun addCanvas(surface: SurfaceWebGPU): CanvasWebGPU = CanvasWebGPU(surface).also { canvases.add(it) }
+
+    /**
+     * Makes [canvas] the one that is drawn on, after what is recorded for the canvas before it is submitted.
+     *
+     * @return the canvas that was drawn on until now
+     */
+    fun makeCurrent(canvas: CanvasWebGPU): CanvasWebGPU {
+        val previous = this.canvas
+        if (previous !== canvas && canvas in canvases) {
+            submit()
+            this.canvas = canvas
+        }
+        return previous
+    }
+
+    /**
+     * Gives up [canvas] and what the driver holds for it. The driver is [closed][close] with its last canvas.
+     */
+    fun removeCanvas(canvas: CanvasWebGPU) {
+        if (canvas !in canvases) return
+        if (canvases.size == 1) {
+            close()
+            return
+        }
+        if (this.canvas === canvas) {
+            submit()
+            this.canvas = canvases.first { it !== canvas }
+        }
+        canvases.remove(canvas)
+        canvas.destroyBuffers()
+        canvas.surface.close()
+    }
 
     init {
         logger.debug { "Creating WebGPU driver" }
@@ -261,8 +334,16 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
      */
     val canvasSampleCount = 4
 
-    private var canvasDepth: DepthBufferWebGPU? = null
-    private var canvasSamples: ColorBufferWebGPU? = null
+    private var canvasDepth: DepthBufferWebGPU?
+        get() = canvas.depth
+        set(value) {
+            canvas.depth = value
+        }
+    private var canvasSamples: ColorBufferWebGPU?
+        get() = canvas.samples
+        set(value) {
+            canvas.samples = value
+        }
 
     /**
      * Makes the buffers of the canvas again when the canvas has another size. What is recorded is submitted first,
@@ -958,18 +1039,19 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
      * and the device. Nothing can be drawn with it afterwards.
      */
     fun close() {
+        if (closed) return
         submit()
+        closed = true
         shaders.toList().forEach { it.clearBindGroups() }
         pipelines.values.forEach { it.close() }
         pipelines.clear()
         vertexStream.close()
         indexStream.close()
         uniformStream.close()
-        canvasDepth?.destroy()
-        canvasDepth = null
-        canvasSamples?.destroy()
-        canvasSamples = null
-        surface.close()
+        canvases.forEach {
+            it.destroyBuffers()
+            it.surface.close()
+        }
         if (Driver.driver === this) Driver.driver = null
     }
 

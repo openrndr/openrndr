@@ -35,6 +35,9 @@ private fun publish(json: String): Unit = js("window.openrndrBench = JSON.parse(
 private fun publishImageLoad(milliseconds: Double, width: Int, height: Int): Unit =
     js("window.openrndrImageLoad = { milliseconds: milliseconds, width: width, height: height }")
 
+/** the page of openrndr-web-demo, with a canvas for each of its ten programs */
+private fun isPageOfPrograms(): Boolean = js("!!document.getElementById('openrndr-canvas-0')") as Boolean
+
 private fun now(): Double = js("performance.now()") as Double
 
 fun main() {
@@ -42,6 +45,11 @@ fun main() {
     // `driver=webgl` draws with WebGL in a browser that has WebGPU, to compare the two
     if (selectedDriver() == "webgl") {
         preferredApplicationBaseFunc = ::ApplicationBaseWebGL
+    }
+    if (isPageOfPrograms()) {
+        // the ten applications of openrndr-web-demo
+        webDemo()
+        return
     }
     application {
         when (name) {

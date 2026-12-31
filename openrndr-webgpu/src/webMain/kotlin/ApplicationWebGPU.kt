@@ -20,6 +20,8 @@ import org.openrndr.textshapingdriver.harfbuzzjs.TextShapingDriverHarfBuzzJs
 import org.openrndr.webgl.ApplicationWebGL
 import org.openrndr.webgl.CanvasInput
 import org.openrndr.webgl.KeyboardDriverWebGL
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import web.animations.requestAnimationFrame
 import web.device.devicePixelRatio
 import web.dom.ElementId
@@ -58,7 +60,8 @@ private fun hasWebGPU(): Boolean = js("!!(globalThis.navigator && globalThis.nav
  * An application that draws its program on a canvas with WebGPU.
  *
  * This is the start of it: the program is set up and drawn every frame, and the canvas follows the size it has on the
- * page, with the input of the canvas. A page can have one such application. In a browser without WebGPU the program
+ * page, with the input of the canvas. The applications of a page draw with one driver and one device, so what one
+ * program makes can be drawn by another; they are set up one after the other. In a browser without WebGPU the program
  * is drawn with WebGL instead.
  */
 class ApplicationWebGPU(override var program: Program, override var configuration: Configuration) : Application() {
@@ -70,6 +73,13 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         private set
     var driver: DriverWebGPU? = null
         private set
+
+    /** what the driver keeps of the canvas of this application */
+    var canvasState: CanvasWebGPU? = null
+        private set
+
+    /** the surface of the canvas of this application */
+    val surface: SurfaceWebGPU? get() = canvasState?.surface
     private var drawRequested = true
     private var referenceTime = 0.0
 
@@ -112,7 +122,10 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         input?.deliver()
     }
 
-    override suspend fun setup() {
+    // one application at a time: the driver draws on the canvas of the application that is set up
+    override suspend fun setup() = setupMutex.withLock { setupLocked() }
+
+    private suspend fun setupLocked() {
         val canvas = document.getElementById(ElementId(configuration.canvasId)) as? HTMLCanvasElement
             ?: error("failed to get canvas #${configuration.canvasId}")
         this.canvas = canvas
@@ -124,9 +137,12 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         fun since(start: Double) = (performance.now().toKotlinDouble() - start).toInt()
         logger.debug { "requesting a WebGPU device" }
         // the translators of the shaders are fetched while the device is requested, in a browser that has WebGPU
-        val translators = if (hasWebGPU()) ShaderTranslatorGlslangNaga.begin() else null
+        val translators = if (hasWebGPU() && (Driver.driver as? DriverWebGPU)?.closed != false) {
+            ShaderTranslatorGlslangNaga.begin()
+        } else null
+        val shared = (Driver.driver as? DriverWebGPU)?.takeUnless { it.closed }
         val surface = try {
-            SurfaceWebGPU.create(canvas)
+            if (shared != null) SurfaceWebGPU.create(canvas, shared.surface) else SurfaceWebGPU.create(canvas)
         } catch (e: Throwable) {
             // the canvas has no context yet, so it can still get one of WebGL. The application of WebGL makes itself
             // the application of the program, only the set up and the frames are passed on to it.
@@ -135,21 +151,36 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             return
         }
         val deviceTime = since(setupStart)
-        // a lost device draws nothing anymore: say so once, instead of failing in every frame
-        launch {
-            val lost = surface.device.awaitLost().getOrNull()
-            // not when the device was given up on purpose
-            if (lost != null && lost.reason != GPUDeviceLostReason.Destroyed && !closed) {
-                deviceLost = true
-                logger.error { "the WebGPU device was lost (${lost.reason}: ${lost.message}), the program is not drawn anymore" }
-            }
-        }
         // shaders can be created without waiting once the translators are there
         val translatorStart = performance.now().toKotlinDouble()
-        val translator = (translators ?: ShaderTranslatorGlslangNaga.begin()).await()
-        val driver = DriverWebGPU(surface, translator)
+        val driver = shared ?: DriverWebGPU(surface, (translators ?: ShaderTranslatorGlslangNaga.begin()).await())
+        val canvasState = if (shared != null) driver.addCanvas(surface) else driver.canvas
+        if (shared == null) {
+            // a lost device draws nothing anymore: say so once, instead of failing in every frame
+            launch {
+                val lost = surface.device.awaitLost().getOrNull()
+                // not when the device was given up on purpose
+                if (lost != null && lost.reason != GPUDeviceLostReason.Destroyed && !driver.closed) {
+                    driver.deviceLost = true
+                    logger.error { "the WebGPU device was lost (${lost.reason}: ${lost.message}), the programs are not drawn anymore" }
+                }
+            }
+        }
         val translatorTime = since(translatorStart)
         this.driver = driver
+        this.canvasState = canvasState
+        val previous = driver.makeCurrent(canvasState)
+        try {
+            setupProgram(canvas, driver, setupStart, deviceTime, translatorTime)
+        } finally {
+            driver.makeCurrent(previous)
+        }
+    }
+
+    private suspend fun setupProgram(
+        canvas: HTMLCanvasElement, driver: DriverWebGPU, setupStart: Double, deviceTime: Int, translatorTime: Int
+    ) {
+        fun since(start: Double) = (performance.now().toKotlinDouble() - start).toInt()
         val fontStart = performance.now().toKotlinDouble()
         if (KeyboardDriver.driver == null) {
             KeyboardDriver.driver = KeyboardDriverWebGL()
@@ -195,13 +226,17 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     var setupTimes: String = ""
         private set
     private var firstFrame = true
-    private var deviceLost = false
     private var closed = false
 
     /** Stops drawing the program and gives up the device. */
     fun close() {
+        if (closed) return
         closed = true
-        driver?.close()
+        canvasState?.let { driver?.removeCanvas(it) }
+    }
+
+    companion object {
+        private val setupMutex = Mutex()
     }
 
     override fun loop() {
@@ -209,34 +244,42 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
             it.loop()
             return
         }
-        if (deviceLost || closed) return
-        if (resizeCanvas()) {
-            program.window.sized.trigger(WindowEvent(WindowEventType.RESIZED, Vector2.ZERO, windowSize, true))
-        }
-        // events and launched coroutines are processed every frame, also when the program is not drawn
-        deliverEvents()
-        program.dispatcher.execute()
-        if (presentationMode == PresentationMode.AUTOMATIC || drawRequested) {
-            drawRequested = false
-            val size = windowSize
-            program.width = size.x.toInt()
-            program.height = size.y.toInt()
+        val driver = driver ?: return
+        val canvasState = canvasState ?: return
+        if (driver.deviceLost || closed) return
+        // the driver draws on the canvas of this application, until the application that was drawing continues
+        val previous = driver.makeCurrent(canvasState)
+        try {
+            if (resizeCanvas()) {
+                program.window.sized.trigger(WindowEvent(WindowEventType.RESIZED, Vector2.ZERO, windowSize, true))
+            }
+            // events and launched coroutines are processed every frame, also when the program is not drawn
+            deliverEvents()
+            program.dispatcher.execute()
+            if (presentationMode == PresentationMode.AUTOMATIC || drawRequested) {
+                drawRequested = false
+                val size = windowSize
+                program.width = size.x.toInt()
+                program.height = size.y.toInt()
 
-            @Suppress("DEPRECATION")
-            program.drawer.reset()
-            program.drawer.ortho()
-            val frameStart = performance.now().toKotlinDouble()
-            program.drawImpl()
-            driver?.submit()
-            if (firstFrame) {
-                // the first frame makes the shaders and pipelines of what the program draws
-                firstFrame = false
-                val translator = driver?.translator as? ShaderTranslatorGlslangNaga
-                logger.info {
-                    "the first frame took ${(performance.now().toKotlinDouble() - frameStart).toInt()} ms" +
-                            (translator?.let { ", ${it.translationTime.toInt()} of them for ${it.translationCount} shaders that were translated and ${it.cachedCount} of which the translation was kept" } ?: "")
+                @Suppress("DEPRECATION")
+                program.drawer.reset()
+                program.drawer.ortho()
+                val frameStart = performance.now().toKotlinDouble()
+                program.drawImpl()
+                driver.submit()
+                if (firstFrame) {
+                    // the first frame makes the shaders and pipelines of what the program draws
+                    firstFrame = false
+                    val translator = driver.translator as? ShaderTranslatorGlslangNaga
+                    logger.info {
+                        "the first frame took ${(performance.now().toKotlinDouble() - frameStart).toInt()} ms" +
+                                (translator?.let { ", ${it.translationTime.toInt()} of them for ${it.translationCount} shaders that were translated and ${it.cachedCount} of which the translation was kept" } ?: "")
+                    }
                 }
             }
+        } finally {
+            driver.makeCurrent(previous)
         }
         requestAnimationFrame {
             loop()

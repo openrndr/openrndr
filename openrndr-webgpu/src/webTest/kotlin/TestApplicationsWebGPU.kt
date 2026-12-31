@@ -1,0 +1,99 @@
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.test.runTest
+import org.openrndr.Configuration
+import org.openrndr.ProgramImplementation
+import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.ColorBuffer
+import org.openrndr.draw.Session
+import org.openrndr.draw.colorBuffer
+import org.openrndr.webgpu.ApplicationWebGPU
+import web.dom.ElementId
+import web.dom.document
+import web.html.HTMLCanvasElement
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * Several WebGPU applications on one page, each with a canvas of its own.
+ */
+class TestApplicationsWebGPU {
+    @BeforeTest
+    fun canvas() = useOffscreenCanvasWhereNeeded()
+
+    private fun createCanvas(id: String): HTMLCanvasElement {
+        document.getElementById(ElementId(id))?.remove()
+        val canvas = document.createElement("canvas") as HTMLCanvasElement
+        canvas.id = ElementId(id)
+        canvas.setAttribute("style", "width: 100px; height: 60px")
+        document.body.appendChild(canvas)
+        return canvas
+    }
+
+    @Test
+    fun drawsTwoApplicationsOnTheirOwnCanvasWithOneDriver() = runTest {
+        var shared: ColorBuffer? = null
+        val frames = IntArray(2)
+        val colors = listOf(ColorRGBa.RED, ColorRGBa.GREEN)
+        val applications = colors.mapIndexed { index, color ->
+            createCanvas("openrndr-canvas-$index")
+            val program = ProgramImplementation()
+            program.extend {
+                // made by the first program, drawn by the second
+                if (index == 0 && shared == null) {
+                    shared = colorBuffer(16, 16).also { it.fill(ColorRGBa.BLUE) }
+                }
+                frames[index]++
+                program.drawer.clear(color)
+                if (index == 1) shared?.let { program.drawer.image(it, 0.0, 0.0, 20.0, 20.0) }
+            }
+            ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-$index" })
+        }
+        try {
+            // set up at the same time, as the applications of a page are
+            applications.map { async { it.setup() } }.awaitAll()
+            val driver = applications[0].driver!!
+            assertSame(driver, applications[1].driver)
+
+            applications[0].loop()
+            var pixels = applications[0].surface!!.readPixels()
+            assertEquals(1.0, pixels.color(50, 30).r, 0.01)
+            assertEquals(0.0, pixels.color(50, 30).g, 0.01)
+
+            applications[1].loop()
+            pixels = applications[1].surface!!.readPixels()
+            assertEquals(1.0, pixels.color(50, 30).g, 0.01)
+            assertEquals(0.0, pixels.color(50, 30).r, 0.01)
+            assertEquals(1.0, pixels.color(5, 5).b, 0.01)
+            assertEquals(0.0, pixels.color(5, 5).g, 0.01)
+
+            // both keep drawing, frame after frame
+            val before = frames.copyOf()
+            repeat(3) { nextFrame() }
+            assertTrue(frames[0] > before[0] && frames[1] > before[1])
+
+            // the second application draws on when the first one is gone
+            applications[0].close()
+            assertFalse(driver.closed)
+            val previous = driver.makeCurrent(applications[1].canvasState!!)
+            applications[1].program.drawer.clear(ColorRGBa.BLUE)
+            driver.submit()
+            pixels = applications[1].surface!!.readPixels()
+            driver.makeCurrent(previous)
+            assertEquals(1.0, pixels.color(50, 30).b, 0.01)
+            assertEquals(0.0, pixels.color(50, 30).g, 0.01)
+            assertEquals(emptyList(), driver.surface.errors.take())
+
+            Session.root.end()
+            applications[1].close()
+            assertTrue(driver.closed)
+        } finally {
+            applications.forEach { it.close() }
+            closeDriver()
+        }
+    }
+}
