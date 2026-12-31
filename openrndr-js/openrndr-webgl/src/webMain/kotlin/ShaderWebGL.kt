@@ -85,13 +85,20 @@ class ShaderWebGL(
     var userShader = false
 
 
+    // The locations of a linked program do not change, and asking the browser for one is slow: they are asked for
+    // once. A draw looks up all its attributes and uniforms.
+    private val attributeLocations = HashMap<String, Int>()
+    private val uniformLocations = HashMap<String, WebGLUniformLocation?>()
+
     fun attributeIndex(name: String): Int {
+        attributeLocations[name]?.let { return it }
         val index = context.getAttribLocation(program, name)
         context.checkErrors()
         if (index == -1) {
             logger.warn { "missing attribute $name" }
             //console.warn("missing attribute $name")
         }
+        attributeLocations[name] = index
         return index
     }
 
@@ -108,11 +115,12 @@ class ShaderWebGL(
     }
 
     fun uniformIndex(uniform: String): WebGLUniformLocation? {
+        // also the uniforms that the program does not have, which are asked for as often
+        val known = uniformLocations[uniform]
+        if (known != null || uniformLocations.containsKey(uniform)) return known
         val index = context.getUniformLocation(program, uniform)
         context.checkErrors("ShaderWebGL.uniformIndex($uniform), getUniformLocation($program, $uniform)")
-        if (index == null) {
-            //console.warn("missing uniform $uniform")
-        }
+        uniformLocations[uniform] = index
         return index
     }
 
