@@ -29,6 +29,7 @@ import org.openrndr.draw.IndexType
 import org.openrndr.draw.indexBuffer
 import org.openrndr.webgpu.IndexBufferWebGPU
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.arrayTexture
 import org.openrndr.draw.indexedCommand
 import org.openrndr.draw.indexedCommandBuffer
 import org.openrndr.draw.command
@@ -40,7 +41,6 @@ import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
 import org.openrndr.draw.MinifyingFilter
 import org.openrndr.draw.RenderTarget
-import org.openrndr.draw.arrayTexture
 import org.openrndr.draw.colorBuffer
 import org.openrndr.draw.computeStyle
 import org.openrndr.draw.execute
@@ -555,6 +555,58 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(red, color(20, 20))
         assertColor(clear, color(70, 20))
+    }
+
+    @Test
+    fun readsIntegersFromTexturesOfIntegers() = frame({
+        clear(clear)
+        stroke = null
+        fun bytes(vararg values: Int) = MPPBuffer.allocate(values.size).also { buffer ->
+            values.forEach { buffer.put(it.toByte()) }
+            buffer.rewind()
+        }
+        // every rectangle is white when its shader reads the integers that were written
+
+        // one channel of unsigned 16 bit integers: 300 and 7
+        val shorts = colorBuffer(2, 1, format = ColorFormat.R, type = ColorType.UINT16_INT)
+        shorts.write(bytes(300 and 0xff, 300 shr 8, 7, 0), ColorFormat.R, ColorType.UINT16_INT, 0, 0, 2, 1, 0)
+        shadeStyle = shadeStyle {
+            fragmentTransform = """
+                uint a = texelFetch(p_values, ivec2(0, 0), 0).r;
+                uint b = texelFetch(p_values, ivec2(1, 0), 0).r;
+                x_fill = vec4(a == 300u ? 1.0 : 0.0, b == 7u ? 1.0 : 0.0, 1.0, 1.0);
+            """.trimIndent()
+            parameter("values", shorts)
+        }
+        rectangle(0.0, 0.0, 40.0, 100.0)
+
+        // two channels of signed 32 bit integers: -5 and 9
+        val ints = colorBuffer(1, 1, format = ColorFormat.RG, type = ColorType.SINT32_INT)
+        ints.write(bytes(0xfb, 0xff, 0xff, 0xff, 9, 0, 0, 0), ColorFormat.RG, ColorType.SINT32_INT, 0, 0, 1, 1, 0)
+        shadeStyle = shadeStyle {
+            fragmentTransform = """
+                ivec2 v = texelFetch(p_values, ivec2(0, 0), 0).rg;
+                x_fill = vec4(v.x == -5 ? 1.0 : 0.0, v.y == 9 ? 1.0 : 0.0, 1.0, 1.0);
+            """.trimIndent()
+            parameter("values", ints)
+        }
+        rectangle(50.0, 0.0, 40.0, 100.0)
+
+        // the second layer of a volume texture of signed bytes
+        val volume = Driver.instance.createVolumeTexture(1, 1, 2, ColorFormat.RGBa, ColorType.SINT8_INT, 1, Session.active)
+                as VolumeTextureWebGPU
+        volume.write(bytes(0, 0, 0, 0, 0xff, 2, 0xfd, 4))
+        shadeStyle = shadeStyle {
+            fragmentTransform = """
+                ivec4 v = texelFetch(p_volume, ivec3(0, 0, 1), 0);
+                x_fill = vec4(v.x == -1 ? 1.0 : 0.0, v.y == 2 && v.z == -3 ? 1.0 : 0.0, v.w == 4 ? 1.0 : 0.0, 1.0);
+            """.trimIndent()
+            parameter("volume", volume)
+        }
+        rectangle(100.0, 0.0, 40.0, 100.0)
+    }) { color ->
+        for (x in listOf(20, 70, 120)) assertColor(ColorRGBa.WHITE, color(x, 50))
+        assertColor(clear, color(45, 50))
     }
 
     @Test

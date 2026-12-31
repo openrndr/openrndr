@@ -79,12 +79,25 @@ internal fun textureFormat(format: ColorFormat, type: ColorType): Pair<GPUTextur
     ColorFormat.RGBa to ColorType.FLOAT32 -> GPUTextureFormat.RGBA32Float to 16
     ColorFormat.RG to ColorType.FLOAT32 -> GPUTextureFormat.RG32Float to 8
     ColorFormat.R to ColorType.FLOAT32 -> GPUTextureFormat.R32Float to 4
-    // integers, which shaders read with texelFetch from isampler2D and usampler2D
+    // integers, which shaders read with texelFetch from samplers as isampler2D and usampler2D
     ColorFormat.RGBa to ColorType.UINT8_INT -> GPUTextureFormat.RGBA8Uint to 4
+    ColorFormat.RGBa to ColorType.SINT8_INT -> GPUTextureFormat.RGBA8Sint to 4
     ColorFormat.RGBa to ColorType.UINT16_INT -> GPUTextureFormat.RGBA16Uint to 8
+    ColorFormat.RGBa to ColorType.SINT16_INT -> GPUTextureFormat.RGBA16Sint to 8
     ColorFormat.RGBa to ColorType.UINT32_INT -> GPUTextureFormat.RGBA32Uint to 16
     ColorFormat.RGBa to ColorType.SINT32_INT -> GPUTextureFormat.RGBA32Sint to 16
+    ColorFormat.RG to ColorType.UINT8_INT -> GPUTextureFormat.RG8Uint to 2
+    ColorFormat.RG to ColorType.SINT8_INT -> GPUTextureFormat.RG8Sint to 2
+    ColorFormat.RG to ColorType.UINT16_INT -> GPUTextureFormat.RG16Uint to 4
+    ColorFormat.RG to ColorType.SINT16_INT -> GPUTextureFormat.RG16Sint to 4
+    ColorFormat.RG to ColorType.UINT32_INT -> GPUTextureFormat.RG32Uint to 8
+    ColorFormat.RG to ColorType.SINT32_INT -> GPUTextureFormat.RG32Sint to 8
+    ColorFormat.R to ColorType.UINT8_INT -> GPUTextureFormat.R8Uint to 1
+    ColorFormat.R to ColorType.SINT8_INT -> GPUTextureFormat.R8Sint to 1
+    ColorFormat.R to ColorType.UINT16_INT -> GPUTextureFormat.R16Uint to 2
+    ColorFormat.R to ColorType.SINT16_INT -> GPUTextureFormat.R16Sint to 2
     ColorFormat.R to ColorType.UINT32_INT -> GPUTextureFormat.R32Uint to 4
+    ColorFormat.R to ColorType.SINT32_INT -> GPUTextureFormat.R32Sint to 4
     else -> unsupported("color buffers of format $format and type $type")
 }
 

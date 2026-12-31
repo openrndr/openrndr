@@ -422,6 +422,8 @@ class GlslRewriter {
             if (uniform != null) {
                 val (type, typeArray, name, nameArray) = uniform.destructured
                 if (opaqueType.containsMatchIn(type)) {
+                    // integers are read with texelFetch, which the translator does not take for array textures, and
+                    // WebGPU has for no cubemap
                     val texture = textureTypes[type] ?: error("a $type uniform can not be drawn with WebGPU yet")
                     textures.add(GlslTexture(type, name, binding, binding + 1))
                     out.add("layout(set = 0, binding = ${binding++}) uniform $texture ${name}_texture;")
@@ -618,6 +620,8 @@ class GlslRewriter {
             "sampler2DArray" to "texture2DArray",
             "isampler2D" to "itexture2D",
             "usampler2D" to "utexture2D",
+            "isampler3D" to "itexture3D",
+            "usampler3D" to "utexture3D",
             "sampler2DMS" to "texture2DMS"
         )
     }

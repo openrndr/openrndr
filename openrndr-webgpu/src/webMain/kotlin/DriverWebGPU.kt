@@ -308,37 +308,27 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         shaders.forEach { it.clearBindGroups() }
     }
 
-    private val emptyColorBuffer by lazy {
-        ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.UINT8, 1, null)
-    }
-    private val emptyUnsignedColorBuffer by lazy {
-        ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.UINT32_INT, 1, null)
-    }
-    private val emptySignedColorBuffer by lazy {
-        ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.SINT32_INT, 1, null)
-    }
-    private val emptyCubemap by lazy { CubemapWebGPU(this, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null) }
-    private val emptyArrayCubemap by lazy { ArrayCubemapWebGPU(this, 1, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null) }
-    private val emptyVolumeTexture by lazy {
-        VolumeTextureWebGPU(this, 1, 1, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null)
-    }
-    private val emptyArrayTexture by lazy {
-        ArrayTextureWebGPU(this, 1, 1, 1, ColorFormat.RGBa, ColorType.UINT8, 1, null)
-    }
+    private val emptyTextures = mutableMapOf<String, SampledWebGPU>()
 
     /**
      * What a shader samples from a sampler of [samplerType] when no texture is bound: transparent black, as an
      * incomplete texture in OpenGL.
      */
-    internal fun emptyTexture(samplerType: String): SampledWebGPU = when (samplerType) {
-        "sampler2D" -> emptyColorBuffer
-        "usampler2D" -> emptyUnsignedColorBuffer
-        "isampler2D" -> emptySignedColorBuffer
-        "samplerCube" -> emptyCubemap
-        "sampler2DArray" -> emptyArrayTexture
-        "samplerCubeArray" -> emptyArrayCubemap
-        "sampler3D" -> emptyVolumeTexture
-        else -> unsupported("$samplerType uniforms")
+    internal fun emptyTexture(samplerType: String): SampledWebGPU = emptyTextures.getOrPut(samplerType) {
+        // of unsigned or signed integers for usampler and isampler types
+        val type = when (samplerType.first()) {
+            'u' -> ColorType.UINT32_INT
+            'i' -> ColorType.SINT32_INT
+            else -> ColorType.UINT8
+        }
+        when (samplerType.trimStart('u', 'i')) {
+            "sampler2D" -> ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, type, 1, null)
+            "samplerCube" -> CubemapWebGPU(this, 1, ColorFormat.RGBa, type, 1, null)
+            "sampler2DArray" -> ArrayTextureWebGPU(this, 1, 1, 1, ColorFormat.RGBa, type, 1, null)
+            "samplerCubeArray" -> ArrayCubemapWebGPU(this, 1, 1, ColorFormat.RGBa, type, 1, null)
+            "sampler3D" -> VolumeTextureWebGPU(this, 1, 1, 1, ColorFormat.RGBa, type, 1, null)
+            else -> unsupported("$samplerType uniforms")
+        }
     }
 
     override fun createDepthBuffer(
@@ -715,10 +705,9 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
 
     private val pipelines = mutableMapOf<PipelineKey, GPURenderPipeline>()
     private val float32Formats = setOf(GPUTextureFormat.RGBA32Float, GPUTextureFormat.RG32Float, GPUTextureFormat.R32Float)
-    private val unblendedFormats = setOf(
-        GPUTextureFormat.RGBA8Uint, GPUTextureFormat.RGBA16Uint, GPUTextureFormat.RGBA32Uint,
-        GPUTextureFormat.RGBA32Sint, GPUTextureFormat.R32Uint
-    )
+    // the formats of integers, which are not blended
+    private val unblendedFormats = GPUTextureFormat.entries.filter { it.name.endsWith("Uint") || it.name.endsWith("Sint") }
+        .toSet()
     private val disabledStencil = StencilStyle()
 
     /** a disabled test passes and keeps the stencil buffer as it is, whatever its operations are */

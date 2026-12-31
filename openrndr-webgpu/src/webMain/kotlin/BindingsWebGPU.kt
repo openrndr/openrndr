@@ -183,8 +183,8 @@ abstract class BindingsWebGPU internal constructor(
         else -> GPUTextureSampleType.Float
     }
 
-    private fun viewDimension(samplerType: String) = when (samplerType) {
-        "sampler2D", "isampler2D", "usampler2D" -> GPUTextureViewDimension.TwoD
+    private fun viewDimension(samplerType: String) = when (samplerType.trimStart('u', 'i')) {
+        "sampler2D" -> GPUTextureViewDimension.TwoD
         "samplerCube" -> GPUTextureViewDimension.Cube
         "sampler2DArray" -> GPUTextureViewDimension.TwoDArray
         "samplerCubeArray" -> GPUTextureViewDimension.CubeArray
