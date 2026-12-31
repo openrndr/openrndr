@@ -6,6 +6,7 @@ import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.ColorFormat
 import org.openrndr.draw.ColorType
 import org.openrndr.draw.CullTestPass
+import org.openrndr.draw.DepthRange
 import org.openrndr.draw.DepthTestPass
 import org.openrndr.draw.Drawer
 import org.openrndr.draw.MagnifyingFilter
@@ -248,7 +249,7 @@ class TestDrawerWebGPU {
         assertColor(green, color(150, 75))
     }
 
-    /** two rectangles that overlap, the red one in front, in a depth range that needs no conversion */
+    /** two rectangles that overlap, the red one in front */
     private fun Drawer.overlapping(redFirst: Boolean) {
         stroke = null
         depthWrite = true
@@ -256,7 +257,7 @@ class TestDrawerWebGPU {
         val rectangles = listOf(Triple(red, -0.2, 0.0), Triple(green, -0.6, 50.0))
         for ((color, z, x) in if (redFirst) rectangles else rectangles.reversed()) {
             isolated {
-                // the orthographic projection puts z -0.2 at depth 0.2
+                // the orthographic projection looks down the negative z axis
                 translate(0.0, 0.0, z)
                 fill = color
                 rectangle(x, 0.0, 100.0, 100.0)
@@ -297,6 +298,22 @@ class TestDrawerWebGPU {
             assertColor(green, color(125, 50))
             assertColor(clear, color(175, 50))
         }
+    }
+
+    @Test
+    fun convertsTheDepthRange() = runTest {
+        // in front of z 0, where the depth of clip space is negative: -0.5 of -1 to 1
+        val draw: Drawer.(DepthRange) -> Unit = { range ->
+            clear(clear)
+            stroke = null
+            fill = red
+            drawStyle.depthRange = range
+            translate(0.0, 0.0, 0.5)
+            rectangle(0.0, 0.0, 200.0, 100.0)
+        }
+        runFrame({ draw(DepthRange.MINUS_ONE_TO_ONE) }) { color -> assertColor(red, color(100, 50)) }
+        // with a depth from 0 to 1 that is in front of the near plane
+        runFrame({ draw(DepthRange.ZERO_TO_ONE) }) { color -> assertColor(clear, color(100, 50)) }
     }
 
     @Test

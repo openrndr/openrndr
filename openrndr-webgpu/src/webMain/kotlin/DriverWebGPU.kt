@@ -100,7 +100,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             maxTextureSize = 8192,
             hasComputeShaders = false,
             hasCommandBuffers = false,
-            hasZeroToOneDepth = false
+            hasZeroToOneDepth = true
         )
     }
 
@@ -364,6 +364,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     private var depthWrite = false
     private var depthTestPass = DepthTestPass.ALWAYS
     private var cullTestPass = CullTestPass.ALWAYS
+    private var depthRange = DepthRange.MINUS_ONE_TO_ONE
 
     override fun setState(drawStyle: DrawStyle) {
         blendMode = drawStyle.blendMode ?: activeRenderTarget.blendModes.firstOrNull() ?: BlendMode.OVER
@@ -371,6 +372,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         depthWrite = drawStyle.depthWrite
         depthTestPass = drawStyle.depthTestPass
         cullTestPass = drawStyle.cullTestPass
+        depthRange = drawStyle.depthRange
     }
 
     private fun blendState(blendMode: BlendMode): BlendState? {
@@ -514,6 +516,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             )
         )
         shader.uniform(GlslRewriter.FLIP_Y_UNIFORM, if (offscreen) 1.0f else -1.0f)
+        shader.uniform(
+            GlslRewriter.CONVERT_DEPTH_UNIFORM, if (depthRange == DepthRange.MINUS_ONE_TO_ONE) 1.0f else 0.0f
+        )
         val (bindGroup, buffers) = shader.createBindGroup()
         frameBuffers.addAll(buffers)
 

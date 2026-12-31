@@ -51,6 +51,7 @@ class RewrittenGlsl(
  * - a matrix that goes from the vertex to the fragment stage is passed as its columns
  *
  * - the vertex stage gets a uniform, [FLIP_Y_UNIFORM], with which the driver chooses which way up it draws
+ * - and another, [CONVERT_DEPTH_UNIFORM], with which the driver chooses the range of depth of clip space
  * - what the vertex stage passes on but the fragment stage does not read is dropped: WebGPU only guarantees 16
  *   locations between the stages, and the shaders of openrndr declare more than that
  *
@@ -176,6 +177,7 @@ class GlslRewriter {
         if (stage == ShaderStageWebGPU.VERTEX) {
             require(blockLine >= 0) { "the vertex shader has no inputs or outputs" }
             uniforms.add(GlslUniform("float", FLIP_Y_UNIFORM, null))
+            uniforms.add(GlslUniform("float", CONVERT_DEPTH_UNIFORM, null))
         }
         if (blockLine >= 0) {
             out[blockLine] = buildString {
@@ -204,7 +206,9 @@ class GlslRewriter {
             // openrndr are written for OpenGL, where y points up as in WebGPU, so the driver undoes the flip with
             // -1 for the canvas. With 1 the flip stays, which puts the bottom row of what is drawn in the first row
             // of a texture, where OpenGL has it.
-            } + "    gl_Position.y *= $FLIP_Y_UNIFORM;"
+            } + "    gl_Position.y *= $FLIP_Y_UNIFORM;" +
+                    // the depth of OpenGL goes from -1 to 1, that of WebGPU from 0 to 1
+                    "    gl_Position.z = mix(gl_Position.z, (gl_Position.z + gl_Position.w) * 0.5, $CONVERT_DEPTH_UNIFORM);"
             val end = text.lastIndexOf('}')
             text = text.substring(0, end) + copies.joinToString("\n") + "\n" + text.substring(end)
         }
@@ -220,6 +224,12 @@ class GlslRewriter {
     companion object {
         /** the uniform of the vertex stage that the driver sets to -1 to draw on the canvas, to 1 for a texture */
         const val FLIP_Y_UNIFORM = "or_flipY"
+
+        /**
+         * the uniform of the vertex stage that the driver sets to 1 for a depth from -1 to 1, which the vertex stage
+         * then converts, and to 0 for a depth from 0 to 1
+         */
+        const val CONVERT_DEPTH_UNIFORM = "or_convertDepth"
 
         private val identifier = Regex("""\b[A-Za-z_]\w*\b""")
         // the generators for browsers write the precision qualifiers of OpenGL ES, which mean nothing here

@@ -128,7 +128,7 @@ class TestGeneratedShaderWebGPU {
             """.trimIndent()
         )
         assertTrue("layout(location = 3) flat out vec4 v_matrix_3;" in vertex.source)
-        assertTrue("    v_matrix_3 = v_matrix[3];\n    gl_Position.y *= or_flipY;\n}" in vertex.source)
+        assertTrue("    v_matrix_3 = v_matrix[3];\n    gl_Position.y *= or_flipY;\n" in vertex.source)
         assertTrue("layout(location = 3) flat in vec4 v_matrix_3;" in fragment.source)
         assertTrue("#define v_matrix mat4(v_matrix_0, v_matrix_1, v_matrix_2, v_matrix_3)" in fragment.source)
     }
