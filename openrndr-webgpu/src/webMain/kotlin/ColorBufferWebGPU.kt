@@ -37,7 +37,23 @@ import org.openrndr.shape.IntRectangle
 import org.openrndr.utils.buffer.MPPBuffer
 import web.gl.TexImageSource
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
 import kotlin.js.unsafeCast
+
+private fun copyExternalImage(
+    queue: JsAny, source: JsAny, texture: JsAny, level: Int, x: Int, y: Int, width: Int, height: Int
+): Unit = js(
+    """{
+        var from = {};
+        from.source = source;
+        from.flipY = true;
+        var to = {};
+        to.texture = texture;
+        to.mipLevel = level;
+        to.origin = [x, y];
+        queue.copyExternalImageToTexture(from, to, [width, height]);
+    }"""
+)
 
 /** how a texture is sampled */
 data class SamplerKey(
@@ -184,8 +200,23 @@ class ColorBufferWebGPU(
         write(sourceBuffer.dataView as ArrayBufferView<ArrayBufferLike>, sourceFormat, sourceType, x, y, width, height, level)
     }
 
-    override fun write(source: TexImageSource, x: Int, y: Int, width: Int, height: Int, level: Int) =
-        unsupported("writing images of the browser to color buffers")
+    /**
+     * Writes an image of the browser: a canvas, an image, a frame of a video. Its bottom row goes to the first row,
+     * as the WebGL driver writes it, so that it is drawn upright without [flipV].
+     */
+    override fun write(source: TexImageSource, x: Int, y: Int, width: Int, height: Int, level: Int) {
+        require(sampleCount == 1) { "multisampled color buffers can not be written" }
+        // a write happens before the draws that are recorded but not submitted yet
+        driver.submit()
+        // the WebGPU library has this in a later version than the one that is used, so it is called on the queue of
+        // the browser itself
+        copyExternalImage(
+            (driver.device.queue as org.graphiks.webgpu.browser.Queue).handler.unsafeCast<JsAny>(),
+            source.unsafeCast<JsAny>(),
+            (texture as org.graphiks.webgpu.browser.Texture).handler.unsafeCast<JsAny>(),
+            level, x, y, width, height
+        )
+    }
 
     // the browser only gives the contents of a texture through a promise
     override fun read(target: ArrayBufferView<ArrayBufferLike>, x: Int, y: Int, width: Int, height: Int, level: Int) =

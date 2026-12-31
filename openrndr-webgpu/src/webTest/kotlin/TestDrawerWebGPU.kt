@@ -1,3 +1,5 @@
+@file:OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+
 import js.buffer.ArrayBufferLike
 import js.buffer.ArrayBufferView
 import kotlinx.coroutines.test.runTest
@@ -66,11 +68,26 @@ import org.openrndr.webgpu.PixelsWebGPU
 import org.openrndr.webgpu.ShaderStorageBufferWebGPU
 import web.dom.ElementId
 import web.dom.document
+import web.gl.TexImageSource
 import web.html.HTMLCanvasElement
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+
+private fun paintedCanvas(width: Int, height: Int): JsAny = js(
+    """(function () {
+        var canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        var context = canvas.getContext('2d');
+        context.fillStyle = '#ff0000';
+        context.fillRect(0, 0, width, height / 2);
+        context.fillStyle = '#0000ff';
+        context.fillRect(0, height / 2, width, height / 2);
+        return canvas;
+    })()"""
+)
 
 /**
  * The drawer of a program on the WebGPU driver.
@@ -352,6 +369,21 @@ class TestDrawerWebGPU {
             assertEquals(listOf(b, b, b), listOf(target.pixel(0, 0), target.pixel(1, 2), target.pixel(2, 1)))
             assertEquals(listOf(g, g), listOf(target.pixel(2, 2), target.pixel(3, 3)))
         }) { }
+    }
+
+    @Test
+    fun writesACanvasToAColorBuffer() = frame({
+        clear(clear)
+        // a canvas of the browser of which the top half is red and the bottom half blue
+        val source = paintedCanvas(8, 4)
+        val image = colorBuffer(8, 4)
+        image.write(source.unsafeCast<TexImageSource>())
+        image.filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+        image(image, 0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        // upright, as it is on the canvas
+        assertColor(red, color(100, 20))
+        assertColor(blue, color(100, 80))
     }
 
     @Test
