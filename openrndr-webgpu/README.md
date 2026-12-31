@@ -103,7 +103,7 @@ These are not done yet:
 
 - image bindings of anything but a level of a color buffer, and arrays of images
 - index buffers of 16 bit indices, and index buffers in shaders
-- vector font maps, and uniform blocks of shade styles
+- uniform blocks of shade styles; and vector font maps, which no driver of openrndr has
 - cubemaps of integers in shaders: WebGPU reads integers by the position of a pixel only, which a cubemap has not
 
 What is not supported fails with a message that says so.

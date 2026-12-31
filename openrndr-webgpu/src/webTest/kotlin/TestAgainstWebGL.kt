@@ -5,6 +5,8 @@ import org.openrndr.WindowMultisample
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
+import org.openrndr.draw.boundary.BoundaryCommand
+import org.openrndr.math.transforms.buildTransform
 import org.openrndr.filter.color.Delinearize
 import org.openrndr.filter.color.HybridLogGamma
 import org.openrndr.filter.color.copy
@@ -229,6 +231,20 @@ class TestAgainstWebGL {
                 rectangle(40.0, 20.0, 120.0, 60.0)
             }
         }.toTypedArray(),
+        // outlines that are drawn from a map of them, as the glyphs of text are: read from textures of integers
+        "outlines of the boundary drawer" to {
+            val map = boundaryDrawer.createMap()
+            val shape = contour {
+                moveTo(0.0, 60.0); curveTo(20.0, -20.0, 60.0, -20.0, 80.0, 60.0); lineTo(40.0, 30.0); close()
+            }.shape
+            val boundary = map.addShape(shape)
+            val commands = listOf(
+                BoundaryCommand(boundary, buildTransform { translate(10.0, 20.0) }, ColorRGBa.WHITE, null, 0.0),
+                BoundaryCommand(boundary, buildTransform { translate(110.0, 20.0) }, ColorRGBa.PINK, null, 0.0)
+            )
+            val command = boundaryDrawer.prepare(map, commands, boundaryDrawer.createInstanceBuffer(commands.size))
+            boundaryDrawer.draw(this, map, command)
+        },
         // the filters of openrndr-filter, the shared ones and new ones
         "filter: copy" to { filtered(copy) },
         "filter: linearize" to { filtered(linearize) },
