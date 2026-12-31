@@ -1,0 +1,258 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
+package org.openrndr.webgpu
+
+import js.buffer.ArrayBufferLike
+import js.buffer.ArrayBufferView
+import org.graphiks.webgpu.ArrayBuffer
+import org.graphiks.webgpu.GPUAddressMode
+import org.graphiks.webgpu.GPUFilterMode
+import org.graphiks.webgpu.GPULoadOp
+import org.graphiks.webgpu.GPUMipmapFilterMode
+import org.graphiks.webgpu.GPUSampler
+import org.graphiks.webgpu.GPUStoreOp
+import org.graphiks.webgpu.GPUTexture
+import org.graphiks.webgpu.GPUTextureFormat
+import org.graphiks.webgpu.GPUTextureUsage
+import org.graphiks.webgpu.GPUTextureView
+import org.graphiks.webgpu.descriptors.Color
+import org.graphiks.webgpu.descriptors.Extent3D
+import org.graphiks.webgpu.descriptors.Origin3D
+import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
+import org.graphiks.webgpu.descriptors.RenderPassDescriptor
+import org.graphiks.webgpu.descriptors.SamplerDescriptor
+import org.graphiks.webgpu.descriptors.TexelCopyBufferLayout
+import org.graphiks.webgpu.descriptors.TexelCopyTextureInfo
+import org.graphiks.webgpu.descriptors.TextureDescriptor
+import org.graphiks.webgpu.descriptors.TextureViewDescriptor
+import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.*
+import org.openrndr.shape.IntRectangle
+import org.openrndr.utils.buffer.MPPBuffer
+import web.gl.TexImageSource
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.unsafeCast
+
+/** how a texture is sampled */
+internal data class SamplerKey(
+    val filterMin: MinifyingFilter,
+    val filterMag: MagnifyingFilter,
+    val wrapU: WrapMode,
+    val wrapV: WrapMode
+)
+
+/** The format of the texture of a color buffer, and the size of a pixel of it in bytes. */
+internal fun textureFormat(format: ColorFormat, type: ColorType): Pair<GPUTextureFormat, Int> = when (format to type) {
+    ColorFormat.RGBa to ColorType.UINT8 -> GPUTextureFormat.RGBA8Unorm to 4
+    ColorFormat.RGBa to ColorType.UINT8_SRGB -> GPUTextureFormat.RGBA8UnormSrgb to 4
+    ColorFormat.RGBa to ColorType.FLOAT16 -> GPUTextureFormat.RGBA16Float to 8
+    ColorFormat.RG to ColorType.UINT8 -> GPUTextureFormat.RG8Unorm to 2
+    ColorFormat.RG to ColorType.FLOAT16 -> GPUTextureFormat.RG16Float to 4
+    ColorFormat.R to ColorType.UINT8 -> GPUTextureFormat.R8Unorm to 1
+    ColorFormat.R to ColorType.FLOAT16 -> GPUTextureFormat.R16Float to 2
+    else -> unsupported("color buffers of format $format and type $type")
+}
+
+/**
+ * A color buffer as a texture of WebGPU.
+ *
+ * Its rows are kept as OpenGL keeps them: what is written goes in from row 0, and what is drawn on it through a
+ * render target ends up with its bottom row in row 0.
+ */
+class ColorBufferWebGPU(
+    private val driver: DriverWebGPU,
+    override val width: Int,
+    override val height: Int,
+    override val contentScale: Double,
+    override val format: ColorFormat,
+    override val type: ColorType,
+    override val levels: Int,
+    override val session: Session?
+) : ColorBuffer() {
+    override val multisample: BufferMultisample = BufferMultisample.Disabled
+
+    val textureFormat: GPUTextureFormat
+    private val bytesPerPixel: Int
+
+    init {
+        val (textureFormat, bytesPerPixel) = textureFormat(format, type)
+        this.textureFormat = textureFormat
+        this.bytesPerPixel = bytesPerPixel
+    }
+
+    val texture: GPUTexture = driver.device.createTexture(
+        TextureDescriptor(
+            size = Extent3D(effectiveWidth.toUInt(), effectiveHeight.toUInt()),
+            format = textureFormat,
+            usage = GPUTextureUsage.TextureBinding or GPUTextureUsage.RenderAttachment or
+                    GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc,
+            mipLevelCount = levels.toUInt()
+        )
+    )
+
+    /** the view of all levels, which shaders sample */
+    val view: GPUTextureView = texture.createView()
+
+    /** the view of one level, which is drawn on */
+    fun levelView(level: Int): GPUTextureView =
+        texture.createView(TextureViewDescriptor(baseMipLevel = level.toUInt(), mipLevelCount = 1u))
+
+    private var filterMin = MinifyingFilter.LINEAR
+    private var filterMag = MagnifyingFilter.LINEAR
+    override var wrapU: WrapMode = WrapMode.CLAMP_TO_EDGE
+    override var wrapV: WrapMode = WrapMode.CLAMP_TO_EDGE
+    override var anisotropy: Double = 1.0
+    override var flipV: Boolean = false
+
+    internal val samplerKey: SamplerKey get() = SamplerKey(filterMin, filterMag, wrapU, wrapV)
+
+    override fun filter(filterMin: MinifyingFilter, filterMag: MagnifyingFilter) {
+        this.filterMin = filterMin
+        this.filterMag = filterMag
+    }
+
+    override fun write(
+        source: ArrayBufferView<ArrayBufferLike>,
+        sourceFormat: ColorFormat,
+        sourceType: ColorType,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        level: Int
+    ) {
+        require(sourceFormat == format && textureFormat(sourceFormat, sourceType).second == bytesPerPixel) {
+            "can't write $sourceFormat $sourceType to a $format $type color buffer, conversions are not supported yet"
+        }
+        require(source.byteLength >= width * height * bytesPerPixel) {
+            "the source has ${source.byteLength} bytes, $width by $height pixels need ${width * height * bytesPerPixel}"
+        }
+        // a write happens before the draws that are recorded but not submitted yet
+        driver.submit()
+        driver.device.queue.writeTexture(
+            TexelCopyTextureInfo(texture, level.toUInt(), Origin3D(x.toUInt(), y.toUInt())),
+            ArrayBuffer.wrap(source.buffer.unsafeCast<js.buffer.ArrayBuffer>()),
+            TexelCopyBufferLayout(source.byteOffset.toULong(), (width * bytesPerPixel).toUInt(), height.toUInt()),
+            Extent3D(width.toUInt(), height.toUInt())
+        )
+    }
+
+    override fun write(
+        sourceBuffer: MPPBuffer,
+        sourceFormat: ColorFormat,
+        sourceType: ColorType,
+        x: Int,
+        y: Int,
+        width: Int,
+        height: Int,
+        level: Int
+    ) {
+        @Suppress("UNCHECKED_CAST")
+        write(sourceBuffer.dataView as ArrayBufferView<ArrayBufferLike>, sourceFormat, sourceType, x, y, width, height, level)
+    }
+
+    override fun write(source: TexImageSource, x: Int, y: Int, width: Int, height: Int, level: Int) =
+        unsupported("writing images of the browser to color buffers")
+
+    // the browser only gives the contents of a texture through a promise
+    override fun read(target: ArrayBufferView<ArrayBufferLike>, x: Int, y: Int, width: Int, height: Int, level: Int) =
+        unsupported("reading color buffers")
+
+    override fun fill(color: ColorRGBa, level: Int) {
+        driver.submit()
+        val encoder = driver.device.createCommandEncoder()
+        val levelView = levelView(level)
+        // sRGB textures encode the linear color
+        val linear = color.toLinear()
+        encoder.beginRenderPass(
+            RenderPassDescriptor(
+                listOf(
+                    RenderPassColorAttachment(
+                        levelView, GPULoadOp.Clear, GPUStoreOp.Store,
+                        clearValue = Color(linear.r, linear.g, linear.b, linear.alpha)
+                    )
+                )
+            )
+        ).end()
+        driver.device.queue.submit(listOf(encoder.finish()))
+        levelView.close()
+    }
+
+    override fun copyTo(target: ColorBuffer, fromLevel: Int, toLevel: Int, filter: MagnifyingFilter) {
+        target as ColorBufferWebGPU
+        val levelWidth = maxOf(1, effectiveWidth shr fromLevel)
+        val levelHeight = maxOf(1, effectiveHeight shr fromLevel)
+        require(
+            target.textureFormat == textureFormat && maxOf(1, target.effectiveWidth shr toLevel) == levelWidth &&
+                    maxOf(1, target.effectiveHeight shr toLevel) == levelHeight
+        ) { "copies between color buffers of different sizes or formats are not supported yet" }
+        driver.submit()
+        val encoder = driver.device.createCommandEncoder()
+        encoder.copyTextureToTexture(
+            TexelCopyTextureInfo(texture, fromLevel.toUInt()),
+            TexelCopyTextureInfo(target.texture, toLevel.toUInt()),
+            Extent3D(levelWidth.toUInt(), levelHeight.toUInt())
+        )
+        driver.device.queue.submit(listOf(encoder.finish()))
+    }
+
+    override fun copyTo(
+        target: ColorBuffer, fromLevel: Int, toLevel: Int, sourceRectangle: IntRectangle,
+        targetRectangle: IntRectangle, filter: MagnifyingFilter
+    ) = unsupported("copies of parts of color buffers")
+
+    override fun copyTo(target: ArrayTexture, layer: Int, fromLevel: Int, toLevel: Int) =
+        unsupported("array textures")
+
+    override fun generateMipmaps() = unsupported("generating mipmaps")
+
+    private var destroyed = false
+    override fun destroy() {
+        if (!destroyed) {
+            destroyed = true
+            driver.submit()
+            view.close()
+            texture.close()
+        }
+        session?.untrack(this)
+    }
+
+    override fun close() {
+        destroy()
+    }
+
+    override fun toString(): String = "ColorBufferWebGPU(width=$width, height=$height, format=$format, type=$type)"
+}
+
+/** The samplers of a device, one for every way of sampling that is used. */
+internal class SamplerCacheWebGPU(private val driver: DriverWebGPU) {
+    private val samplers = mutableMapOf<SamplerKey, GPUSampler>()
+
+    private fun addressMode(wrapMode: WrapMode) = when (wrapMode) {
+        WrapMode.CLAMP_TO_EDGE -> GPUAddressMode.ClampToEdge
+        WrapMode.REPEAT -> GPUAddressMode.Repeat
+        WrapMode.MIRRORED_REPEAT -> GPUAddressMode.MirrorRepeat
+        else -> unsupported("the wrap mode $wrapMode")
+    }
+
+    operator fun get(key: SamplerKey): GPUSampler = samplers.getOrPut(key) {
+        val (minFilter, mipmapFilter) = when (key.filterMin) {
+            MinifyingFilter.NEAREST, MinifyingFilter.NEAREST_MIPMAP_NEAREST -> GPUFilterMode.Nearest to GPUMipmapFilterMode.Nearest
+            MinifyingFilter.LINEAR, MinifyingFilter.LINEAR_MIPMAP_NEAREST -> GPUFilterMode.Linear to GPUMipmapFilterMode.Nearest
+            MinifyingFilter.NEAREST_MIPMAP_LINEAR -> GPUFilterMode.Nearest to GPUMipmapFilterMode.Linear
+            MinifyingFilter.LINEAR_MIPMAP_LINEAR -> GPUFilterMode.Linear to GPUMipmapFilterMode.Linear
+        }
+        // without mipmaps in the filter only the first level is sampled
+        val mipmaps = key.filterMin != MinifyingFilter.NEAREST && key.filterMin != MinifyingFilter.LINEAR
+        driver.device.createSampler(
+            SamplerDescriptor(
+                addressModeU = addressMode(key.wrapU),
+                addressModeV = addressMode(key.wrapV),
+                magFilter = if (key.filterMag == MagnifyingFilter.NEAREST) GPUFilterMode.Nearest else GPUFilterMode.Linear,
+                minFilter = minFilter,
+                mipmapFilter = mipmapFilter,
+                lodMaxClamp = if (mipmaps) 32f else 0f
+            )
+        )
+    }
+}

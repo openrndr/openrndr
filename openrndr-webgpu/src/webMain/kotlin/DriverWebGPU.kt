@@ -44,9 +44,9 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
 /**
  * The start of a driver that draws with WebGPU.
  *
- * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, as long as
- * they have no textures. There are no color buffers, render targets, depth buffers or index buffers yet, creating
- * one fails with a message that says so.
+ * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, which can
+ * sample color buffers. There are no render targets, depth buffers or index buffers yet, creating one fails with a
+ * message that says so.
  *
  * What is drawn is recorded in a render pass and reaches the canvas with [submit], which the application calls at the
  * end of a frame.
@@ -146,7 +146,17 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override fun createColorBuffer(
         width: Int, height: Int, contentScale: Double, format: ColorFormat, type: ColorType,
         multisample: BufferMultisample, levels: Int, session: Session?
-    ): ColorBuffer = unsupported("color buffers")
+    ): ColorBuffer {
+        if (multisample != BufferMultisample.Disabled) unsupported("multisampled color buffers")
+        return ColorBufferWebGPU(this, width, height, contentScale, format, type, levels, session)
+    }
+
+    internal val samplers = SamplerCacheWebGPU(this)
+
+    /** what a shader samples when no texture is bound: transparent black, as an incomplete texture in OpenGL */
+    internal val emptyColorBuffer: ColorBufferWebGPU by lazy {
+        ColorBufferWebGPU(this, 1, 1, 1.0, ColorFormat.RGBa, ColorType.UINT8, 1, null)
+    }
 
     override fun createDepthBuffer(
         width: Int, height: Int, format: DepthFormat, multisample: BufferMultisample, session: Session?
@@ -329,7 +339,6 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     private fun pipeline(key: PipelineKey): GPURenderPipeline = pipelines.getOrPut(key) {
         val shader = key.shader
-        if (shader.hasTextures) unsupported("the textures of the shader ${shader.name}")
         val topology = when (key.primitive) {
             DrawPrimitive.TRIANGLES -> GPUPrimitiveTopology.TriangleList
             DrawPrimitive.TRIANGLE_STRIP -> GPUPrimitiveTopology.TriangleStrip

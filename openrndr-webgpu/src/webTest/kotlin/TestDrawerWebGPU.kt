@@ -3,12 +3,18 @@ import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.ColorFormat
+import org.openrndr.draw.ColorType
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.MagnifyingFilter
+import org.openrndr.draw.MinifyingFilter
+import org.openrndr.draw.colorBuffer
 import org.openrndr.draw.Session
 import org.openrndr.draw.shadeStyle
 import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
 import org.openrndr.shape.Rectangle
+import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.DriverWebGPU
 import org.openrndr.webgpu.PixelsWebGPU
@@ -154,6 +160,55 @@ class TestDrawerWebGPU {
         rectangle(Rectangle(0.0, 0.0, 200.0, 100.0))
     }) { color ->
         assertColor(ColorRGBa(0.0, 1.0, 1.0, 1.0), color(100, 50))
+    }
+
+    /** a color buffer of 2 by 2: red and green in its first row, blue and white in its second */
+    private fun quadrants() = colorBuffer(2, 2).apply {
+        val bytes = MPPBuffer.allocate(16)
+        for (color in listOf(red, green, blue, ColorRGBa.WHITE)) {
+            for (value in listOf(color.r, color.g, color.b, 1.0)) bytes.put((value * 255).toInt().toByte())
+        }
+        bytes.rewind()
+        write(bytes, ColorFormat.RGBa, ColorType.UINT8, 0, 0, 2, 2, 0)
+        filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+    }
+
+    @Test
+    fun drawsAnImage() = frame({
+        clear(clear)
+        // the first row of a color buffer is its bottom row, as in OpenGL
+        image(quadrants(), 0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(blue, color(50, 25))
+        assertColor(ColorRGBa.WHITE, color(150, 25))
+        assertColor(red, color(50, 75))
+        assertColor(green, color(150, 75))
+    }
+
+    @Test
+    fun drawsAFlippedImage() = frame({
+        clear(clear)
+        // as a loaded image, of which the first row is the top row
+        image(quadrants().apply { flipV = true }, 0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(red, color(50, 25))
+        assertColor(green, color(150, 25))
+        assertColor(blue, color(50, 75))
+        assertColor(ColorRGBa.WHITE, color(150, 75))
+    }
+
+    @Test
+    fun samplesAColorBufferInAShadeStyle() = frame({
+        clear(clear)
+        stroke = null
+        fill = red
+        shadeStyle = shadeStyle {
+            fragmentTransform = "x_fill = texture(p_image, vec2(0.75, 0.25));"
+            parameter("image", quadrants())
+        }
+        rectangle(Rectangle(0.0, 0.0, 200.0, 100.0))
+    }) { color ->
+        assertColor(green, color(100, 50))
     }
 
     @Test

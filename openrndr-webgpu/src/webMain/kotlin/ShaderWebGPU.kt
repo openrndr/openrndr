@@ -16,7 +16,9 @@ import org.graphiks.webgpu.descriptors.BufferBinding
 import org.graphiks.webgpu.descriptors.BufferBindingLayout
 import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.graphiks.webgpu.descriptors.PipelineLayoutDescriptor
+import org.graphiks.webgpu.descriptors.SamplerBindingLayout
 import org.graphiks.webgpu.descriptors.ShaderModuleDescriptor
+import org.graphiks.webgpu.descriptors.TextureBindingLayout
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.math.*
@@ -76,12 +78,22 @@ class ShaderWebGPU(
     /** the locations of the inputs of the vertex shader by name */
     val attributeLocations: Map<String, Int> = vertex.attributes.associate { it.name to it.location }
 
-    val hasTextures: Boolean get() = vertex.textures.isNotEmpty() || fragment.textures.isNotEmpty()
+    /** the textures of the stages, with the stage they are in */
+    private val textures = vertex.textures.map { it to GPUShaderStage.Vertex } +
+            fragment.textures.map { it to GPUShaderStage.Fragment }
+
+    /** the texture units the sampler uniforms are set to, by name */
+    private val textureUnits = mutableMapOf<String, Int>()
 
     private val bindGroupLayout = device.createBindGroupLayout(
         BindGroupLayoutDescriptor(blocks.map {
             val type = if (it.storage) GPUBufferBindingType.ReadOnlyStorage else GPUBufferBindingType.Uniform
             BindGroupLayoutEntry(it.binding.toUInt(), it.stage, buffer = BufferBindingLayout(type))
+        } + textures.flatMap { (texture, stage) ->
+            listOf(
+                BindGroupLayoutEntry(texture.textureBinding.toUInt(), stage, texture = TextureBindingLayout()),
+                BindGroupLayoutEntry(texture.samplerBinding.toUInt(), stage, sampler = SamplerBindingLayout())
+            )
         })
     )
     val pipelineLayout = device.createPipelineLayout(PipelineLayoutDescriptor(listOf(bindGroupLayout)))
@@ -103,6 +115,18 @@ class ShaderWebGPU(
         val bindGroup = device.createBindGroup(
             BindGroupDescriptor(bindGroupLayout, blocks.zip(buffers).map { (block, buffer) ->
                 BindGroupEntry(block.binding.toUInt(), BufferBinding(buffer))
+            } + textures.flatMap { (texture, _) ->
+                // a sampler uniform holds a texture unit, as in OpenGL
+                val bound = textureBindings.binding[textureUnits[texture.name] ?: 0]
+                val colorBuffer = when (bound) {
+                    is ColorBufferWebGPU -> bound
+                    null -> driver.emptyColorBuffer
+                    else -> unsupported("${bound::class.simpleName} textures in shaders")
+                }
+                listOf(
+                    BindGroupEntry(texture.textureBinding.toUInt(), colorBuffer.view),
+                    BindGroupEntry(texture.samplerBinding.toUInt(), driver.samplers[colorBuffer.samplerKey])
+                )
             })
         )
         return bindGroup to buffers
@@ -207,8 +231,13 @@ class ShaderWebGPU(
     override fun uniform(name: String, value: Float) = floats(name, value)
     override fun uniform(name: String, value: Double) = floats(name, value.toFloat())
 
-    // also the texture unit of a sampler, which is not a uniform here
-    override fun uniform(name: String, value: Int) = ints(name, value)
+    override fun uniform(name: String, value: Int) {
+        if (textures.any { it.first.name == name }) {
+            textureUnits[name] = value
+        } else {
+            ints(name, value)
+        }
+    }
     override fun uniform(name: String, value: Boolean) = ints(name, value.int())
 
     override fun uniform(name: String, value: Array<Matrix33>) = floatArray(name, value.size) { value[it].floats() }
