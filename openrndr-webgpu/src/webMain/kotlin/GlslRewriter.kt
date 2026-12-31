@@ -8,7 +8,8 @@ package org.openrndr.webgpu
  */
 enum class ShaderStageWebGPU(val stageName: String, val glslangStage: Int) {
     VERTEX("vertex", 0),
-    FRAGMENT("fragment", 4)
+    FRAGMENT("fragment", 4),
+    COMPUTE("compute", 5)
 }
 
 /** A uniform of a plain type, a member of the uniform block of its stage, or of its block of arrays. */
@@ -99,6 +100,16 @@ class GlslRewriter {
         return vertex to fragment
     }
 
+    /**
+     * Rewrites a compute shader. Its storage blocks keep the access they are declared with, and can be declared on
+     * more than one line.
+     */
+    fun rewriteCompute(source: String, firstBinding: Int = 0): RewrittenGlsl {
+        // on one line, as the rest of the rewriting takes declarations
+        val joined = source.replace(storageBlockSpanningLines) { it.value.replace(Regex("""\s*\n\s*"""), " ") }
+        return rewrite(joined, ShaderStageWebGPU.COMPUTE, firstBinding)
+    }
+
     private fun rewrite(originalSource: String, stage: ShaderStageWebGPU, firstBinding: Int): RewrittenGlsl {
         // what the shader reads and writes of OpenGL that WebGPU has differently or not at all
         val readsFragment = stage == ShaderStageWebGPU.FRAGMENT &&
@@ -107,6 +118,7 @@ class GlslRewriter {
             // the size of a point is always one pixel in WebGPU
             ShaderStageWebGPU.VERTEX -> originalSource.replace(pointSize, "or_pointSize")
             ShaderStageWebGPU.FRAGMENT -> originalSource.replace(fragCoord, "or_fragCoord()")
+            ShaderStageWebGPU.COMPUTE -> originalSource
         }
         val uniforms = mutableListOf<GlslUniform>()
         val arrays = mutableListOf<GlslUniform>()
@@ -130,11 +142,13 @@ class GlslRewriter {
 
             val storageBlock = if (top) storageBlockDeclaration.find(line) else null
             if (storageBlock != null) {
-                // the buffers of shade styles, which are declared on one line. Vertex and fragment shaders only
-                // read them in WebGPU.
-                val (blockName, body, instanceName) = storageBlock.destructured
-                storageBlocks.add(GlslStorageBlock(blockName, instanceName, binding))
-                out.add("layout(std430, set = 0, binding = ${binding++}) readonly buffer $blockName {$body} $instanceName;")
+                // the buffers of shade styles and compute styles, which are declared on one line. Vertex and
+                // fragment shaders only read them in WebGPU, compute shaders also write them.
+                val (qualifiers, blockName, body, instanceName) = storageBlock.destructured
+                val readOnly = stage != ShaderStageWebGPU.COMPUTE || Regex("""\breadonly\b""").containsMatchIn(qualifiers)
+                storageBlocks.add(GlslStorageBlock(blockName, instanceName, binding, readOnly))
+                val access = if (readOnly) "readonly " else ""
+                out.add("layout(std430, set = 0, binding = ${binding++}) ${access}buffer $blockName {$body} $instanceName;")
                 continue
             }
             val uniform = if (top) uniformDeclaration.find(line) else null
@@ -284,7 +298,9 @@ class GlslRewriter {
         const val FRAGMENT_Y_UNIFORM = "or_fragmentY"
 
         private val storageBlockDeclaration =
-            Regex("""^\s*layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+(\w+)\s*\{(.*)\}\s*(\w+)\s*;""")
+            Regex("""^\s*layout\s*\([^)]*\)\s*((?:\w+\s+)*)buffer\s+(\w+)\s*\{(.*)\}\s*(\w*)\s*;""")
+        private val storageBlockSpanningLines =
+            Regex("""layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+\w+\s*\{[^}]*\}\s*\w*\s*;""")
         private val fragCoord = Regex("""\bgl_FragCoord\b""")
         private val pointSize = Regex("""\bgl_PointSize\b""")
         private val mainFunction = Regex("""\bvoid\s+main\s*\(\s*(void)?\s*\)""")

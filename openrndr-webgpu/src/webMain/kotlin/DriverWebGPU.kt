@@ -11,6 +11,7 @@ import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUColorWrite
 import org.graphiks.webgpu.GPUCommandEncoder
 import org.graphiks.webgpu.GPUCompareFunction
+import org.graphiks.webgpu.GPUComputePassEncoder
 import org.graphiks.webgpu.GPUCullMode
 import org.graphiks.webgpu.GPUDevice
 import org.graphiks.webgpu.GPUFrontFace
@@ -114,7 +115,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             maxRenderTargetSamples = 4,
             maxTextureSamples = 4,
             maxTextureSize = 8192,
-            hasComputeShaders = false,
+            hasComputeShaders = true,
             hasCommandBuffers = false,
             hasZeroToOneDepth = true
         )
@@ -157,7 +158,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         VertexBufferWebGPU(this, format, vertexCount, session)
 
     override fun createComputeShader(code: String, name: String, session: Session?): ComputeShader =
-        unsupported("compute shaders")
+        ComputeShaderWebGPU(this, code, name, session).also { shaders.add(it) }
 
     override fun createComputeStyleManager(session: Session?): ComputeStyleManager = unsupported("compute styles")
 
@@ -409,6 +410,13 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         ).also { pass = it }
     }
 
+    /** A compute pass that is recorded after the draws so far. The caller ends it. */
+    internal fun computePass(): GPUComputePassEncoder {
+        endPass()
+        val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
+        return encoder.beginComputePass()
+    }
+
     /** Ends the render pass on the active render target, after which another target can be drawn on. */
     internal fun endPass() {
         if (pendingClear != null || pendingDepthClear != null) {
@@ -544,6 +552,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     internal fun forget(shader: ShaderWebGPU) {
         shaders.remove(shader)
         pipelines.keys.filter { it.shader === shader }.forEach { pipelines.remove(it)?.close() }
+    }
+
+    internal fun forget(shader: ComputeShaderWebGPU) {
+        shaders.remove(shader)
     }
 
     private fun stencilState(style: StencilStyle): StencilFaceState {

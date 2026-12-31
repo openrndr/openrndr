@@ -11,6 +11,7 @@ import org.openrndr.draw.ChannelMask
 import org.openrndr.draw.ColorBuffer
 import org.openrndr.draw.ColorFormat
 import org.openrndr.draw.ColorType
+import org.openrndr.draw.ComputeShader
 import org.openrndr.draw.CubemapSide
 import org.openrndr.draw.CullTestPass
 import org.openrndr.draw.DepthRange
@@ -41,6 +42,7 @@ import org.openrndr.filter.color.Linearize
 import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
 import org.openrndr.math.Vector3
+import org.openrndr.math.Vector4
 import org.openrndr.shape.Circle
 import org.openrndr.shape.Rectangle
 import org.openrndr.utils.buffer.MPPBuffer
@@ -770,6 +772,78 @@ class TestDrawerWebGPU {
             val part = FloatArray(2)
             storage.readSuspend(part, 8)
             assertEquals(listOf(3f, 40f), part.toList())
+        }) { }
+    }
+
+    @Test
+    fun computesWithShaderStorageBuffers() = runTest {
+        lateinit var output: ShaderStorageBufferWebGPU
+        runFrame({
+            clear(clear)
+            val format = shaderStorageFormat { primitive("values", BufferPrimitiveType.VECTOR4_FLOAT32, 4) }
+            val input = shaderStorageBuffer(format)
+            output = shaderStorageBuffer(format) as ShaderStorageBufferWebGPU
+            input.write(FloatArray(16) { it.toFloat() })
+            val shader = ComputeShader.fromCode(
+                """
+                #version 450
+                layout(local_size_x = 2) in;
+                uniform float scale;
+                uniform vec4 offset;
+                layout(std430, binding = 0) readonly buffer B_input {
+                    vec4 values[4];
+                } b_input;
+                layout(std430, binding = 1) buffer B_output { vec4 values[4]; } b_output;
+                void main() {
+                    uint i = gl_GlobalInvocationID.x;
+                    b_output.values[i] = b_input.values[i] * scale + offset;
+                }
+                """.trimIndent(), "scale"
+            )
+            shader.uniform("scale", 0.125)
+            shader.uniform("offset", Vector4(0.0, 0.0, 0.0, 0.5))
+            shader.buffer("B_input", input)
+            shader.buffer("B_output", output)
+            shader.execute(2)
+            // a draw reads what was computed: the third element is 8, 9, 10 and 11 times an eighth, and a half more
+            // for alpha
+            stroke = null
+            shadeStyle = shadeStyle {
+                fragmentTransform = "x_fill = vec4(b_computed.values[2].x, 0.0, 0.0, 1.0);"
+                buffer("computed", output)
+            }
+            rectangle(0.0, 0.0, 200.0, 100.0)
+        }, prepare = {}) { color ->
+            assertColor(red, color(100, 50))
+        }
+    }
+
+    @Test
+    fun readsWhatWasComputed() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            val format = shaderStorageFormat { primitive("values", BufferPrimitiveType.FLOAT32, 8) }
+            val buffer = shaderStorageBuffer(format) as ShaderStorageBufferWebGPU
+            buffer.write(FloatArray(8) { it.toFloat() })
+            val shader = ComputeShader.fromCode(
+                """
+                #version 450
+                layout(local_size_x = 4) in;
+                uniform int add;
+                layout(std430, binding = 0) buffer B_values { float values[8]; } b_values;
+                void main() {
+                    b_values.values[gl_GlobalInvocationID.x] += float(add) + float(gl_GlobalInvocationID.x);
+                }
+                """.trimIndent(), "add"
+            )
+            shader.uniform("add", 10)
+            shader.buffer("b_values", buffer)
+            // twice, each over the 8 values in 2 groups of 4
+            shader.execute(2)
+            shader.uniform("add", 100)
+            shader.execute(2)
+            val values = FloatArray(8)
+            buffer.readSuspend(values)
+            assertEquals(List(8) { it * 3f + 110f }, values.toList())
         }) { }
     }
 
