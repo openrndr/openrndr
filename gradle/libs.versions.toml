@@ -6,6 +6,7 @@ kotlinApi = "2.5"
 kotlinLanguage = "2.5"
 kotlin = "2.5.0"
 kotlin-wrap = "2026.9.1"
+webgpu = "0.1.0"
 harfbuzzjs = "1.6.4"
 jvmTarget = "25"
 kotlinxCoroutines = "1.11.0"
@@ -45,6 +46,8 @@ kotlin-compose-compiler-plugin = { group = "org.jetbrains.kotlin", name = "kotli
 kotlin-browser = { group = "org.jetbrains.kotlin-wrappers", name = "kotlin-browser", version.ref = "kotlin-wrap"}
 kotlin-js = { group = "org.jetbrains.kotlin-wrappers", name = "kotlin-js", version.ref = "kotlin-wrap"}
 kotlin-web = { group = "org.jetbrains.kotlin-wrappers", name = "kotlin-web", version.ref = "kotlin-wrap"}
+webgpu-browser = { group = "org.graphiks.webgpu", name = "browser", version.ref = "webgpu" }
+webgpu-descriptors = { group = "org.graphiks.webgpu", name = "descriptors", version.ref = "webgpu" }
 nmcp-gradle-plugin = { group = "com.gradleup.nmcp", name = "nmcp", version.ref = "nmcp" }
 dokka-gradle-plugin = { group = "org.jetbrains.dokka", name = "dokka-gradle-plugin", version.ref = "dokka" }
 

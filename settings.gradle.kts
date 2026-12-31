@@ -55,6 +55,7 @@ include(
         "openrndr-js:openrndr-textshapingdriver-harfbuzzjs",
         "openrndr-extensions",
         "openrndr-nullgl",
+        "openrndr-webgpu",
         "openrndr-utils",
         "openrndr-webfont",
         "openrndr-dds",
