@@ -5,6 +5,10 @@ import org.openrndr.WindowMultisample
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
+import org.openrndr.filter.color.Delinearize
+import org.openrndr.filter.color.HybridLogGamma
+import org.openrndr.filter.color.copy
+import org.openrndr.filter.color.linearize
 import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
 import org.openrndr.math.Vector3
@@ -208,7 +212,30 @@ class TestAgainstWebGL {
             vertexBuffer(vertices, DrawPrimitive.TRIANGLE_FAN)
         },
         "gray fill" to { stroke = null; fill = ColorRGBa(0.5, 0.25, 0.75, 1.0); rectangle(0.0, 0.0, 200.0, 100.0) },
+        // the filters of openrndr-filter, the shared ones and new ones
+        "filter: copy" to { filtered(copy) },
+        "filter: linearize" to { filtered(linearize) },
+        "filter: delinearize" to { filtered(Delinearize()) },
+        "filter: hybrid log gamma" to { filtered(HybridLogGamma()) },
     )
+
+    /** A gradient with a circle on it, drawn on a render target, filtered with [filter] and drawn on the canvas. */
+    private fun Drawer.filtered(filter: Filter1to1) {
+        val source = renderTarget(200, 100) { colorBuffer() }
+        isolatedWithTarget(source) {
+            ortho(source)
+            clear(ColorRGBa.BLACK)
+            stroke = null
+            shadeStyle = shadeStyle { fragmentTransform = "x_fill.rgb = vec3(c_boundsPosition.xy, 0.25);" }
+            rectangle(0.0, 0.0, 200.0, 100.0)
+            shadeStyle = null
+            fill = ColorRGBa(0.9, 0.6, 0.1, 1.0)
+            circle(60.0, 50.0, 30.0)
+        }
+        val result = colorBuffer(200, 100)
+        filter.apply(source.colorBuffer(0), result)
+        image(result)
+    }
 
     @Test
     fun drawsTheSameAsWebGL() = runTest {
