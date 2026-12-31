@@ -2,6 +2,10 @@
 
 package org.openrndr.webgpu
 
+import js.numbers.JsNumbers.toJsFloat
+import js.numbers.JsNumbers.toJsInt
+import js.typedarrays.Float32Array
+import js.typedarrays.Int32Array
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBindGroup
 import org.graphiks.webgpu.GPUBufferBindingType
@@ -38,14 +42,21 @@ class ShaderWebGPU(
     /** the uniform block of a stage, or its storage block of arrays, and the values of its uniforms */
     private class Block(val binding: Int, val stage: GPUShaderStage, uniforms: List<GlslUniform>, val storage: Boolean) {
         val layout = UniformBlockLayoutWebGPU(uniforms, storage)
-        val data = ArrayBuffer.allocate(layout.size.toULong())
+        private val bytes = js.buffer.ArrayBuffer(layout.size)
+
+        // the values are written through these, which is much faster than through the buffer of the WebGPU library
+        val floats = Float32Array<js.buffer.ArrayBuffer>(bytes)
+        val ints = Int32Array<js.buffer.ArrayBuffer>(bytes)
+        val data = ArrayBuffer.wrap(bytes)
         val slots = uniforms.map {
-            Slot(this, layout.offsets.getValue(it.name).toULong(), (layout.strides[it.name] ?: 0).toULong(), it)
+            Slot(this, layout.offsets.getValue(it.name) / 4, (layout.strides[it.name] ?: 0) / 4, it)
         }
     }
 
-    /** where a uniform is in a block, and how far the elements of an array are apart */
-    private class Slot(val block: Block, val offset: ULong, val stride: ULong, val uniform: GlslUniform)
+    /**
+     * where a uniform is in a block, and how far the elements of an array are apart, both in numbers of 4 bytes
+     */
+    private class Slot(val block: Block, val offset: Int, val stride: Int, val uniform: GlslUniform)
 
     private val device = driver.device
     val vertex: RewrittenGlsl
@@ -170,13 +181,13 @@ class ShaderWebGPU(
 
     private fun floats(name: String, vararg values: Float) {
         slots[name]?.forEach { slot ->
-            for (i in values.indices) slot.block.data.setFloat(slot.offset + (i * 4).toULong(), values[i])
+            for (i in values.indices) slot.block.floats[slot.offset + i] = values[i].toJsFloat()
         }
     }
 
     private fun ints(name: String, vararg values: Int) {
         slots[name]?.forEach { slot ->
-            for (i in values.indices) slot.block.data.setInt(slot.offset + (i * 4).toULong(), values[i])
+            for (i in values.indices) slot.block.ints[slot.offset + i] = values[i].toJsInt()
         }
     }
 
@@ -186,7 +197,7 @@ class ShaderWebGPU(
             for (i in 0 until minOf(count, slot.uniform.arraySize ?: 0)) {
                 val values = floats(i)
                 for (j in values.indices) {
-                    slot.block.data.setFloat(slot.offset + i.toULong() * slot.stride + (j * 4).toULong(), values[j])
+                    slot.block.floats[slot.offset + i * slot.stride + j] = values[j].toJsFloat()
                 }
             }
         }
@@ -197,7 +208,7 @@ class ShaderWebGPU(
             for (i in 0 until minOf(count, slot.uniform.arraySize ?: 0)) {
                 val values = ints(i)
                 for (j in values.indices) {
-                    slot.block.data.setInt(slot.offset + i.toULong() * slot.stride + (j * 4).toULong(), values[j])
+                    slot.block.ints[slot.offset + i * slot.stride + j] = values[j].toJsInt()
                 }
             }
         }
