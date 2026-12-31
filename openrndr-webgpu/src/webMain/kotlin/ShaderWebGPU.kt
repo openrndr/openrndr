@@ -92,6 +92,13 @@ class ShaderWebGPU(
     private val textures = vertex.textures.map { it to GPUShaderStage.Vertex } +
             fragment.textures.map { it to GPUShaderStage.Fragment }
 
+    /** the storage blocks of the stages, with the stage they are in */
+    private val storageBlocks = vertex.storageBlocks.map { it to GPUShaderStage.Vertex } +
+            fragment.storageBlocks.map { it to GPUShaderStage.Fragment }
+
+    /** the buffers that are bound to the storage blocks, by the name of the block or of its instance */
+    private val storageBuffers = mutableMapOf<String, ShaderStorageBufferWebGPU>()
+
     /** the texture units the sampler uniforms are set to, by name */
     private val textureUnits = mutableMapOf<String, Int>()
 
@@ -100,6 +107,10 @@ class ShaderWebGPU(
             val type = if (it.storage) GPUBufferBindingType.ReadOnlyStorage else GPUBufferBindingType.Uniform
             // the blocks of a draw are parts of the uniform stream of the driver
             BindGroupLayoutEntry(it.binding.toUInt(), it.stage, buffer = BufferBindingLayout(type, hasDynamicOffset = true))
+        } + storageBlocks.map { (block, stage) ->
+            BindGroupLayoutEntry(
+                block.binding.toUInt(), stage, buffer = BufferBindingLayout(GPUBufferBindingType.ReadOnlyStorage)
+            )
         } + textures.flatMap { (texture, stage) ->
             listOf(
                 BindGroupLayoutEntry(
@@ -113,7 +124,11 @@ class ShaderWebGPU(
     val pipelineLayout = device.createPipelineLayout(PipelineLayoutDescriptor(listOf(bindGroupLayout)))
 
     /** what a bind group is made for: a buffer of the uniform stream and the textures that are sampled */
-    private data class BindGroupKey(val chunk: Int, val textures: List<Pair<SampledWebGPU, SamplerKey>>)
+    private data class BindGroupKey(
+        val chunk: Int,
+        val textures: List<Pair<SampledWebGPU, SamplerKey>>,
+        val buffers: List<ShaderStorageBufferWebGPU>
+    )
 
     private fun viewDimension(samplerType: String) = when (samplerType) {
         "sampler2D" -> GPUTextureViewDimension.TwoD
@@ -152,13 +167,19 @@ class ShaderWebGPU(
             }
             sampled to sampled.samplerKey
         }
+        val buffers = storageBlocks.map { (block, _) ->
+            storageBuffers[block.blockName] ?: storageBuffers[block.instanceName]
+            ?: error("no buffer is bound to the storage block ${block.blockName} of the shader $name")
+        }
         if (bindGroups.size > 256) clearBindGroups()
-        val bindGroup = bindGroups.getOrPut(BindGroupKey(chunk.id, sampled)) {
+        val bindGroup = bindGroups.getOrPut(BindGroupKey(chunk.id, sampled, buffers)) {
             device.createBindGroup(
                 BindGroupDescriptor(bindGroupLayout, blocks.map { block ->
                     BindGroupEntry(
                         block.binding.toUInt(), BufferBinding(chunk.buffer, 0uL, block.layout.size.toULong())
                     )
+                } + storageBlocks.zip(buffers).map { (block, buffer) ->
+                    BindGroupEntry(block.first.binding.toUInt(), BufferBinding(buffer.buffer))
                 } + textures.zip(sampled).flatMap { (texture, bound) ->
                     listOf(
                         BindGroupEntry(texture.first.textureBinding.toUInt(), bound.first.sampledView),
@@ -318,7 +339,9 @@ class ShaderWebGPU(
 
     override fun buffer(name: String, indexBuffer: IndexBuffer) = unsupported("buffers in shaders")
     override fun buffer(name: String, vertexBuffer: VertexBuffer) = unsupported("buffers in shaders")
-    override fun buffer(name: String, shaderStorageBuffer: ShaderStorageBuffer) = unsupported("buffers in shaders")
+    override fun buffer(name: String, shaderStorageBuffer: ShaderStorageBuffer) {
+        storageBuffers[name] = shaderStorageBuffer as ShaderStorageBufferWebGPU
+    }
     override fun buffer(name: String, counterBuffer: AtomicCounterBuffer) = unsupported("atomic counter buffers")
     override fun image(name: String, image: Int, imageBinding: ImageBinding) = unsupported("image bindings")
     override fun image(name: String, image: Int, imageBinding: Array<out ImageBinding>) = unsupported("image bindings")

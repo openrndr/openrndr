@@ -17,6 +17,9 @@ class GlslUniform(val type: String, val name: String, val arraySize: Int?)
 /** A sampler uniform, split into a texture and a sampler. */
 class GlslTexture(val type: String, val name: String, val textureBinding: Int, val samplerBinding: Int)
 
+/** A storage block that the shader reads, by the name of the block and that of its instance. */
+class GlslStorageBlock(val blockName: String, val instanceName: String, val binding: Int)
+
 /** An input of the vertex stage or an output of the fragment stage. */
 class GlslAttribute(val type: String, val name: String, val location: Int)
 
@@ -34,7 +37,8 @@ class RewrittenGlsl(
     val arraysBinding: Int?,
     val arrays: List<GlslUniform>,
     val textures: List<GlslTexture>,
-    val attributes: List<GlslAttribute>
+    val attributes: List<GlslAttribute>,
+    val storageBlocks: List<GlslStorageBlock> = emptyList()
 )
 
 /**
@@ -55,6 +59,7 @@ class RewrittenGlsl(
  * - the fragment stage reads the position of a fragment and the derivatives over y as OpenGL has them, through
  *   [FRAGMENT_Y_UNIFORM]
  * - the size of points is not written, it is one pixel in WebGPU
+ * - storage blocks get a binding and are read only
  * - what the vertex stage passes on but the fragment stage does not read is dropped: WebGPU only guarantees 16
  *   locations between the stages, and the shaders of openrndr declare more than that
  *
@@ -107,6 +112,7 @@ class GlslRewriter {
         val arrays = mutableListOf<GlslUniform>()
         val textures = mutableListOf<GlslTexture>()
         val attributes = mutableListOf<GlslAttribute>()
+        val storageBlocks = mutableListOf<GlslStorageBlock>()
         val out = mutableListOf<String>()
         /** the matrices the vertex stage passes on, with their number of columns */
         val splits = mutableListOf<Pair<String, Int>>()
@@ -122,6 +128,15 @@ class GlslRewriter {
             depth += line.count { it == '{' } - line.count { it == '}' }
             if (extension.containsMatchIn(line)) continue
 
+            val storageBlock = if (top) storageBlockDeclaration.find(line) else null
+            if (storageBlock != null) {
+                // the buffers of shade styles, which are declared on one line. Vertex and fragment shaders only
+                // read them in WebGPU.
+                val (blockName, body, instanceName) = storageBlock.destructured
+                storageBlocks.add(GlslStorageBlock(blockName, instanceName, binding))
+                out.add("layout(std430, set = 0, binding = ${binding++}) readonly buffer $blockName {$body} $instanceName;")
+                continue
+            }
             val uniform = if (top) uniformDeclaration.find(line) else null
             val inOut = if (top) inOutDeclaration.find(line) else null
             if ((uniform != null || inOut != null) && blockLine < 0) {
@@ -248,7 +263,7 @@ class GlslRewriter {
             .replace("main(void)", "main()")
         return RewrittenGlsl(
             text, blockBinding.takeIf { uniforms.isNotEmpty() }, uniforms,
-            arraysBinding.takeIf { arrays.isNotEmpty() }, arrays, textures, attributes
+            arraysBinding.takeIf { arrays.isNotEmpty() }, arrays, textures, attributes, storageBlocks
         )
     }
 
@@ -268,6 +283,8 @@ class GlslRewriter {
          */
         const val FRAGMENT_Y_UNIFORM = "or_fragmentY"
 
+        private val storageBlockDeclaration =
+            Regex("""^\s*layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+(\w+)\s*\{(.*)\}\s*(\w+)\s*;""")
         private val fragCoord = Regex("""\bgl_FragCoord\b""")
         private val pointSize = Regex("""\bgl_PointSize\b""")
         private val mainFunction = Regex("""\bvoid\s+main\s*\(\s*(void)?\s*\)""")

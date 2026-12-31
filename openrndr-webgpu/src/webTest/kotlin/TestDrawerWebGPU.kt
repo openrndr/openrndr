@@ -6,6 +6,7 @@ import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.BufferMultisample
+import org.openrndr.draw.BufferPrimitiveType
 import org.openrndr.draw.ChannelMask
 import org.openrndr.draw.ColorBuffer
 import org.openrndr.draw.ColorFormat
@@ -32,6 +33,8 @@ import org.openrndr.draw.Session
 import org.openrndr.draw.StencilOperation
 import org.openrndr.draw.StencilTest
 import org.openrndr.draw.shadeStyle
+import org.openrndr.draw.shaderStorageBuffer
+import org.openrndr.draw.shaderStorageFormat
 import org.openrndr.draw.vertexBuffer
 import org.openrndr.draw.vertexFormat
 import org.openrndr.filter.color.Linearize
@@ -44,6 +47,7 @@ import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.DriverWebGPU
 import org.openrndr.webgpu.PixelsWebGPU
+import org.openrndr.webgpu.ShaderStorageBufferWebGPU
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
@@ -729,6 +733,44 @@ class TestDrawerWebGPU {
     }) { color ->
         // a quarter of 4 and of 2: 1 and a half, which is 188 of 255 as sRGB
         assertColor(ColorRGBa(1.0, 188 / 255.0, 0.0, 1.0), color(100, 50))
+    }
+
+    @Test
+    fun readsAShaderStorageBufferInAShadeStyle() = runTest {
+        lateinit var storage: ShaderStorageBufferWebGPU
+        runFrame({
+            clear(clear)
+            storage = shaderStorageBuffer(shaderStorageFormat {
+                primitive("colors", BufferPrimitiveType.VECTOR4_FLOAT32, 2)
+            }) as ShaderStorageBufferWebGPU
+            storage.write(floatArrayOf(1f, 0f, 0f, 1f, 0f, 1f, 0f, 1f))
+            stroke = null
+            shadeStyle = shadeStyle {
+                fragmentTransform = "x_fill = b_palette.colors[c_boundsPosition.x < 0.5 ? 0 : 1];"
+                buffer("palette", storage)
+            }
+            rectangle(0.0, 0.0, 200.0, 100.0)
+        }, prepare = {}) { color ->
+            assertColor(red, color(50, 50))
+            assertColor(green, color(150, 50))
+        }
+    }
+
+    @Test
+    fun readsAShaderStorageBufferBack() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            val storage = shaderStorageBuffer(shaderStorageFormat {
+                primitive("values", BufferPrimitiveType.FLOAT32, 6)
+            }) as ShaderStorageBufferWebGPU
+            storage.write(floatArrayOf(1f, 2f, 3f, 4f, 5f, 6f))
+            storage.write(floatArrayOf(40f, 50f), 12)
+            val all = FloatArray(6)
+            storage.readSuspend(all)
+            assertEquals(listOf(1f, 2f, 3f, 40f, 50f, 6f), all.toList())
+            val part = FloatArray(2)
+            storage.readSuspend(part, 8)
+            assertEquals(listOf(3f, 40f), part.toList())
+        }) { }
     }
 
     @Test

@@ -296,7 +296,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         (buffer as IndexBufferWebGPU).write(indices, count)
 
     override fun createShaderStorageBuffer(format: ShaderStorageFormat, session: Session?): ShaderStorageBuffer =
-        unsupported("shader storage buffers")
+        ShaderStorageBufferWebGPU(this, format, session)
 
     override fun createCommandBuffer(size: UInt, session: Session?): CommandBuffer<Command> =
         unsupported("command buffers")
