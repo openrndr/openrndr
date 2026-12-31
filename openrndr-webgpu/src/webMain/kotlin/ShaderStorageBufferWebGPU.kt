@@ -12,8 +12,7 @@ import org.openrndr.draw.ShaderStorageBufferShadow
 import org.openrndr.draw.ShaderStorageFormat
 
 /**
- * A buffer that shaders read: vertex and fragment shaders read it, compute shaders, which would write it, are not
- * supported yet.
+ * A buffer that shaders read and compute shaders write.
  *
  * It is written with arrays of floats or integers. What it holds can only be read with [readSuspend], the browser
  * gives the contents of a buffer through a promise.
@@ -51,21 +50,29 @@ class ShaderStorageBufferWebGPU(
 
     override fun clear() = write(ArrayBuffer.of(IntArray(size / 4)), 0)
 
-    /** Reads floats from the buffer, from [byteOffset], and suspends until they are there. */
-    suspend fun readSuspend(target: FloatArray, byteOffset: Int = 0) {
-        require(byteOffset + target.size * 4 <= size) { "${target.size} floats are not in the buffer at $byteOffset" }
+    /** Gives [read] the bytes from [byteOffset] of the buffer, once they are there. */
+    private suspend fun readSuspend(byteOffset: Int, byteCount: Int, read: (ArrayBuffer) -> Unit) {
+        require(byteOffset + byteCount <= size) { "$byteCount bytes are not in the buffer at $byteOffset" }
         driver.submit()
         val staging = driver.device.createBuffer(
-            BufferDescriptor((target.size * 4).toULong(), GPUBufferUsage.CopyDst or GPUBufferUsage.MapRead)
+            BufferDescriptor(byteCount.toULong(), GPUBufferUsage.CopyDst or GPUBufferUsage.MapRead)
         )
         val encoder = driver.device.createCommandEncoder()
-        encoder.copyBufferToBuffer(buffer, byteOffset.toULong(), staging, 0uL, (target.size * 4).toULong())
+        encoder.copyBufferToBuffer(buffer, byteOffset.toULong(), staging, 0uL, byteCount.toULong())
         driver.device.queue.submit(listOf(encoder.finish()))
         staging.mapAsync(GPUMapMode.Read).getOrThrow()
-        staging.getMappedRange().toFloatArray().copyInto(target)
+        read(staging.getMappedRange())
         staging.unmap()
         staging.close()
     }
+
+    /** Reads floats from the buffer, from [byteOffset], and suspends until they are there. */
+    suspend fun readSuspend(target: FloatArray, byteOffset: Int = 0) =
+        readSuspend(byteOffset, target.size * 4) { it.toFloatArray().copyInto(target) }
+
+    /** Reads integers from the buffer, from [byteOffset], and suspends until they are there. */
+    suspend fun readSuspend(target: IntArray, byteOffset: Int = 0) =
+        readSuspend(byteOffset, target.size * 4) { it.toIntArray().copyInto(target) }
 
     override fun read(target: FloatArray, byteOffset: Int) =
         error("a buffer can not be read without waiting with WebGPU, use readSuspend")

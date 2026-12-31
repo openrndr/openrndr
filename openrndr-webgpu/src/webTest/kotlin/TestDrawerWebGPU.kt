@@ -25,6 +25,8 @@ import org.openrndr.draw.MinifyingFilter
 import org.openrndr.draw.RenderTarget
 import org.openrndr.draw.arrayTexture
 import org.openrndr.draw.colorBuffer
+import org.openrndr.draw.computeStyle
+import org.openrndr.draw.execute
 import org.openrndr.draw.cubemap
 import org.openrndr.draw.filterShaderFromCode
 import org.openrndr.draw.imageBinding
@@ -845,6 +847,48 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(red, color(50, 50))
         assertColor(green, color(150, 50))
+    }
+
+    @Test
+    fun executesComputeStyles() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            fun ints(count: Int) = shaderStorageBuffer(shaderStorageFormat {
+                primitive("values", BufferPrimitiveType.INT32, count)
+            }) as ShaderStorageBufferWebGPU
+
+            // nothing waits in between, each dispatch reads what the one before wrote
+            val buffer = ints(64)
+            buffer.write(IntArray(64))
+            val increment = computeStyle {
+                computeTransform = "uint i = gl_GlobalInvocationID.x; b_values.values[i] = b_values.values[i] * 2 + p_add;"
+                buffer("values", buffer)
+                parameter("add", 1)
+            }
+            repeat(5) { increment.execute(64, 1, 1) }
+            val values = IntArray(64)
+            buffer.readSuspend(values)
+            assertEquals(List(64) { 31 }, values.toList())
+
+            // buffers that are swapped between runs are bound
+            val a = ints(4)
+            val b = ints(4)
+            a.write(intArrayOf(1, 2, 3, 4))
+            b.write(IntArray(4))
+            val style = computeStyle {
+                computeTransform = "uint i = gl_GlobalInvocationID.x; b_target.values[i] = b_source.values[i] + 1;"
+                buffer("source", a)
+                buffer("target", b)
+            }
+            style.execute(4, 1, 1)
+            val four = IntArray(4)
+            b.readSuspend(four)
+            assertEquals(listOf(2, 3, 4, 5), four.toList())
+            style.buffer("source", b)
+            style.buffer("target", a)
+            style.execute(4, 1, 1)
+            a.readSuspend(four)
+            assertEquals(listOf(3, 4, 5, 6), four.toList())
+        }) { }
     }
 
     @Test

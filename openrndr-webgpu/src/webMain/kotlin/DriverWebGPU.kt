@@ -47,6 +47,7 @@ import org.graphiks.webgpu.descriptors.VertexState
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
 import org.openrndr.internal.*
+import org.openrndr.internal.glcommon.ComputeStyleManagerGLCommon
 import org.openrndr.internal.glcommon.FontImageMapManager
 import org.openrndr.internal.glcommon.ShadeStyleManagerGLCommon
 import org.openrndr.internal.glcommon.ShaderGeneratorsGLCommon
@@ -62,8 +63,8 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * The start of a driver that draws with WebGPU.
  *
  * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, which can
- * sample color buffers, and on render targets with color, depth and stencil buffers. What is not supported fails
- * with a message that says so.
+ * sample color buffers, and on render targets with color, depth and stencil buffers. Compute shaders read and write
+ * shader storage buffers and color buffers. What is not supported fails with a message that says so.
  *
  * Vertices and uniforms that change between the draws of a frame are kept in streams, memory that every draw gets
  * a part of, so that the draws of a frame are recorded together.
@@ -160,7 +161,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override fun createComputeShader(code: String, name: String, session: Session?): ComputeShader =
         ComputeShaderWebGPU(this, code, name, session).also { shaders.add(it) }
 
-    override fun createComputeStyleManager(session: Session?): ComputeStyleManager = unsupported("compute styles")
+    override fun createComputeStyleManager(session: Session?): ComputeStyleManager = ComputeStyleManagerGLCommon()
 
     override fun createRenderTarget(
         width: Int, height: Int, contentScale: Double, multisample: BufferMultisample, session: Session?
