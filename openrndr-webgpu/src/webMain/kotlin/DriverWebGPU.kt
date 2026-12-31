@@ -161,6 +161,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     }
 
     internal val samplers = SamplerCacheWebGPU(this)
+    internal val mipmaps = MipmapsWebGPU(this)
 
     /** what a shader samples when no texture is bound: transparent black, as an incomplete texture in OpenGL */
     internal val emptyColorBuffer: ColorBufferWebGPU by lazy {

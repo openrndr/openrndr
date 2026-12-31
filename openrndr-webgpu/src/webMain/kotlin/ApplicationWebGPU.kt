@@ -4,7 +4,9 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import js.numbers.JsNumbers.toKotlinDouble
 import org.openrndr.*
 import org.openrndr.draw.Drawer
+import org.openrndr.imagedriver.browser.ImageDriverBrowser
 import org.openrndr.internal.Driver
+import org.openrndr.internal.ImageDriver
 import org.openrndr.internal.KeyboardDriver
 import org.openrndr.math.Vector2
 import org.openrndr.webgl.KeyboardDriverWebGL
@@ -24,7 +26,7 @@ private val logger = KotlinLogging.logger { }
  * An application that draws its program on a canvas with WebGPU.
  *
  * This is the start of it: the program is set up and drawn every frame, and the canvas follows the size it has on the
- * page. Input events, fonts and images are not connected yet, and a page can have one such application.
+ * page. Input events and fonts are not connected yet, and a page can have one such application.
  */
 class ApplicationWebGPU(override var program: Program, override var configuration: Configuration) : Application() {
     init {
@@ -63,6 +65,10 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         this.driver = driver
         if (KeyboardDriver.driver == null) {
             KeyboardDriver.driver = KeyboardDriverWebGL()
+        }
+        // images are decoded by the browser
+        if (ImageDriver.driver == null) {
+            ImageDriver.driver = ImageDriverBrowser()
         }
 
         program.drawer = Drawer(Driver.instance)

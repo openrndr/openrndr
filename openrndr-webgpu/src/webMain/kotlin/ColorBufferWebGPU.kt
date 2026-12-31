@@ -204,7 +204,7 @@ class ColorBufferWebGPU(
     override fun copyTo(target: ArrayTexture, layer: Int, fromLevel: Int, toLevel: Int) =
         unsupported("array textures")
 
-    override fun generateMipmaps() = unsupported("generating mipmaps")
+    override fun generateMipmaps() = driver.mipmaps.generate(this)
 
     private var destroyed = false
     override fun destroy() {

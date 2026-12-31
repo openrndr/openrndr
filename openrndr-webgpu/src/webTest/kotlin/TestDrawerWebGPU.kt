@@ -3,6 +3,7 @@ import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.ColorBuffer
 import org.openrndr.draw.ColorFormat
 import org.openrndr.draw.ColorType
 import org.openrndr.draw.CullTestPass
@@ -12,8 +13,10 @@ import org.openrndr.draw.Drawer
 import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
 import org.openrndr.draw.MinifyingFilter
+import org.openrndr.draw.RenderTarget
 import org.openrndr.draw.colorBuffer
 import org.openrndr.draw.filterShaderFromCode
+import org.openrndr.draw.loadImageSuspend
 import org.openrndr.draw.isolated
 import org.openrndr.draw.isolatedWithTarget
 import org.openrndr.draw.renderTarget
@@ -49,11 +52,15 @@ class TestDrawerWebGPU {
      * to [check], which looks them up in the coordinates of the drawer.
      */
     private fun frame(draw: Drawer.() -> Unit, check: ((Int, Int) -> ColorRGBa) -> Unit) = runTest {
-        runFrame(draw, check)
+        runFrame(draw, check = check)
     }
 
     /** As [frame], for tests that draw more than one frame, each with an application of its own. */
-    private suspend fun runFrame(draw: Drawer.() -> Unit, check: ((Int, Int) -> ColorRGBa) -> Unit) {
+    private suspend fun runFrame(
+        draw: Drawer.() -> Unit,
+        prepare: suspend () -> Unit = {},
+        check: ((Int, Int) -> ColorRGBa) -> Unit
+    ) {
         val configuration = Configuration()
         document.getElementById(ElementId(configuration.canvasId))?.remove()
         val canvas = document.createElement("canvas") as HTMLCanvasElement
@@ -68,6 +75,7 @@ class TestDrawerWebGPU {
             val driver = Driver.instance as DriverWebGPU
             // WebGPU reports what it rejects to the device, not to the call
             driver.device.pushErrorScope(GPUErrorFilter.Validation)
+            prepare()
 
             @Suppress("DEPRECATION")
             program.drawer.reset()
@@ -366,6 +374,50 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(clear, color(25, 50))
         assertColor(green, color(175, 50))
+    }
+
+    /** a PNG of 2 by 2: red and green in its top row, blue and white in its bottom row */
+    private val quadrantsPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyBNBgAAEnICff5q7YNAAAAAElFTkSuQmCC"
+
+    @Test
+    fun drawsALoadedImage() = runTest {
+        lateinit var image: ColorBuffer
+        runFrame({
+            clear(clear)
+            image.filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+            image(image, 0.0, 0.0, 200.0, 100.0)
+        }, prepare = {
+            // with mipmaps, which are generated
+            image = loadImageSuspend(quadrantsPng)
+            assertEquals(2, image.levels)
+        }) { color ->
+            assertColor(red, color(50, 25))
+            assertColor(green, color(150, 25))
+            assertColor(blue, color(50, 75))
+            assertColor(ColorRGBa.WHITE, color(150, 75))
+        }
+    }
+
+    @Test
+    fun generatesMipmaps() = frame({
+        clear(clear)
+        val image = colorBuffer(2, 2, levels = 2)
+        val bytes = MPPBuffer.allocate(16)
+        for (color in listOf(red, green, blue, ColorRGBa.WHITE)) {
+            for (value in listOf(color.r, color.g, color.b, 1.0)) bytes.put((value * 255).toInt().toByte())
+        }
+        bytes.rewind()
+        image.write(bytes, ColorFormat.RGBa, ColorType.UINT8_SRGB, 0, 0, 2, 2, 0)
+        image.generateMipmaps()
+        image.filter(MinifyingFilter.LINEAR_MIPMAP_NEAREST, MagnifyingFilter.LINEAR)
+        // drawn on one pixel, for which the second level is sampled: the average of the four pixels, which is half
+        // of each of red, green and blue in linear values, and 188 of 255 when encoded as sRGB
+        val pixel = 1.0 / RenderTarget.active.contentScale
+        image(image, 0.0, 0.0, pixel, pixel)
+    }) { color ->
+        val expected = ColorRGBa(188 / 255.0, 188 / 255.0, 188 / 255.0, 1.0)
+        assertColor(expected, color(0, 0))
+        assertColor(clear, color(2, 2))
     }
 
     @Test
