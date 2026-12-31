@@ -135,6 +135,29 @@ class TestDrawerWebGPU {
     }
 
     @Test
+    fun drawsManyRectanglesInOneSubmission() = runTest {
+        var submits = 0L
+        runFrame({
+            clear(clear)
+            stroke = null
+            val driver = Driver.instance as DriverWebGPU
+            val before = driver.submitCount
+            // 200 draws that each write the same buffers and set the same uniforms, each with its own color
+            for (i in 0 until 200) {
+                fill = ColorRGBa((i % 2).toDouble(), ((i / 2) % 2).toDouble(), ((i / 4) % 2).toDouble(), 1.0)
+                rectangle((i % 20) * 10.0, (i / 20) * 10.0, 10.0, 10.0)
+            }
+            submits = driver.submitCount - before
+        }) { color ->
+            for (i in 0 until 200) {
+                val expected = ColorRGBa((i % 2).toDouble(), ((i / 2) % 2).toDouble(), ((i / 4) % 2).toDouble(), 1.0)
+                assertColor(expected, color((i % 20) * 10 + 5, (i / 20) * 10 + 5))
+            }
+        }
+        assertEquals(0L, submits, "the draws of a frame are submitted together")
+    }
+
+    @Test
     fun drawsACircle() = frame({
         clear(clear)
         stroke = null

@@ -4,9 +4,8 @@ package org.openrndr.webgpu
 
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBindGroup
-import org.graphiks.webgpu.GPUBuffer
 import org.graphiks.webgpu.GPUBufferBindingType
-import org.graphiks.webgpu.GPUBufferUsage
+import org.graphiks.webgpu.GPURenderPassEncoder
 import org.graphiks.webgpu.GPUShaderStage
 import org.graphiks.webgpu.descriptors.BindGroupDescriptor
 import org.graphiks.webgpu.descriptors.BindGroupEntry
@@ -14,7 +13,6 @@ import org.graphiks.webgpu.descriptors.BindGroupLayoutDescriptor
 import org.graphiks.webgpu.descriptors.BindGroupLayoutEntry
 import org.graphiks.webgpu.descriptors.BufferBinding
 import org.graphiks.webgpu.descriptors.BufferBindingLayout
-import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.graphiks.webgpu.descriptors.PipelineLayoutDescriptor
 import org.graphiks.webgpu.descriptors.SamplerBindingLayout
 import org.graphiks.webgpu.descriptors.ShaderModuleDescriptor
@@ -26,8 +24,8 @@ import org.openrndr.math.*
 /**
  * A vertex and a fragment shader that are written in GLSL and translated to WGSL.
  *
- * The uniforms of each stage are the members of one uniform block. Their values are kept here, and written to a
- * buffer for every draw.
+ * The uniforms of each stage are the members of one uniform block. Their values are kept here, and copied to the
+ * uniform stream of the driver for every draw.
  */
 class ShaderWebGPU(
     private val driver: DriverWebGPU,
@@ -88,7 +86,8 @@ class ShaderWebGPU(
     private val bindGroupLayout = device.createBindGroupLayout(
         BindGroupLayoutDescriptor(blocks.map {
             val type = if (it.storage) GPUBufferBindingType.ReadOnlyStorage else GPUBufferBindingType.Uniform
-            BindGroupLayoutEntry(it.binding.toUInt(), it.stage, buffer = BufferBindingLayout(type))
+            // the blocks of a draw are parts of the uniform stream of the driver
+            BindGroupLayoutEntry(it.binding.toUInt(), it.stage, buffer = BufferBindingLayout(type, hasDynamicOffset = true))
         } + textures.flatMap { (texture, stage) ->
             listOf(
                 BindGroupLayoutEntry(texture.textureBinding.toUInt(), stage, texture = TextureBindingLayout()),
@@ -98,38 +97,56 @@ class ShaderWebGPU(
     )
     val pipelineLayout = device.createPipelineLayout(PipelineLayoutDescriptor(listOf(bindGroupLayout)))
 
+    /** what a bind group is made for: a buffer of the uniform stream and the textures that are sampled */
+    private data class BindGroupKey(val chunk: Int, val textures: List<Pair<ColorBufferWebGPU, SamplerKey>>)
+
+    private val bindGroups = mutableMapOf<BindGroupKey, GPUBindGroup>()
+
+    /** Forgets the bind groups, which hold on to the textures they were made for. */
+    internal fun clearBindGroups() {
+        bindGroups.values.forEach { it.close() }
+        bindGroups.clear()
+    }
+
     /**
-     * The uniforms as they are now, in buffers of their own.
-     *
-     * @return the bind group to draw with and the buffers to close once the draw is submitted
+     * Binds the uniforms as they are now, and the textures, for the next draw of [pass]. The uniforms are copied to
+     * the uniform stream of the driver, so what a later draw sets does not change them.
      */
-    fun createBindGroup(): Pair<GPUBindGroup, List<GPUBuffer>> {
-        val buffers = blocks.map { block ->
-            device.createBuffer(
-                BufferDescriptor(
-                    block.layout.size.toULong(),
-                    (if (block.storage) GPUBufferUsage.Storage else GPUBufferUsage.Uniform) or GPUBufferUsage.CopyDst
-                )
-            ).also { device.queue.writeBuffer(it, 0uL, block.data) }
+    fun bind(pass: GPURenderPassEncoder) {
+        // dynamic offsets are multiples of 256 bytes
+        val sizes = blocks.map { (it.layout.size + 255) / 256 * 256 }
+        val (chunk, start) = driver.uniformStream.allocate(maxOf(256, sizes.sum()), 256)
+        var offset = start
+        val offsets = blocks.mapIndexed { index, block ->
+            device.queue.writeBuffer(chunk.buffer, offset.toULong(), block.data)
+            offset.toUInt().also { offset += sizes[index] }
         }
-        val bindGroup = device.createBindGroup(
-            BindGroupDescriptor(bindGroupLayout, blocks.zip(buffers).map { (block, buffer) ->
-                BindGroupEntry(block.binding.toUInt(), BufferBinding(buffer))
-            } + textures.flatMap { (texture, _) ->
-                // a sampler uniform holds a texture unit, as in OpenGL
-                val bound = textureBindings.binding[textureUnits[texture.name] ?: 0]
-                val colorBuffer = when (bound) {
-                    is ColorBufferWebGPU -> bound
-                    null -> driver.emptyColorBuffer
-                    else -> unsupported("${bound::class.simpleName} textures in shaders")
-                }
-                listOf(
-                    BindGroupEntry(texture.textureBinding.toUInt(), colorBuffer.view),
-                    BindGroupEntry(texture.samplerBinding.toUInt(), driver.samplers[colorBuffer.samplerKey])
-                )
-            })
-        )
-        return bindGroup to buffers
+        val sampled = textures.map { (texture, _) ->
+            // a sampler uniform holds a texture unit, as in OpenGL
+            val colorBuffer = when (val bound = textureBindings.binding[textureUnits[texture.name] ?: 0]) {
+                is ColorBufferWebGPU -> bound
+                null -> driver.emptyColorBuffer
+                else -> unsupported("${bound::class.simpleName} textures in shaders")
+            }
+            colorBuffer to colorBuffer.samplerKey
+        }
+        if (bindGroups.size > 256) clearBindGroups()
+        val bindGroup = bindGroups.getOrPut(BindGroupKey(chunk.id, sampled)) {
+            device.createBindGroup(
+                BindGroupDescriptor(bindGroupLayout, blocks.map { block ->
+                    BindGroupEntry(
+                        block.binding.toUInt(), BufferBinding(chunk.buffer, 0uL, block.layout.size.toULong())
+                    )
+                } + textures.zip(sampled).flatMap { (texture, bound) ->
+                    listOf(
+                        BindGroupEntry(texture.first.textureBinding.toUInt(), bound.first.view),
+                        BindGroupEntry(texture.first.samplerBinding.toUInt(), driver.samplers[bound.second])
+                    )
+                })
+            )
+        }
+        // in the order of the bindings, which is the order of the blocks
+        pass.setBindGroup(0u, bindGroup, offsets)
     }
 
     override var textureBindings: TextureBindings = TextureBindings()
@@ -286,6 +303,7 @@ class ShaderWebGPU(
 
     override fun destroy() {
         driver.forget(this)
+        clearBindGroups()
         vertexModule.close()
         fragmentModule.close()
         session?.untrack(this)

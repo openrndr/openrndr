@@ -55,17 +55,73 @@ class VertexBufferWebGPU(
 
     override val shadow: VertexBufferShadow by lazy { VertexBufferShadowWebGPU(this) }
 
+    /** the submission of the driver in which a recorded draw reads the buffer */
+    internal var usedEpoch = -1L
+
+    // what was written while recorded draws read the buffer: it is in the stream of the driver, for the draws that
+    // follow, and goes to the buffer itself once the recorded draws are submitted
+    private var streamEpoch = -1L
+    private var streamBuffer: GPUBuffer? = null
+    private var streamOffset = 0
+    private var streamStart = 0
+    private var streamEnd = 0
+    private var pendingData: Float32Array<ArrayBuffer>? = null
+    private var pendingStart = 0
+    private var pendingEnd = 0
+
     override fun write(data: Float32Array<ArrayBuffer>, offsetBytes: Int, floatCount: Int) {
         if (floatCount == 0) return
-        // a write to a buffer happens before the draws that are recorded but not submitted yet, which would then all
-        // see the new vertices
-        driver.submit()
+        val size = floatCount * 4
+        val source = org.graphiks.webgpu.ArrayBuffer.wrap(data.buffer)
+        val sourceOffset = (data.byteOffset + offsetBytes).toULong()
+        if (usedEpoch != driver.epoch && pendingData == null) {
+            // no recorded draw reads the buffer
+            driver.device.queue.writeBuffer(buffer, offsetBytes.toULong(), source, sourceOffset, size.toULong())
+            return
+        }
+        // a write to the buffer would happen before the recorded draws, which would then all see the new vertices
+        val (chunk, offset) = driver.vertexStream.allocate(size, 4, minimumOffset = offsetBytes)
+        driver.device.queue.writeBuffer(chunk.buffer, offset.toULong(), source, sourceOffset, size.toULong())
+        streamEpoch = driver.epoch
+        streamBuffer = chunk.buffer
+        streamOffset = offset
+        streamStart = offsetBytes
+        streamEnd = offsetBytes + size
+        if (pendingData == null) {
+            pendingStart = offsetBytes
+            pendingEnd = offsetBytes + size
+            driver.pendingVertexBuffers.add(this)
+        } else {
+            require(pendingData === data) { "a vertex buffer is written from one array" }
+            pendingStart = minOf(pendingStart, offsetBytes)
+            pendingEnd = maxOf(pendingEnd, offsetBytes + size)
+        }
+        pendingData = data
+    }
+
+    /**
+     * Where a draw reads the bytes from [start] to [end] of the buffer.
+     *
+     * @return the buffer to bind and the offset of the first byte of this buffer in it, null when the bytes are not
+     * all in one place before the recorded draws are submitted
+     */
+    internal fun source(start: Int, end: Int): Pair<GPUBuffer, Int>? = when {
+        pendingData == null -> buffer to 0
+        streamEpoch == driver.epoch && start >= streamStart && end <= streamEnd -> streamBuffer!! to streamOffset - streamStart
+        else -> null
+    }
+
+    /** Called by the driver after it submitted the recorded draws: writes what was streamed to the buffer itself. */
+    internal fun flush() {
+        val data = pendingData ?: return
+        pendingData = null
+        if (destroyed) return
         driver.device.queue.writeBuffer(
             buffer,
-            offsetBytes.toULong(),
+            pendingStart.toULong(),
             org.graphiks.webgpu.ArrayBuffer.wrap(data.buffer),
-            (data.byteOffset + offsetBytes).toULong(),
-            (floatCount * 4).toULong()
+            (data.byteOffset + pendingStart).toULong(),
+            (pendingEnd - pendingStart).toULong()
         )
     }
 

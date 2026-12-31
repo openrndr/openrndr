@@ -1,0 +1,62 @@
+package org.openrndr.webgpu
+
+import org.graphiks.webgpu.GPUBuffer
+import org.graphiks.webgpu.GPUBufferUsage
+import org.graphiks.webgpu.GPUDevice
+import org.graphiks.webgpu.descriptors.BufferDescriptor
+
+/**
+ * Memory for what the draws of one submission read: every draw gets a part of its own, so that what is written for
+ * one draw does not change what the draws before it read. All of it is given out again after [reset].
+ *
+ * @param usage what the buffers are used for, besides being written
+ * @param chunkSize the size of the buffers the memory is made of
+ */
+internal class StreamWebGPU(private val device: GPUDevice, private val usage: GPUBufferUsage, private val chunkSize: Int) {
+    /** a buffer of the stream, [id] tells it apart from the others */
+    class Chunk(val buffer: GPUBuffer, val size: Int, val id: Int)
+
+    private val chunks = mutableListOf<Chunk>()
+    private var current = 0
+    private var cursor = 0
+    private var nextId = 0
+
+    private fun chunk(size: Int) = Chunk(
+        device.createBuffer(BufferDescriptor(size.toULong(), usage or GPUBufferUsage.CopyDst)), size, nextId++
+    )
+
+    /**
+     * Gives out [size] bytes.
+     *
+     * @param alignment the offset of the bytes is a multiple of this
+     * @param minimumOffset the offset of the bytes is at least this
+     * @return the buffer and the offset of the bytes in it
+     */
+    fun allocate(size: Int, alignment: Int, minimumOffset: Int = 0): Pair<Chunk, Int> {
+        while (true) {
+            if (current == chunks.size) {
+                chunks.add(chunk(maxOf(chunkSize, minimumOffset + size + alignment)))
+            }
+            val chunk = chunks[current]
+            val offset = (maxOf(cursor, minimumOffset) + alignment - 1) / alignment * alignment
+            if (offset + size <= chunk.size) {
+                cursor = offset + size
+                return chunk to offset
+            }
+            if (cursor == 0) {
+                // too small for this even when it is empty
+                chunk.buffer.close()
+                chunks[current] = chunk(minimumOffset + size + alignment)
+            } else {
+                current++
+                cursor = 0
+            }
+        }
+    }
+
+    /** After the draws that read the memory are submitted: gives all of it out again. */
+    fun reset() {
+        current = 0
+        cursor = 0
+    }
+}

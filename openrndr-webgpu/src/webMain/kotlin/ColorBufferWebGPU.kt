@@ -211,6 +211,7 @@ class ColorBufferWebGPU(
         if (!destroyed) {
             destroyed = true
             driver.submit()
+            driver.forget(this)
             view.close()
             texture.close()
         }

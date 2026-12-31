@@ -58,6 +58,9 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * sample color buffers, and on render targets with color and depth buffers. There are no index buffers or stencil
  * tests yet, what is not supported fails with a message that says so.
  *
+ * Vertices and uniforms that change between the draws of a frame are kept in streams, memory that every draw gets
+ * a part of, so that the draws of a frame are recorded together.
+ *
  * What is drawn is recorded in render passes and reaches the canvas with [submit], which the application calls at the
  * end of a frame.
  *
@@ -123,7 +126,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             "WebGPU has vertex and fragment shaders only"
         }
         logger.debug { "Creating shader: $name" }
-        return ShaderWebGPU(this, vsCode, fsCode, name, session)
+        return ShaderWebGPU(this, vsCode, fsCode, name, session).also { shaders.add(it) }
     }
 
     override fun createShadeStyleManager(
@@ -166,6 +169,26 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     internal val samplers = SamplerCacheWebGPU(this)
     internal val mipmaps = MipmapsWebGPU(this)
+
+    /** counts the submissions, see [submit] */
+    internal var epoch = 0L
+        private set
+
+    /** the vertices that are written while recorded draws read their buffer, see [VertexBufferWebGPU] */
+    internal val vertexStream = StreamWebGPU(device, GPUBufferUsage.Vertex, 4 shl 20)
+
+    /** the uniforms of the recorded draws, see [ShaderWebGPU.bind] */
+    internal val uniformStream = StreamWebGPU(device, GPUBufferUsage.Uniform or GPUBufferUsage.Storage, 4 shl 20)
+
+    /** the vertex buffers of which a part is only in the vertex stream yet */
+    internal val pendingVertexBuffers = mutableListOf<VertexBufferWebGPU>()
+
+    private val shaders = mutableSetOf<ShaderWebGPU>()
+
+    /** Forgets the bind groups that were made for [colorBuffer], which is destroyed. */
+    internal fun forget(colorBuffer: ColorBufferWebGPU) {
+        shaders.forEach { it.clearBindGroups() }
+    }
 
     /** what a shader samples when no texture is bound: transparent black, as an incomplete texture in OpenGL */
     internal val emptyColorBuffer: ColorBufferWebGPU by lazy {
@@ -260,7 +283,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     var drawCount = 0L
         private set
 
-    /** the buffers of the uniforms and the indices of the recorded draws */
+    /** the buffers of the indices of the recorded draws */
     private val frameBuffers = mutableListOf<GPUBuffer>()
 
     override val activeRenderTarget: RenderTarget
@@ -360,6 +383,12 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         views.clear()
         frameBuffers.forEach { it.close() }
         frameBuffers.clear()
+        // what the recorded draws read can be written again
+        epoch++
+        vertexStream.reset()
+        uniformStream.reset()
+        pendingVertexBuffers.forEach { it.flush() }
+        pendingVertexBuffers.clear()
     }
 
     override fun finish() = submit()
@@ -428,6 +457,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
 
     /** Closes the pipelines of a shader that is destroyed. */
     internal fun forget(shader: ShaderWebGPU) {
+        shaders.remove(shader)
         pipelines.keys.filter { it.shader === shader }.forEach { pipelines.remove(it)?.close() }
     }
 
@@ -561,15 +591,32 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         } else {
             shader.uniform(GlslRewriter.FRAGMENT_Y_UNIFORM, -1.0f, surface.height.toFloat())
         }
-        val (bindGroup, buffers) = shader.createBindGroup()
-        frameBuffers.addAll(buffers)
+        // where the vertices and the instances of the draw are read
+        fun sources() = vertexBuffers.map {
+            (it as VertexBufferWebGPU).source(
+                vertexOffset * it.vertexFormat.size, (vertexOffset + vertexCount) * it.vertexFormat.size
+            )
+        } + instanceAttributes.map {
+            (it as VertexBufferWebGPU).source(
+                instanceOffset * it.vertexFormat.size, (instanceOffset + instanceCount) * it.vertexFormat.size
+            )
+        }
+        var sources = sources()
+        if (sources.any { it == null }) {
+            // a part of a buffer is in the vertex stream and another part is not: after the recorded draws are
+            // submitted all of it is in the buffer itself
+            submit()
+            sources = sources()
+        }
 
         drawCount++
         val pass = pass()
         pass.setPipeline(pipeline)
-        pass.setBindGroup(0u, bindGroup)
+        shader.bind(pass)
         (vertexBuffers + instanceAttributes).forEachIndexed { index, buffer ->
-            pass.setVertexBuffer(index.toUInt(), (buffer as VertexBufferWebGPU).buffer)
+            val (source, offset) = sources[index]!!
+            (buffer as VertexBufferWebGPU).usedEpoch = epoch
+            pass.setVertexBuffer(index.toUInt(), source, offset.toULong())
         }
         val width = if (offscreen) target.effectiveWidth else surface.width
         val height = if (offscreen) target.effectiveHeight else surface.height
