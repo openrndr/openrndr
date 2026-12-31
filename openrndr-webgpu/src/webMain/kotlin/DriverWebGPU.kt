@@ -196,7 +196,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     /** the vertex buffers of which a part is only in the vertex stream yet */
     internal val pendingVertexBuffers = mutableListOf<VertexBufferWebGPU>()
 
-    private val shaders = mutableSetOf<ShaderWebGPU>()
+    private val shaders = mutableSetOf<BindingsWebGPU>()
 
     /** Forgets the bind groups, of which some were made for a texture that is destroyed. */
     internal fun forgetTextures() {

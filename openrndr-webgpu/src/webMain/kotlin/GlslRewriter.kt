@@ -18,7 +18,7 @@ class GlslUniform(val type: String, val name: String, val arraySize: Int?)
 class GlslTexture(val type: String, val name: String, val textureBinding: Int, val samplerBinding: Int)
 
 /** A storage block that the shader reads, by the name of the block and that of its instance. */
-class GlslStorageBlock(val blockName: String, val instanceName: String, val binding: Int)
+class GlslStorageBlock(val blockName: String, val instanceName: String, val binding: Int, val readOnly: Boolean = true)
 
 /** An input of the vertex stage or an output of the fragment stage. */
 class GlslAttribute(val type: String, val name: String, val location: Int)
