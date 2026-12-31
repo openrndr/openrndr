@@ -16,7 +16,8 @@ class ProgramRenderTargetWebGPU(private val driver: DriverWebGPU, override val p
     override val width: Int get() = program.window.size.x.toInt()
     override val height: Int get() = program.window.size.y.toInt()
     override val contentScale: Double get() = program.window.contentScale
-    override val multisample: BufferMultisample = BufferMultisample.Disabled
+    override val multisample: BufferMultisample
+        get() = driver.canvasSampleCount.let { if (it > 1) BufferMultisample.SampleCount(it) else BufferMultisample.Disabled }
     override val colorAttachments: List<ColorAttachment> = emptyList()
     override val blendModes: MutableList<BlendMode> = mutableListOf(BlendMode.OVER)
     override val depthBuffer: DepthBuffer? get() = driver.canvasDepthBuffer()

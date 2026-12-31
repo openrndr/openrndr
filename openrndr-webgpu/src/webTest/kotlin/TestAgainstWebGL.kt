@@ -1,6 +1,7 @@
 import kotlinx.coroutines.test.runTest
 import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.Configuration
+import org.openrndr.WindowMultisample
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
 import org.openrndr.draw.*
@@ -54,6 +55,8 @@ class TestAgainstWebGL {
     /** the pixels of [draw] with WebGPU, in the layout of [canvasPixels] */
     private suspend fun webgpu(name: String, draw: Drawer.() -> Unit): IntArray {
         val configuration = Configuration()
+        // as the canvas of WebGL, which the browser multisamples
+        configuration.multisample = WindowMultisample.SampleCount(4)
         canvas(configuration)
         val program = ProgramImplementation()
         val application = ApplicationWebGPU(program, configuration)

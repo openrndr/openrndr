@@ -1505,7 +1505,9 @@ class TestDrawerWebGPU {
         // a line loop, which is drawn as a line strip with indices
         val loop = vertexBuffer(vertexFormat { position(3) }, 4)
         loop.put {
-            for ((x, y) in listOf(20 to 20, 80 to 20, 80 to 80, 20 to 80)) write(Vector3(x.toDouble(), y.toDouble(), 0.0))
+            // through the middle of pixels, also of those of a canvas with twice the pixels: a line along the edge
+            // of a pixel lights the pixel on either side when the canvas is not multisampled
+            for ((x, y) in listOf(20 to 20, 80 to 20, 80 to 80, 20 to 80)) write(Vector3(x + 0.75, y + 0.75, 0.0))
         }
         fill = ColorRGBa.WHITE
         vertexBuffer(loop, DrawPrimitive.LINE_LOOP)

@@ -39,7 +39,10 @@ session storage of the page, so a page that is loaded again starts faster.
 - An sRGB color buffer, which is what `colorBuffer()` makes by default, can not be bound as an image. Images are
   `UINT8`, `FLOAT16` or `FLOAT32` color buffers, and are declared `readonly` or `writeonly` in the shader: WebGPU
   reads and writes one image only for a few formats with one channel.
-- The canvas always has 4 samples per pixel, as the canvas of the WebGL application has by the browser.
+- The canvas is multisampled when the configuration asks for it, with `multisample = WindowMultisample.SampleCount(4)`
+  or `SystemDefault`: WebGPU has 4 samples for a pixel or 1. Without it the canvas is not multisampled, as a window
+  on the JVM. The canvas of the WebGL application is always multisampled by the browser. The shapes of the drawer
+  smooth their own edges either way.
 - `ColorBuffer.copyTo` copies from and to multisampled color buffers by drawing, except for the copy that resolves one
   to a color buffer of its size and format.
 - A uniform starts at the value of its declaration, as `uniform float gain = 1.0;`, when that is written with

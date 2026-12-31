@@ -201,8 +201,11 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         val deviceTime = since(setupStart)
         // shaders can be created without waiting once the translators are there
         val translatorStart = performance.now().toKotlinDouble()
-        val driver = shared ?: DriverWebGPU(surface, (translators ?: ShaderTranslatorGlslangNaga.begin()).await())
-        val canvasState = if (shared != null) driver.addCanvas(surface) else driver.canvas
+        // WebGPU has 1 or 4 samples for a pixel
+        val samples = if (configuration.multisample == WindowMultisample.Disabled) 1 else 4
+        val driver = shared
+            ?: DriverWebGPU(surface, (translators ?: ShaderTranslatorGlslangNaga.begin()).await(), samples)
+        val canvasState = if (shared != null) driver.addCanvas(surface, samples) else driver.canvas
         if (shared == null) {
             // a lost device draws nothing anymore: say so once, instead of failing in every frame
             launch {
@@ -366,10 +369,15 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
         get() = Vector2.ZERO
         set(_) {}
 
+    /** what the canvas is drawn with: set it in the configuration, before the application starts */
     override var windowMultisample: WindowMultisample
-        get() = WindowMultisample.Disabled
+        get() = when {
+            fallback != null -> fallback!!.windowMultisample
+            (canvasState?.sampleCount ?: 1) > 1 -> WindowMultisample.SampleCount(4)
+            else -> WindowMultisample.Disabled
+        }
         set(_) {
-            logger.warn { "multisampling is not supported yet" }
+            logger.warn { "the multisampling of a canvas is set in the configuration, it can not be changed afterwards" }
         }
 
     override var windowResizable: Boolean

@@ -64,7 +64,15 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * What the driver keeps of one canvas: the bound render targets, and the buffers that are drawn on for the canvas.
  * A page can have several canvases that are drawn on by one driver, with one device; see [DriverWebGPU.makeCurrent].
  */
-class CanvasWebGPU internal constructor(val surface: SurfaceWebGPU) {
+class CanvasWebGPU internal constructor(
+    val surface: SurfaceWebGPU,
+    /** the number of samples of a pixel of the canvas: 1, or 4 for a canvas that is multisampled */
+    val sampleCount: Int = 1
+) {
+    init {
+        require(sampleCount == 1 || sampleCount == 4) { "WebGPU has 1 or 4 samples for a pixel, not $sampleCount" }
+    }
+
     /** the bound render targets, the last one is drawn on */
     internal val targets = ArrayDeque<RenderTarget>()
     internal var depth: DepthBufferWebGPU? = null
@@ -96,10 +104,11 @@ class CanvasWebGPU internal constructor(val surface: SurfaceWebGPU) {
  *
  * @param surface the first canvas, and the device that draws on it
  * @param translator translates the GLSL of openrndr to WGSL
+ * @param canvasSamples the number of samples of a pixel of the first canvas, 1 or 4
  */
-class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver, IndexBufferWriter,
-    ShareGroups {
-    private val canvases = mutableListOf(CanvasWebGPU(surface))
+class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, canvasSamples: Int = 1) : Driver,
+    IndexBufferWriter, ShareGroups {
+    private val canvases = mutableListOf(CanvasWebGPU(surface, canvasSamples))
 
     /** the canvas that is drawn on when no render target is bound */
     var canvas: CanvasWebGPU = canvases[0]
@@ -122,7 +131,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
     /**
      * Adds a canvas that the driver draws on. Its [surface] is of the device of the driver, see [SurfaceWebGPU.create].
      */
-    fun addCanvas(surface: SurfaceWebGPU): CanvasWebGPU = CanvasWebGPU(surface).also { canvases.add(it) }
+    fun addCanvas(surface: SurfaceWebGPU, sampleCount: Int = 1): CanvasWebGPU =
+        CanvasWebGPU(surface, sampleCount).also { canvases.add(it) }
 
     /**
      * Makes [canvas] the one that is drawn on, after what is recorded for the canvas before it is submitted.
@@ -338,7 +348,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
      * The number of samples of a pixel of the canvas. The canvas is multisampled, as the canvas of the WebGL
      * application is by the browser.
      */
-    val canvasSampleCount = 4
+    val canvasSampleCount: Int get() = canvas.sampleCount
 
     private var canvasDepth: DepthBufferWebGPU?
         get() = canvas.depth
@@ -358,7 +368,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
     private fun canvasBuffers() {
         val depth = canvasDepth
         val samples = canvasSamples
-        if (depth != null && samples != null && depth.width == surface.width && depth.height == surface.height) return
+        val multisampled = canvasSampleCount > 1
+        if (depth != null && (samples != null) == multisampled && depth.width == surface.width && depth.height == surface.height) return
         val clear = pendingClear
         val depthClear = pendingDepthClear
         pendingClear = null
@@ -369,14 +380,17 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         canvasSamples = null
         depth?.destroy()
         samples?.destroy()
+        val multisample = if (multisampled) BufferMultisample.SampleCount(canvasSampleCount) else BufferMultisample.Disabled
         canvasDepth = DepthBufferWebGPU(
-            this, surface.width, surface.height, DepthFormat.DEPTH24_STENCIL8, null,
-            BufferMultisample.SampleCount(canvasSampleCount)
+            this, surface.width, surface.height, DepthFormat.DEPTH24_STENCIL8, null, multisample
         )
-        canvasSamples = ColorBufferWebGPU(
-            this, surface.width, surface.height, 1.0, ColorFormat.RGBa, ColorType.UINT8_SRGB, 1, null,
-            BufferMultisample.SampleCount(canvasSampleCount), surface.srgbFormat
-        )
+        // without samples the texture of the canvas itself is drawn on
+        if (multisampled) {
+            canvasSamples = ColorBufferWebGPU(
+                this, surface.width, surface.height, 1.0, ColorFormat.RGBa, ColorType.UINT8_SRGB, 1, null,
+                multisample, surface.srgbFormat
+            )
+        }
         pendingClear = clear
         pendingDepthClear = depthClear
     }
@@ -391,9 +405,9 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
      * What is drawn on the canvas: its samples, which are resolved to the texture of the canvas at the end of every
      * render pass. Of the size the canvas has now.
      */
-    private fun canvasSampleBuffer(): ColorBufferWebGPU {
+    private fun canvasSampleBuffer(): ColorBufferWebGPU? {
         canvasBuffers()
-        return canvasSamples!!
+        return canvasSamples
     }
 
     override fun createArrayCubemap(
@@ -507,10 +521,13 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         if (target !is RenderTargetWebGPU) canvasBuffers()
         val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
         val targets = (target as? RenderTargetWebGPU)?.targets
-        val targetViews = targets?.map { it.view() } ?: listOf(canvasSampleBuffer().levelView(0))
-        // the samples of the canvas are resolved to its texture, of which the view encodes linear colors as sRGB
-        val resolveView = if (target is RenderTargetWebGPU) null else
+        // the view of the texture of the canvas encodes linear colors as sRGB
+        val canvasView = if (target is RenderTargetWebGPU) null else
             surface.currentTexture().createView(TextureViewDescriptor(format = surface.srgbFormat))
+        val samples = if (target is RenderTargetWebGPU) null else canvasSampleBuffer()
+        val targetViews = targets?.map { it.view() } ?: listOf(samples?.levelView(0) ?: canvasView!!)
+        // the samples of a multisampled canvas are resolved to its texture
+        val resolveView = canvasView.takeIf { samples != null }
         require(targetViews.isNotEmpty() || target.depthBuffer != null) { "the render target has no attachments" }
         views.addAll(targetViews)
         resolveView?.let { views.add(it) }
