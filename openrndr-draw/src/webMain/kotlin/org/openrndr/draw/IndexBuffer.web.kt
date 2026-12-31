@@ -1,12 +1,14 @@
 package org.openrndr.draw
 
+import org.openrndr.internal.Driver
+
 actual interface IndexBuffer: AutoCloseable {
     actual companion object {
         actual fun createDynamic(
             elementCount: Int,
             type: IndexType
         ): IndexBuffer {
-            TODO("Not yet implemented")
+            return Driver.instance.createDynamicIndexBuffer(elementCount, type, Session.active)
         }
     }
 
