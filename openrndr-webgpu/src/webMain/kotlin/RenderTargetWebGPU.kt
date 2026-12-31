@@ -71,9 +71,12 @@ class RenderTargetWebGPU(
     override val width: Int,
     override val height: Int,
     override val contentScale: Double,
-    override val session: Session?
-) : RenderTarget {
+    override val session: Session?,
     override val multisample: BufferMultisample = BufferMultisample.Disabled
+) : RenderTarget {
+
+    /** the number of samples of a pixel: WebGPU has 1 and 4 */
+    val sampleCount: Int = if (multisample is BufferMultisample.SampleCount) 4 else 1
     override val colorAttachments: MutableList<ColorAttachment> = mutableListOf()
     override val blendModes: MutableList<BlendMode> = mutableListOf()
     override var depthBuffer: DepthBuffer? = null
@@ -104,6 +107,9 @@ class RenderTargetWebGPU(
         ) {
             "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${colorBuffer.effectiveWidth shr level} x ${colorBuffer.effectiveHeight shr level} (level $level)"
         }
+        require(colorBuffer.sampleCount == sampleCount) {
+            "the color buffer has ${colorBuffer.sampleCount} samples, the render target $sampleCount"
+        }
         // the recorded draws are for the attachments as they were
         driver.endPass()
         colorAttachments.add(ColorBufferAttachment(colorAttachments.size, name, colorBuffer, level, ownedByRenderTarget))
@@ -114,6 +120,9 @@ class RenderTargetWebGPU(
         depthBuffer as DepthBufferWebGPU
         require(depthBuffer.width == effectiveWidth && depthBuffer.height == effectiveHeight) {
             "buffer dimension mismatch. expected: $effectiveWidth x $effectiveHeight, got: ${depthBuffer.width} x ${depthBuffer.height}"
+        }
+        require(depthBuffer.sampleCount == sampleCount) {
+            "the depth buffer has ${depthBuffer.sampleCount} samples, the render target $sampleCount"
         }
         driver.endPass()
         this.depthBuffer = depthBuffer

@@ -17,9 +17,12 @@ class DepthBufferWebGPU(
     override val width: Int,
     override val height: Int,
     override val format: DepthFormat,
-    override val session: Session?
-) : DepthBuffer {
+    override val session: Session?,
     override val multisample: BufferMultisample = BufferMultisample.Disabled
+) : DepthBuffer {
+
+    /** the number of samples of a pixel: WebGPU has 1 and 4 */
+    val sampleCount: Int = if (multisample is BufferMultisample.SampleCount) 4 else 1
 
     val textureFormat: GPUTextureFormat = when (format) {
         DepthFormat.DEPTH16 -> GPUTextureFormat.Depth16Unorm
@@ -30,11 +33,17 @@ class DepthBufferWebGPU(
     }
 
     val texture: GPUTexture = driver.device.createTexture(
-        TextureDescriptor(Extent3D(width.toUInt(), height.toUInt()), textureFormat, GPUTextureUsage.RenderAttachment)
+        TextureDescriptor(
+            Extent3D(width.toUInt(), height.toUInt()), textureFormat, GPUTextureUsage.RenderAttachment,
+            sampleCount = sampleCount.toUInt()
+        )
     )
     val view: GPUTextureView = texture.createView()
 
-    override fun resolveTo(target: DepthBuffer) = unsupported("resolving depth buffers")
+    // WebGPU resolves color only, the depth of a multisampled render target stays where it is
+    override fun resolveTo(target: DepthBuffer) {
+    }
+
     override fun copyTo(target: DepthBuffer) = unsupported("copying depth buffers")
 
     private var destroyed = false

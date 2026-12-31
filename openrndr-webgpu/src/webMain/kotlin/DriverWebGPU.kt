@@ -8,6 +8,7 @@ import org.graphiks.webgpu.GPUBlendFactor
 import org.graphiks.webgpu.GPUBlendOperation
 import org.graphiks.webgpu.GPUBuffer
 import org.graphiks.webgpu.GPUBufferUsage
+import org.graphiks.webgpu.GPUColorWrite
 import org.graphiks.webgpu.GPUCommandEncoder
 import org.graphiks.webgpu.GPUCompareFunction
 import org.graphiks.webgpu.GPUCullMode
@@ -31,6 +32,7 @@ import org.graphiks.webgpu.descriptors.Color
 import org.graphiks.webgpu.descriptors.ColorTargetState
 import org.graphiks.webgpu.descriptors.DepthStencilState
 import org.graphiks.webgpu.descriptors.FragmentState
+import org.graphiks.webgpu.descriptors.MultisampleState
 import org.graphiks.webgpu.descriptors.PrimitiveState
 import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
 import org.graphiks.webgpu.descriptors.RenderPassDepthStencilAttachment
@@ -157,16 +159,14 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override fun createRenderTarget(
         width: Int, height: Int, contentScale: Double, multisample: BufferMultisample, session: Session?
     ): RenderTarget {
-        if (multisample != BufferMultisample.Disabled) unsupported("multisampled render targets")
-        return RenderTargetWebGPU(this, width, height, contentScale, session)
+        return RenderTargetWebGPU(this, width, height, contentScale, session, multisample)
     }
 
     override fun createColorBuffer(
         width: Int, height: Int, contentScale: Double, format: ColorFormat, type: ColorType,
         multisample: BufferMultisample, levels: Int, session: Session?
     ): ColorBuffer {
-        if (multisample != BufferMultisample.Disabled) unsupported("multisampled color buffers")
-        return ColorBufferWebGPU(this, width, height, contentScale, format, type, levels, session)
+        return ColorBufferWebGPU(this, width, height, contentScale, format, type, levels, session, multisample)
     }
 
     internal val samplers = SamplerCacheWebGPU(this)
@@ -206,8 +206,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     override fun createDepthBuffer(
         width: Int, height: Int, format: DepthFormat, multisample: BufferMultisample, session: Session?
     ): DepthBuffer {
-        if (multisample != BufferMultisample.Disabled) unsupported("multisampled depth buffers")
-        return DepthBufferWebGPU(this, width, height, format, session)
+        return DepthBufferWebGPU(this, width, height, format, session, multisample)
     }
 
     private var canvasDepth: DepthBufferWebGPU? = null
@@ -431,6 +430,8 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     private var frontStencil = StencilStyle()
     private var backStencil = StencilStyle()
     private var stencilReference = 0
+    private var alphaToCoverage = false
+    private var channelWriteMask = ChannelMask(red = true, green = true, blue = true, alpha = true)
 
     override fun setState(drawStyle: DrawStyle) {
         blendMode = drawStyle.blendMode ?: activeRenderTarget.blendModes.firstOrNull() ?: BlendMode.OVER
@@ -439,6 +440,8 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         depthTestPass = drawStyle.depthTestPass
         cullTestPass = drawStyle.cullTestPass
         depthRange = drawStyle.depthRange
+        alphaToCoverage = drawStyle.alphaToCoverage
+        channelWriteMask = drawStyle.channelWriteMask
         // the reference is set for a draw, the rest is a part of the pipeline. WebGPU has one reference and one
         // pair of masks for both faces, those of the front face are used
         stencilReference = drawStyle.frontStencil.stencilTestReference
@@ -477,6 +480,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         val cullTestPass: CullTestPass,
         val frontStencil: StencilStyle,
         val backStencil: StencilStyle,
+        val sampleCount: Int,
+        val alphaToCoverage: Boolean,
+        val channelWriteMask: ChannelMask,
         /** drawn on a texture, where the vertex stage keeps the flip of y */
         val offscreen: Boolean
     )
@@ -596,9 +602,22 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                     )
                 },
                 fragment = FragmentState(
-                    targets = key.targetFormats.map { ColorTargetState(it, blendState(key.blendMode)) },
+                    targets = key.targetFormats.map {
+                        val mask = key.channelWriteMask
+                        var writeMask = GPUColorWrite.None
+                        if (mask.red) writeMask = writeMask or GPUColorWrite.Red
+                        if (mask.green) writeMask = writeMask or GPUColorWrite.Green
+                        if (mask.blue) writeMask = writeMask or GPUColorWrite.Blue
+                        if (mask.alpha) writeMask = writeMask or GPUColorWrite.Alpha
+                        // coverage takes the place of blending, as on the other drivers
+                        ColorTargetState(it, if (key.alphaToCoverage) null else blendState(key.blendMode), writeMask)
+                    },
                     module = shader.fragmentModule,
                     entryPoint = "main"
+                ),
+                multisample = MultisampleState(
+                    count = key.sampleCount.toUInt(),
+                    alphaToCoverageEnabled = key.alphaToCoverage && key.sampleCount > 1
                 ),
                 layout = shader.pipelineLayout,
                 label = shader.name
@@ -657,6 +676,7 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
                 // a disabled test keeps the stencil buffer as it is, and so does a depth buffer without stencil
                 if (stencil) stencilStyle(frontStencil) else disabledStencil,
                 if (stencil) stencilStyle(backStencil) else disabledStencil,
+                (target as? RenderTargetWebGPU)?.sampleCount ?: 1, alphaToCoverage, channelWriteMask,
                 offscreen
             )
         )

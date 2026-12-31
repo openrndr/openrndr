@@ -3,12 +3,15 @@ import org.graphiks.webgpu.GPUErrorFilter
 import org.openrndr.Configuration
 import org.openrndr.ProgramImplementation
 import org.openrndr.color.ColorRGBa
+import org.openrndr.draw.BufferMultisample
+import org.openrndr.draw.ChannelMask
 import org.openrndr.draw.ColorBuffer
 import org.openrndr.draw.ColorFormat
 import org.openrndr.draw.ColorType
 import org.openrndr.draw.CullTestPass
 import org.openrndr.draw.DepthRange
 import org.openrndr.draw.DepthTestPass
+import org.openrndr.draw.DrawPrimitive
 import org.openrndr.draw.Drawer
 import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
@@ -24,9 +27,12 @@ import org.openrndr.draw.Session
 import org.openrndr.draw.StencilOperation
 import org.openrndr.draw.StencilTest
 import org.openrndr.draw.shadeStyle
+import org.openrndr.draw.vertexBuffer
+import org.openrndr.draw.vertexFormat
 import org.openrndr.filter.color.Linearize
 import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
+import org.openrndr.math.Vector3
 import org.openrndr.shape.Circle
 import org.openrndr.shape.Rectangle
 import org.openrndr.utils.buffer.MPPBuffer
@@ -532,6 +538,66 @@ class TestDrawerWebGPU {
         assertColor(clear, color(100, 15))
         assertColor(clear, color(60, 50))
         assertColor(clear, color(10, 10))
+    }
+
+    @Test
+    fun multisamplesARenderTarget() = runTest {
+        // a triangle with hard, slanted edges, drawn on a render target and resolved
+        fun Drawer.triangle(multisample: BufferMultisample) {
+            val target = renderTarget(200, 100, multisample = multisample) {
+                colorBuffer()
+                depthBuffer()
+            }
+            val resolved = renderTarget(200, 100) {
+                colorBuffer()
+                depthBuffer()
+            }
+            val vertices = vertexBuffer(vertexFormat { position(3) }, 3)
+            vertices.put {
+                write(Vector3(10.0, 10.0, 0.0))
+                write(Vector3(190.0, 30.0, 0.0))
+                write(Vector3(10.0, 90.0, 0.0))
+            }
+            isolatedWithTarget(target) {
+                ortho(target)
+                clear(clear)
+                fill = red
+                vertexBuffer(vertices, DrawPrimitive.TRIANGLES)
+            }
+            target.resolveTo(resolved)
+            clear(blue)
+            resolved.colorBuffer(0).filter(MinifyingFilter.NEAREST, MagnifyingFilter.NEAREST)
+            image(resolved.colorBuffer(0))
+        }
+
+        fun partlyCovered(color: (Int, Int) -> ColorRGBa) =
+            (0 until 100).sumOf { y -> (0 until 200).count { x -> color(x, y).r in 0.1..0.9 } }
+
+        var without = -1
+        var with = -1
+        runFrame({ triangle(BufferMultisample.Disabled) }) { color ->
+            assertColor(red, color(40, 50))
+            assertColor(clear, color(150, 80))
+            without = partlyCovered(color)
+        }
+        runFrame({ triangle(BufferMultisample.SampleCount(4)) }) { color ->
+            assertColor(red, color(40, 50))
+            assertColor(clear, color(150, 80))
+            with = partlyCovered(color)
+        }
+        assertEquals(0, without, "pixels are covered or not without multisampling")
+        assertEquals(true, with > 50, "$with pixels on the edges are partly covered with multisampling")
+    }
+
+    @Test
+    fun masksChannels() = frame({
+        clear(clear)
+        stroke = null
+        fill = ColorRGBa.WHITE
+        drawStyle.channelWriteMask = ChannelMask(red = false, green = true, blue = false, alpha = true)
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(green, color(100, 50))
     }
 
     @Test

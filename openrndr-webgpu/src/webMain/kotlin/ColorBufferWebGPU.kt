@@ -67,9 +67,16 @@ class ColorBufferWebGPU(
     override val format: ColorFormat,
     override val type: ColorType,
     override val levels: Int,
-    override val session: Session?
-) : ColorBuffer() {
+    override val session: Session?,
     override val multisample: BufferMultisample = BufferMultisample.Disabled
+) : ColorBuffer() {
+
+    /** the number of samples of a pixel: WebGPU has 1 and 4 */
+    val sampleCount: Int = if (multisample is BufferMultisample.SampleCount) 4 else 1
+
+    init {
+        require(sampleCount == 1 || levels == 1) { "multisampled color buffers have no mipmaps" }
+    }
 
     val textureFormat: GPUTextureFormat
     private val bytesPerPixel: Int
@@ -84,9 +91,12 @@ class ColorBufferWebGPU(
         TextureDescriptor(
             size = Extent3D(effectiveWidth.toUInt(), effectiveHeight.toUInt()),
             format = textureFormat,
-            usage = GPUTextureUsage.TextureBinding or GPUTextureUsage.RenderAttachment or
-                    GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc,
-            mipLevelCount = levels.toUInt()
+            // a multisampled texture is drawn on and resolved, nothing else
+            usage = if (sampleCount > 1) GPUTextureUsage.RenderAttachment else
+                GPUTextureUsage.TextureBinding or GPUTextureUsage.RenderAttachment or
+                        GPUTextureUsage.CopyDst or GPUTextureUsage.CopySrc,
+            mipLevelCount = levels.toUInt(),
+            sampleCount = sampleCount.toUInt()
         )
     )
 
@@ -121,6 +131,7 @@ class ColorBufferWebGPU(
         height: Int,
         level: Int
     ) {
+        require(sampleCount == 1) { "multisampled color buffers can not be written" }
         require(sourceFormat == format && textureFormat(sourceFormat, sourceType).second == bytesPerPixel) {
             "can't write $sourceFormat $sourceType to a $format $type color buffer, conversions are not supported yet"
         }
@@ -188,6 +199,19 @@ class ColorBufferWebGPU(
         ) { "copies between color buffers of different sizes or formats are not supported yet" }
         driver.submit()
         val encoder = driver.device.createCommandEncoder()
+        if (sampleCount > 1) {
+            // the samples are resolved at the end of a render pass that draws nothing
+            require(target.sampleCount == 1) { "a multisampled color buffer is copied to one that is not" }
+            val targetView = target.levelView(toLevel)
+            encoder.beginRenderPass(
+                RenderPassDescriptor(
+                    listOf(RenderPassColorAttachment(view, GPULoadOp.Load, GPUStoreOp.Store, resolveTarget = targetView))
+                )
+            ).end()
+            driver.device.queue.submit(listOf(encoder.finish()))
+            targetView.close()
+            return
+        }
         encoder.copyTextureToTexture(
             TexelCopyTextureInfo(texture, fromLevel.toUInt()),
             TexelCopyTextureInfo(target.texture, toLevel.toUInt()),
@@ -199,12 +223,18 @@ class ColorBufferWebGPU(
     override fun copyTo(
         target: ColorBuffer, fromLevel: Int, toLevel: Int, sourceRectangle: IntRectangle,
         targetRectangle: IntRectangle, filter: MagnifyingFilter
-    ) = unsupported("copies of parts of color buffers")
+    ) {
+        val whole = IntRectangle(0, 0, maxOf(1, effectiveWidth shr fromLevel), maxOf(1, effectiveHeight shr fromLevel))
+        if (sourceRectangle != whole || targetRectangle != whole) unsupported("copies of parts of color buffers")
+        copyTo(target, fromLevel, toLevel, filter)
+    }
 
     override fun copyTo(target: ArrayTexture, layer: Int, fromLevel: Int, toLevel: Int) =
         unsupported("array textures")
 
-    override fun generateMipmaps() = driver.mipmaps.generate(this)
+    override fun generateMipmaps() {
+        if (sampleCount == 1) driver.mipmaps.generate(this)
+    }
 
     private var destroyed = false
     override fun destroy() {
