@@ -55,8 +55,8 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * The start of a driver that draws with WebGPU.
  *
  * It draws vertex buffers and instances on the canvas with the shaders of the drawers and of shade styles, which can
- * sample color buffers, and on render targets with color and depth buffers. There are no index buffers or stencil
- * tests yet, what is not supported fails with a message that says so.
+ * sample color buffers, and on render targets with color and depth buffers. There are no stencil tests yet, what is
+ * not supported fails with a message that says so.
  *
  * Vertices and uniforms that change between the draws of a frame are kept in streams, memory that every draw gets
  * a part of, so that the draws of a frame are recorded together.
@@ -67,7 +67,7 @@ internal fun unsupported(what: String): Nothing = error("$what: not supported by
  * @param surface the canvas and the device that draws on it
  * @param translator translates the GLSL of openrndr to WGSL
  */
-class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver {
+class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator) : Driver, IndexBufferWriter {
     val device: GPUDevice = surface.device
 
     /** the bound render targets, the last one is drawn on */
@@ -180,6 +180,12 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
     /** the uniforms of the recorded draws, see [ShaderWebGPU.bind] */
     internal val uniformStream = StreamWebGPU(device, GPUBufferUsage.Uniform or GPUBufferUsage.Storage, 4 shl 20)
 
+    /** the indices that are written while recorded draws read their buffer, see [IndexBufferWebGPU] */
+    internal val indexStream = StreamWebGPU(device, GPUBufferUsage.Index, 1 shl 20)
+
+    /** the index buffers of which the indices are only in the index stream yet */
+    internal val pendingIndexBuffers = mutableListOf<IndexBufferWebGPU>()
+
     /** the vertex buffers of which a part is only in the vertex stream yet */
     internal val pendingVertexBuffers = mutableListOf<VertexBufferWebGPU>()
 
@@ -239,7 +245,10 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         error("WebGPU has no atomic counter buffers")
 
     override fun createDynamicIndexBuffer(elementCount: Int, type: IndexType, session: Session?): IndexBuffer =
-        unsupported("index buffers")
+        IndexBufferWebGPU(this, elementCount, type, session)
+
+    override fun writeIndices(buffer: IndexBuffer, indices: IntArray, count: Int) =
+        (buffer as IndexBufferWebGPU).write(indices, count)
 
     override fun createShaderStorageBuffer(format: ShaderStorageFormat, session: Session?): ShaderStorageBuffer =
         unsupported("shader storage buffers")
@@ -389,6 +398,9 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         uniformStream.reset()
         pendingVertexBuffers.forEach { it.flush() }
         pendingVertexBuffers.clear()
+        indexStream.reset()
+        pendingIndexBuffers.forEach { it.flush() }
+        pendingIndexBuffers.clear()
     }
 
     override fun finish() = submit()
@@ -547,10 +559,15 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         vertexOffset: Int,
         vertexCount: Int,
         instanceOffset: Int,
-        instanceCount: Int
+        instanceCount: Int,
+        indexBuffer: IndexBufferWebGPU? = null,
+        firstIndex: Int = 0
     ) {
         shader as ShaderWebGPU
         if (vertexCount == 0 || instanceCount == 0) return
+        if (indexBuffer != null && (drawPrimitive == DrawPrimitive.TRIANGLE_FAN || drawPrimitive == DrawPrimitive.LINE_LOOP)) {
+            unsupported("$drawPrimitive with an index buffer")
+        }
         // WebGPU has no triangle fans or line loops, they are drawn as triangles and line strips with indices
         val (primitive, indices) = when (drawPrimitive) {
             DrawPrimitive.TRIANGLE_FAN -> {
@@ -593,20 +610,26 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         }
         // where the vertices and the instances of the draw are read
         fun sources() = vertexBuffers.map {
-            (it as VertexBufferWebGPU).source(
-                vertexOffset * it.vertexFormat.size, (vertexOffset + vertexCount) * it.vertexFormat.size
-            )
+            it as VertexBufferWebGPU
+            if (indexBuffer == null) {
+                it.source(vertexOffset * it.vertexFormat.size, (vertexOffset + vertexCount) * it.vertexFormat.size)
+            } else {
+                // the vertices up to the highest index that is in the index buffer
+                it.source(0, minOf(indexBuffer.vertexCount, it.vertexCount) * it.vertexFormat.size)
+            }
         } + instanceAttributes.map {
             (it as VertexBufferWebGPU).source(
                 instanceOffset * it.vertexFormat.size, (instanceOffset + instanceCount) * it.vertexFormat.size
             )
         }
         var sources = sources()
-        if (sources.any { it == null }) {
-            // a part of a buffer is in the vertex stream and another part is not: after the recorded draws are
-            // submitted all of it is in the buffer itself
+        var indexSource = indexBuffer?.source(firstIndex, vertexCount)
+        if (sources.any { it == null } || (indexBuffer != null && indexSource == null)) {
+            // a part of a buffer is in a stream and another part is not: after the recorded draws are submitted all
+            // of it is in the buffer itself
             submit()
             sources = sources()
+            indexSource = indexBuffer?.source(firstIndex, vertexCount)
         }
 
         drawCount++
@@ -636,7 +659,12 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
             }
             pass.setScissorRect(x0.toUInt(), y0.toUInt(), (x1 - x0).toUInt(), (y1 - y0).toUInt())
         }
-        if (indices == null) {
+        if (indexBuffer != null) {
+            val (source, offset) = indexSource!!
+            indexBuffer.usedEpoch = epoch
+            pass.setIndexBuffer(source, GPUIndexFormat.Uint32, offset.toULong())
+            pass.drawIndexed(vertexCount.toUInt(), instanceCount.toUInt(), firstIndex.toUInt(), 0, instanceOffset.toUInt())
+        } else if (indices == null) {
             pass.draw(vertexCount.toUInt(), instanceCount.toUInt(), vertexOffset.toUInt(), instanceOffset.toUInt())
         } else {
             val indexBuffer = device.createBuffer(
@@ -663,16 +691,23 @@ class DriverWebGPU(val surface: SurfaceWebGPU, val translator: ShaderTranslator)
         instanceCount
     )
 
+    // the offset of the first index is in bytes, as the OpenGL driver takes it
     override fun drawIndexedVertexBuffer(
         shader: Shader, indexBuffer: IndexBuffer, vertexBuffers: List<VertexBuffer>, drawPrimitive: DrawPrimitive,
         indexOffset: Int, indexCount: Int, verticesPerPatch: Int
-    ) = unsupported("indexed draws")
+    ) = draw(
+        shader, vertexBuffers, emptyList(), drawPrimitive, 0, indexCount, 0, 1,
+        indexBuffer as IndexBufferWebGPU, indexOffset / 4
+    )
 
     override fun drawIndexedInstances(
         shader: Shader, indexBuffer: IndexBuffer, vertexBuffers: List<VertexBuffer>,
         instanceAttributes: List<VertexBuffer>, drawPrimitive: DrawPrimitive, indexOffset: Int, indexCount: Int,
         instanceOffset: Int, instanceCount: Int, verticesPerPatch: Int
-    ) = unsupported("indexed draws")
+    ) = draw(
+        shader, vertexBuffers, instanceAttributes, drawPrimitive, 0, indexCount, instanceOffset, instanceCount,
+        indexBuffer as IndexBufferWebGPU, indexOffset / 4
+    )
 
     override fun drawCommandBuffer(
         shader: Shader, commandBuffer: CommandBuffer<Command>, vertexBuffers: List<VertexBuffer>,

@@ -25,6 +25,7 @@ import org.openrndr.draw.shadeStyle
 import org.openrndr.filter.color.Linearize
 import org.openrndr.internal.Driver
 import org.openrndr.math.Vector2
+import org.openrndr.shape.Circle
 import org.openrndr.shape.Rectangle
 import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgpu.ApplicationWebGPU
@@ -153,6 +154,32 @@ class TestDrawerWebGPU {
                 val expected = ColorRGBa((i % 2).toDouble(), ((i / 2) % 2).toDouble(), ((i / 4) % 2).toDouble(), 1.0)
                 assertColor(expected, color((i % 20) * 10 + 5, (i / 20) * 10 + 5))
             }
+        }
+        assertEquals(0L, submits, "the draws of a frame are submitted together")
+    }
+
+    @Test
+    fun fillsShapesWithIndices() = runTest {
+        var submits = 0L
+        runFrame({
+            clear(clear)
+            stroke = null
+            val driver = Driver.instance as DriverWebGPU
+            val before = driver.submitCount
+            // the fills of shapes are drawn with index buffers, which are written for every draw
+            fill = red
+            shape(Circle(50.0, 50.0, 30.0).shape)
+            fill = green
+            shape(Circle(150.0, 50.0, 30.0).shape)
+            fill = blue
+            contour(Rectangle(90.0, 40.0, 20.0, 20.0).contour)
+            submits = driver.submitCount - before
+        }) { color ->
+            assertColor(red, color(50, 50))
+            assertColor(green, color(150, 50))
+            assertColor(blue, color(100, 50))
+            assertColor(clear, color(100, 10))
+            assertColor(clear, color(10, 10))
         }
         assertEquals(0L, submits, "the draws of a frame are submitted together")
     }
