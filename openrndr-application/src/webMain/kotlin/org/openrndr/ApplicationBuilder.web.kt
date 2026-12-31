@@ -19,7 +19,7 @@ actual fun application(build: ApplicationBuilder.() -> Unit){
 class ApplicationBuilderJS internal constructor() : ApplicationBuilder() {
     override val configuration = Configuration()
     override var program: Program = ProgramImplementation()
-    override val applicationBase = applicationBaseFunc?.invoke() ?: error("applicationFunc not set")
+    override val applicationBase = applicationBase()
     override val displays: List<Display> = emptyList()
 
     override fun configure(init: Configuration.() -> Unit) {

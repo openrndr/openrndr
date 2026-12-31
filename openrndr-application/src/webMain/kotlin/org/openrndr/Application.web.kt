@@ -11,6 +11,17 @@ import kotlin.coroutines.startCoroutine
 private val logger = KotlinLogging.logger {}
 var applicationBaseFunc: (() -> ApplicationBase)? = null
 
+/**
+ * Makes the application base that is used instead of the one of [applicationBaseFunc], when it is set. A graphics
+ * back-end that falls back on another one sets this, so that it does not matter which of the two is initialized
+ * last.
+ */
+var preferredApplicationBaseFunc: (() -> ApplicationBase)? = null
+
+/** The application base of programs: the preferred one, or else the one of [applicationBaseFunc]. */
+internal fun applicationBase(): ApplicationBase =
+    (preferredApplicationBaseFunc ?: applicationBaseFunc)?.invoke() ?: error("applicationBaseFunc not set")
+
 fun launch(block: suspend () -> Unit) {
     block.startCoroutine(object : Continuation<Unit> {
         override val context: CoroutineContext get() = EmptyCoroutineContext
@@ -86,7 +97,7 @@ actual abstract class Application {
  */
 actual fun application(program: Program, configuration: Configuration) {
     logger.info { "application, ${program}, ${configuration}" }
-    val applicationBase = applicationBaseFunc?.invoke() ?: error("applicationBaseFunc not set")
+    val applicationBase = applicationBase()
     val application = applicationBase.build(program, configuration)
     logger.info { "application built, calling application.run()" }
     application.run()
