@@ -4,6 +4,7 @@ import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUAdapter
 import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.GPUDevice
+import org.graphiks.webgpu.GPUFeatureName
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPUMapMode
 import org.graphiks.webgpu.GPURenderPassEncoder
@@ -19,6 +20,7 @@ import org.graphiks.webgpu.browser.requestAdapter
 import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.graphiks.webgpu.descriptors.Color
 import org.graphiks.webgpu.descriptors.ColorTargetState
+import org.graphiks.webgpu.descriptors.DeviceDescriptor
 import org.graphiks.webgpu.descriptors.Extent3D
 import org.graphiks.webgpu.descriptors.FragmentState
 import org.graphiks.webgpu.descriptors.RenderPassColorAttachment
@@ -90,7 +92,9 @@ class SurfaceWebGPU private constructor(
     val adapter: GPUAdapter,
     val device: GPUDevice,
     val surface: CanvasSurface,
-    val format: GPUTextureFormat
+    val format: GPUTextureFormat,
+    /** the optional features of WebGPU that the device has */
+    val features: Set<GPUFeatureName> = emptySet()
 ) : AutoCloseable {
 
     private val shaderModule = device.createShaderModule(ShaderModuleDescriptor(rectangleShader))
@@ -242,7 +246,10 @@ class SurfaceWebGPU private constructor(
          */
         suspend fun create(canvas: HTMLCanvasElement): SurfaceWebGPU {
             val adapter = requestAdapter().getOrThrow()
-            val device = adapter.requestDevice().getOrThrow()
+            // float textures with 32 bits can only be filtered and blended with these
+            val features = listOf(GPUFeatureName.Float32Filterable, GPUFeatureName.Float32Blendable)
+                .filter { it in adapter.features }
+            val device = adapter.requestDevice(DeviceDescriptor(requiredFeatures = features)).getOrThrow()
             val surface = canvas.unsafeCast<org.graphiks.webgpu.browser.HTMLCanvasElement>().getCanvasSurface()
             val format = surface.preferredCanvasFormat ?: GPUTextureFormat.BGRA8Unorm
             surface.configure(
@@ -255,7 +262,7 @@ class SurfaceWebGPU private constructor(
                     usage = GPUTextureUsage.RenderAttachment or GPUTextureUsage.CopySrc
                 )
             )
-            return SurfaceWebGPU(canvas, adapter, device, surface, format)
+            return SurfaceWebGPU(canvas, adapter, device, surface, format, features.toSet())
         }
     }
 }

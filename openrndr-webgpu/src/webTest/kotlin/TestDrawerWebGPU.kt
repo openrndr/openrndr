@@ -710,6 +710,28 @@ class TestDrawerWebGPU {
     }
 
     @Test
+    fun samplesAFloatColorBuffer() = frame({
+        clear(clear)
+        // values above 1, which 8 bit color buffers do not hold
+        val image = colorBuffer(2, 2, format = ColorFormat.RGBa, type = ColorType.FLOAT32)
+        val floats = MPPBuffer.allocate(2 * 2 * 4 * 4)
+        repeat(4) {
+            for (value in listOf(4.0f, 2.0f, 0.0f, 1.0f)) floats.putFloat(value)
+        }
+        floats.rewind()
+        image.write(floats, ColorFormat.RGBa, ColorType.FLOAT32, 0, 0, 2, 2, 0)
+        stroke = null
+        shadeStyle = shadeStyle {
+            fragmentTransform = "x_fill = vec4(texture(p_image, vec2(0.5)).rgb * 0.25, 1.0);"
+            parameter("image", image)
+        }
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        // a quarter of 4 and of 2: 1 and a half, which is 188 of 255 as sRGB
+        assertColor(ColorRGBa(1.0, 188 / 255.0, 0.0, 1.0), color(100, 50))
+    }
+
+    @Test
     fun convertsTheDepthRange() = runTest {
         // in front of z 0, where the depth of clip space is negative: -0.5 of -1 to 1
         val draw: Drawer.(DepthRange) -> Unit = { range ->

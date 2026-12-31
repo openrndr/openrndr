@@ -8,6 +8,7 @@ import js.buffer.DataView
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUAddressMode
 import org.graphiks.webgpu.GPUBufferUsage
+import org.graphiks.webgpu.GPUFeatureName
 import org.graphiks.webgpu.GPUFilterMode
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPUMapMode
@@ -55,6 +56,9 @@ internal fun textureFormat(format: ColorFormat, type: ColorType): Pair<GPUTextur
     ColorFormat.RG to ColorType.FLOAT16 -> GPUTextureFormat.RG16Float to 4
     ColorFormat.R to ColorType.UINT8 -> GPUTextureFormat.R8Unorm to 1
     ColorFormat.R to ColorType.FLOAT16 -> GPUTextureFormat.R16Float to 2
+    ColorFormat.RGBa to ColorType.FLOAT32 -> GPUTextureFormat.RGBA32Float to 16
+    ColorFormat.RG to ColorType.FLOAT32 -> GPUTextureFormat.RG32Float to 8
+    ColorFormat.R to ColorType.FLOAT32 -> GPUTextureFormat.R32Float to 4
     else -> unsupported("color buffers of format $format and type $type")
 }
 
@@ -83,6 +87,10 @@ class ColorBufferWebGPU(
 
     init {
         require(sampleCount == 1 || levels == 1) { "multisampled color buffers have no mipmaps" }
+        // shaders sample with filtering samplers, and draws blend
+        if (type == ColorType.FLOAT32 && GPUFeatureName.Float32Filterable !in driver.surface.features) {
+            unsupported("FLOAT32 color buffers in a browser without the float32-filterable feature of WebGPU")
+        }
     }
 
     val textureFormat: GPUTextureFormat
