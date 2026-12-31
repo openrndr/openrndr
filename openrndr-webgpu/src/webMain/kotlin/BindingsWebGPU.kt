@@ -47,17 +47,19 @@ abstract class BindingsWebGPU internal constructor(
 ) : ShaderUniforms, ShaderBufferBindings, ShaderTextureBindings, ShaderImageBindings {
 
     /** the uniform block of a stage, or its storage block of arrays, and the values of its uniforms */
-    private class Block(val binding: Int, val stage: GPUShaderStage, uniforms: List<GlslUniform>, val storage: Boolean) {
-        val layout = UniformBlockLayoutWebGPU(uniforms, storage)
+    private class Block(
+        val binding: Int, val stage: GPUShaderStage, uniforms: List<GlslUniform>, val storage: Boolean,
+        structs: Map<String, List<GlslUniform>>
+    ) {
+        val layout = UniformBlockLayoutWebGPU(uniforms, storage, structs)
         private val bytes = js.buffer.ArrayBuffer(layout.size)
 
         // the values are written through these, which is much faster than through the buffer of the WebGPU library
         val floats = Float32Array<js.buffer.ArrayBuffer>(bytes)
         val ints = Int32Array<js.buffer.ArrayBuffer>(bytes)
         val data = ArrayBuffer.wrap(bytes)
-        val slots = uniforms.map {
-            Slot(this, layout.offsets.getValue(it.name) / 4, (layout.strides[it.name] ?: 0) / 4, it)
-        }
+        // the members of the uniforms that are structs have slots of their own
+        val slots = layout.leaves.map { Slot(this, it.offset / 4, it.stride / 4, it.uniform) }
 
         init {
             // the values the uniforms are declared with
@@ -93,8 +95,8 @@ abstract class BindingsWebGPU internal constructor(
 
     private val blocks: List<Block> = stages.flatMap { (shader, stage) ->
         listOfNotNull(
-            shader.blockBinding?.let { Block(it, stage, shader.uniforms, false) },
-            shader.arraysBinding?.let { Block(it, stage, shader.arrays, true) }
+            shader.blockBinding?.let { Block(it, stage, shader.uniforms, false, shader.structs) },
+            shader.arraysBinding?.let { Block(it, stage, shader.arrays, true, shader.structs) }
         )
     }
     private val slots: Map<String, List<Slot>> = blocks.flatMap { it.slots }.groupBy { it.uniform.name }

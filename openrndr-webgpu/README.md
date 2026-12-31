@@ -76,7 +76,6 @@ These are not done yet:
 - integer samplers other than `isampler2D` and `usampler2D`, and integer color buffers other than `RGBa` with
   `UINT8_INT`, `UINT16_INT`, `UINT32_INT` or `SINT32_INT` and `R` with `UINT32_INT`
 - image bindings of anything but color buffers
-- uniforms of struct types
 
 What is not supported fails with a message that says so.
 
@@ -84,7 +83,8 @@ What is not supported fails with a message that says so.
 
 The GLSL that openrndr generates leaves bindings and locations to the compiler and has uniforms outside of blocks,
 which WebGPU does not. `GlslRewriter` rewrites the declarations of a shader before it is translated: uniforms go into a
-uniform block, samplers are split into a texture and a sampler, inputs and outputs get locations. It works on the
+uniform block, those that are arrays or structs into a storage block, samplers are split into a texture and a sampler,
+inputs and outputs get locations. It works on the
 declarations at the top level of the source and follows `#ifdef`, `#ifndef` and `#if defined()`. Shaders that declare
 things in other ways may not be rewritten correctly; the error of the translator then names the line.
 

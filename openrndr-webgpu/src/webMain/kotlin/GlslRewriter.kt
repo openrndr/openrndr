@@ -135,7 +135,9 @@ class RewrittenGlsl(
     val textures: List<GlslTexture>,
     val attributes: List<GlslAttribute>,
     val storageBlocks: List<GlslStorageBlock> = emptyList(),
-    val images: List<GlslImage> = emptyList()
+    val images: List<GlslImage> = emptyList(),
+    /** the members of the structs that the shader defines, by the name of the struct */
+    val structs: Map<String, List<GlslUniform>> = emptyMap()
 )
 
 /**
@@ -145,8 +147,8 @@ class RewrittenGlsl(
  * stages, and it wants a binding or location on everything. The shaders of openrndr leave all of that to the
  * compiler, so:
  * - the uniforms of plain types are gathered in one uniform block
- * - the uniforms that are arrays are gathered in a read-only storage block: the elements of an array in a uniform
- *   block are 16 bytes apart, which WGSL only has for arrays of vec4 and larger
+ * - the uniforms that are arrays or structs are gathered in a read-only storage block: the elements of an array in a
+ *   uniform block are 16 bytes apart, which WGSL only has for arrays of vec4 and larger
  * - a sampler uniform becomes a texture and a sampler, with a define of its name that joins them where it is used
  * - inputs and outputs get locations, the same ones in both stages for what goes from one to the other
  * - a matrix that goes from the vertex to the fragment stage is passed as its columns, and so is a matrix that is an
@@ -165,8 +167,7 @@ class RewrittenGlsl(
  * One rewriter is for one program, see [rewriteProgram].
  *
  * This works on the declarations at the top level of the source. They can go over several lines, declare several
- * names and have locations and qualifiers; what the `#ifdef`s of the shader leave out is not rewritten. Uniforms of
- * struct types are not supported.
+ * names and have locations and qualifiers; what the `#ifdef`s of the shader leave out is not rewritten.
  */
 class GlslRewriter {
     /** the first location of what the vertex stage passes on, by name */
@@ -347,6 +348,10 @@ class GlslRewriter {
         val storageBlocks = mutableListOf<GlslStorageBlock>()
         val images = mutableListOf<GlslImage>()
         val out = mutableListOf<String>()
+        val structs = mutableMapOf<String, List<GlslUniform>>()
+        /** the definition of a struct that goes on, and the lines of the definitions in [out] */
+        var structText: StringBuilder? = null
+        val structLines = mutableListOf<Int>()
         /** the matrices the vertex stage passes on, with their number of columns */
         val splits = mutableListOf<Pair<String, Int>>()
         val blockBinding = firstBinding
@@ -365,6 +370,25 @@ class GlslRewriter {
             val top = depth == 0
             depth += line.count { it == '{' } - line.count { it == '}' }
             if (extension.containsMatchIn(line)) continue
+
+            if (structText != null || (top && structStart.containsMatchIn(line))) {
+                // the definition of a struct stays, its members are kept for the uniforms of its type
+                val text = (structText ?: StringBuilder()).append(line).append('\n')
+                structLines.add(out.size)
+                out.add(line)
+                structText = text
+                if (depth == 0 && '}' in text) {
+                    structDefinition.find(text)?.let { definition ->
+                        val (structName, body) = definition.destructured
+                        structs[structName] = body.split(';').mapNotNull { structMember.find(it) }.map {
+                            val (type, typeArray, name, nameArray) = it.destructured
+                            GlslUniform(type, name, typeArray.ifEmpty { nameArray }.trim('[', ']', ' ').toIntOrNull())
+                        }
+                    }
+                    structText = null
+                }
+                continue
+            }
 
             val storageBlock = if (top) storageBlockDeclaration.find(line) else null
             if (storageBlock != null) {
@@ -405,7 +429,9 @@ class GlslRewriter {
                     out.add("#define $name $type(${name}_texture, ${name}_sampler)")
                 } else {
                     val array = typeArray.ifEmpty { nameArray }
-                    if (array.isEmpty()) {
+                    if (array.isEmpty() && type in structs) {
+                        arrays.add(GlslUniform(type, name, null))
+                    } else if (array.isEmpty()) {
                         uniforms.add(GlslUniform(type, name, null, initialValues[name]))
                     } else {
                         val size = array.trim('[', ']', ' ').toIntOrNull()
@@ -474,7 +500,10 @@ class GlslRewriter {
             uniforms.add(GlslUniform("vec2", FRAGMENT_Y_UNIFORM, null))
         }
         if (blockLine >= 0) {
+            // the structs that are defined after the place of the blocks go before them
+            val moved = structLines.filter { it > blockLine }.map { index -> out[index].also { out[index] = "" } }
             out[blockLine] = buildString {
+                moved.forEach { appendLine(it) }
                 if (uniforms.isNotEmpty()) {
                     appendLine("layout(set = 0, binding = $blockBinding) uniform OrUniforms_${stage.stageName} {")
                     for (uniform in uniforms) {
@@ -485,7 +514,7 @@ class GlslRewriter {
                 if (arrays.isNotEmpty()) {
                     appendLine("layout(std430, set = 0, binding = $arraysBinding) readonly buffer OrArrays_${stage.stageName} {")
                     for (uniform in arrays) {
-                        appendLine("    ${uniform.type} ${uniform.name}[${uniform.arraySize}];")
+                        appendLine("    ${uniform.type} ${uniform.name}${uniform.arraySize?.let { "[$it]" } ?: ""};")
                     }
                     appendLine("};")
                 }
@@ -530,7 +559,7 @@ class GlslRewriter {
             .replace("main(void)", "main()")
         return RewrittenGlsl(
             text, blockBinding.takeIf { uniforms.isNotEmpty() }, uniforms,
-            arraysBinding.takeIf { arrays.isNotEmpty() }, arrays, textures, attributes, storageBlocks, images
+            arraysBinding.takeIf { arrays.isNotEmpty() }, arrays, textures, attributes, storageBlocks, images, structs
         )
     }
 
@@ -561,6 +590,9 @@ class GlslRewriter {
         private val declaration = Regex(
             """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:(?:flat|smooth|noperspective|centroid|readonly|writeonly)\s+)*)(uniform|in|out)\s+((?:(?:highp|mediump|lowp)\s+)?\w+(?:\s*\[[^\]]*\])?)\s+([^;{]+);"""
         )
+        private val structStart = Regex("""^\s*struct\s+\w+""")
+        private val structDefinition = Regex("""struct\s+(\w+)\s*\{([^}]*)\}""")
+        private val structMember = Regex("""^\s*(?:(?:highp|mediump|lowp)\s+)?(\w+)\s*(\[[^\]]*\])?\s+(\w+)\s*(\[[^\]]*\])?\s*$""")
         private val locationInLayout = Regex("""location\s*=\s*(\d+)""")
         private val storageBlockSpanningLines =
             Regex("""layout\s*\([^)]*\)\s*(?:\w+\s+)*buffer\s+\w+\s*\{[^}]*\}\s*\w*\s*;""")
@@ -591,46 +623,100 @@ class GlslRewriter {
 }
 
 /**
- * Where the members of a block are: by the std140 rules for a uniform block, by the std430 rules for a storage block,
- * which are the rules the translated shaders use.
+ * Where the uniforms of a block are in it: in a uniform block with the layout std140, or in a storage block with the
+ * layout std430.
  *
- * @property size the size of the block in bytes
+ * @param structs the members of the structs that uniforms can have as their type, by the name of the struct
  */
-class UniformBlockLayoutWebGPU(uniforms: List<GlslUniform>, std430: Boolean = false) {
+class UniformBlockLayoutWebGPU(
+    uniforms: List<GlslUniform>, std430: Boolean = false, structs: Map<String, List<GlslUniform>> = emptyMap()
+) {
+    /**
+     * A uniform that is a number, a vector, a matrix or an array of them, at its place in the block. The members of a
+     * struct are such uniforms, with names as `light.color` and `lights[1].color`.
+     *
+     * @property offset where it starts, in bytes
+     * @property stride the distance in bytes between its elements when it is an array, or 0
+     */
+    class Leaf(val uniform: GlslUniform, val offset: Int, val stride: Int)
+
+    /** the offsets of the uniforms of the block, by name */
     val offsets: Map<String, Int>
 
     /** the distance in bytes between the elements of the uniforms that are arrays */
     val strides: Map<String, Int>
+    val leaves: List<Leaf>
     val size: Int
 
     init {
         val offsets = mutableMapOf<String, Int>()
         val strides = mutableMapOf<String, Int>()
-        var offset = 0
-        for (uniform in uniforms) {
-            var (alignment, size) = when (uniform.type) {
-                "float", "int", "uint", "bool" -> 4 to 4
-                "vec2", "ivec2", "uvec2", "bvec2" -> 8 to 8
-                "vec3", "ivec3", "uvec3", "bvec3" -> 16 to 12
-                "vec4", "ivec4", "uvec4", "bvec4" -> 16 to 16
-                "mat2" -> if (std430) 8 to 16 else 16 to 32
-                "mat3" -> 16 to 48
-                "mat4" -> 16 to 64
-                else -> error("no layout for a uniform of type ${uniform.type}")
+        val leaves = mutableListOf<Leaf>()
+        fun roundUp(value: Int, to: Int) = (value + to - 1) / to * to
+
+        // the alignment and the size of a value of a type
+        fun typeLayout(type: String): Pair<Int, Int> = when (type) {
+            "float", "int", "uint", "bool" -> 4 to 4
+            "vec2", "ivec2", "uvec2", "bvec2" -> 8 to 8
+            "vec3", "ivec3", "uvec3", "bvec3" -> 16 to 12
+            "vec4", "ivec4", "uvec4", "bvec4" -> 16 to 16
+            "mat2" -> if (std430) 8 to 16 else 16 to 32
+            "mat3" -> 16 to 48
+            "mat4" -> 16 to 64
+            else -> {
+                val members = structs[type] ?: error("no layout for a uniform of type $type")
+                var end = 0
+                var alignment = 4
+                for (member in members) {
+                    var (memberAlignment, memberSize) = typeLayout(member.type)
+                    if (member.arraySize != null) {
+                        if (!std430) memberAlignment = 16
+                        memberSize = roundUp(memberSize, memberAlignment) * member.arraySize
+                    }
+                    end = roundUp(end, memberAlignment) + memberSize
+                    alignment = maxOf(alignment, memberAlignment)
+                }
+                // a struct is aligned as a vec4 in a uniform block
+                if (!std430) alignment = roundUp(alignment, 16)
+                alignment to roundUp(end, alignment)
             }
+        }
+
+        /** Places [uniform] at or after [from], and gives where it ends. */
+        fun place(uniform: GlslUniform, from: Int, prefix: String, top: Boolean): Int {
+            var (alignment, size) = typeLayout(uniform.type)
+            var stride = 0
             if (uniform.arraySize != null) {
                 // in a uniform block the elements of an array are aligned as a vec4
                 if (!std430) alignment = 16
-                val stride = (size + alignment - 1) / alignment * alignment
-                strides[uniform.name] = stride
+                stride = roundUp(size, alignment)
                 size = stride * uniform.arraySize
             }
-            offset = (offset + alignment - 1) / alignment * alignment
-            offsets[uniform.name] = offset
-            offset += size
+            val offset = roundUp(from, alignment)
+            val name = prefix + uniform.name
+            if (top) {
+                offsets[name] = offset
+                if (uniform.arraySize != null) strides[name] = stride
+            }
+            val members = structs[uniform.type]
+            if (members == null) {
+                leaves.add(Leaf(GlslUniform(uniform.type, name, uniform.arraySize, uniform.initial), offset, stride))
+            } else {
+                // the members of the struct, of every element when it is an array
+                for (element in 0 until (uniform.arraySize ?: 1)) {
+                    var at = offset + element * stride
+                    val elementName = if (uniform.arraySize != null) "$name[$element]." else "$name."
+                    for (member in members) at = place(member, at, elementName, false)
+                }
+            }
+            return offset + size
         }
+
+        var offset = 0
+        for (uniform in uniforms) offset = place(uniform, offset, "", true)
         this.offsets = offsets
         this.strides = strides
+        this.leaves = leaves
         size = maxOf(16, (offset + 15) / 16 * 16)
     }
 }

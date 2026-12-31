@@ -226,6 +226,55 @@ class TestGeneratedShaderWebGPU {
     }
 
     @Test
+    fun laysOutUniformsOfStructs() {
+        val (_, fragment) = GlslRewriter().rewriteProgram(
+            """
+            in vec3 a_position;
+            void main() {
+                gl_Position = vec4(a_position, 1.0);
+            }
+            """.trimIndent(),
+            """
+            out vec4 o_color;
+            uniform float gain;
+            struct Light {
+                vec4 color;
+                float gain;
+                float weights[2];
+            };
+            struct Scene { Light light; vec3 offset; };
+            uniform Light lights[2];
+            uniform Scene scene;
+            void main() {
+                o_color = lights[1].color * scene.light.gain * gain + vec4(scene.offset, lights[0].weights[1]);
+            }
+            """.trimIndent()
+        )
+        assertEquals(listOf("vec4 color", "float gain", "float weights[2]"), fragment.structs.getValue("Light").map {
+            "${it.type} ${it.name}" + (it.arraySize?.let { size -> "[$size]" } ?: "")
+        })
+        assertEquals(listOf("Light light", "vec3 offset"), fragment.structs.getValue("Scene").map { "${it.type} ${it.name}" })
+        // uniforms of structs are in the storage block, with the arrays
+        assertEquals(listOf("gain"), fragment.uniforms.map { it.name })
+        assertEquals(listOf("lights", "scene"), fragment.arrays.map { it.name })
+        // the structs are defined before the block that has them, which is where the first declaration was
+        assertTrue(fragment.source.indexOf("struct Scene") < fragment.source.indexOf("OrArrays_fragment"))
+        assertTrue("Light lights[2];" in fragment.source && "Scene scene;" in fragment.source)
+
+        val layout = UniformBlockLayoutWebGPU(fragment.arrays, true, fragment.structs)
+        assertEquals(
+            listOf(
+                "lights[0].color 0", "lights[0].gain 16", "lights[0].weights 20",
+                "lights[1].color 32", "lights[1].gain 48", "lights[1].weights 52",
+                "scene.light.color 64", "scene.light.gain 80", "scene.light.weights 84", "scene.offset 96"
+            ),
+            layout.leaves.map { "${it.uniform.name} ${it.offset}" }
+        )
+        assertEquals(mapOf("lights" to 0, "scene" to 64), layout.offsets)
+        assertEquals(112, layout.size)
+    }
+
+    @Test
     fun readsTheInitialValuesOfUniforms() {
         val (_, fragment) = GlslRewriter().rewriteProgram(
             """

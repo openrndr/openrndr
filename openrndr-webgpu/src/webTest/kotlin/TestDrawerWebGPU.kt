@@ -29,6 +29,8 @@ import org.openrndr.draw.IndexType
 import org.openrndr.draw.indexBuffer
 import org.openrndr.webgpu.IndexBufferWebGPU
 import org.openrndr.draw.Drawer
+import org.openrndr.draw.parameter
+import org.openrndr.draw.Struct
 import org.openrndr.draw.Filter
 import org.openrndr.draw.MagnifyingFilter
 import org.openrndr.draw.MinifyingFilter
@@ -94,6 +96,17 @@ private fun paintedCanvas(width: Int, height: Int): JsAny = js(
         return canvas;
     })()"""
 )
+
+private class TestLight : Struct<TestLight>() {
+    var color by field<ColorRGBa>()
+    var gain by field<Double>()
+    var weights by arrayField<Double>(2)
+}
+
+private class TestScene : Struct<TestScene>() {
+    var light by field<TestLight>()
+    var offset by field<Vector3>()
+}
 
 /**
  * The drawer of a program on the WebGPU driver.
@@ -341,6 +354,37 @@ class TestDrawerWebGPU {
                 target.colorBuffer(0).bytes()
             )
         }) { }
+    }
+
+    @Test
+    fun drawsWithParametersThatAreStructs() = frame({
+        fun light(color: ColorRGBa, gain: Double, weight: Double) = TestLight().also {
+            it.color = color
+            it.gain = gain
+            it.weights = arrayOf(0.0, weight)
+        }
+        val scene = TestScene()
+        scene.light = light(red, 0.5, 0.0)
+        scene.offset = Vector3(0.0, 0.0, 1.0)
+        clear(clear)
+        stroke = null
+        fill = ColorRGBa.WHITE
+        shadeStyle = shadeStyle {
+            // red from the struct in the struct, green from the second struct of the array, blue from the vector
+            // after the struct
+            fragmentTransform = """
+                x_fill = vec4(
+                    p_scene.light.color.r * p_scene.light.gain * 2.0 + p_lights[0].color.r,
+                    p_lights[1].color.g * p_lights[1].weights[1] + p_lights[0].weights[1],
+                    p_scene.offset.z, 1.0);
+            """.trimIndent()
+            parameter("scene", scene)
+            parameter("lights", arrayOf(light(blue, 1.0, 0.0), light(green, 1.0, 1.0)))
+        }
+        rectangle(0.0, 0.0, 100.0, 100.0)
+    }) { pixel ->
+        assertColor(ColorRGBa(1.0, 1.0, 1.0, 1.0), pixel(50, 50))
+        assertColor(clear, pixel(150, 50))
     }
 
     @Test
