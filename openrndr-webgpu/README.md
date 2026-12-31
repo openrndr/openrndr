@@ -45,6 +45,8 @@ session storage of the page, so a page that is loaded again starts faster.
 - A uniform starts at zero. An initial value in its declaration, as `uniform float gain = 1.0;`, is left out with a
   warning.
 - A color attachment that the fragment shader has no output for is left as it is.
+- A color buffer of format `RGB` is a texture with four channels of which the alpha is kept at 1, WebGPU has no
+  textures with three. It takes as much memory as one of format `RGBa`.
 - Color buffers of integers, and of 32 bit floats on devices without `float32-blendable`, are drawn on without
   blending.
 - A canvas of which the size on the page follows the number of its pixels, one without a size in CSS, is given the

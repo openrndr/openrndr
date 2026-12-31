@@ -486,6 +486,11 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         else -> listOf(surface.srgbFormat)
     }
 
+    private fun opaqueTargets(target: RenderTarget): List<Boolean> = when (target) {
+        is RenderTargetWebGPU -> target.targets.map { it.opaque }
+        else -> listOf(false)
+    }
+
     /** The render pass on the active render target, started when there is none. */
     private fun pass(): GPURenderPassEncoder {
         pass?.let { return it }
@@ -503,6 +508,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         require(targetViews.isNotEmpty() || target.depthBuffer != null) { "the render target has no attachments" }
         views.addAll(targetViews)
         resolveView?.let { views.add(it) }
+        val opaque = opaqueTargets(target)
         // the color is linear, sRGB textures encode it
         val clear = pendingClear?.toLinear()
         val depthClear = pendingDepthClear
@@ -511,13 +517,13 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         val depthBuffer = target.depthBuffer as DepthBufferWebGPU?
         return encoder.beginRenderPass(
             RenderPassDescriptor(
-                targetViews.map { view ->
+                targetViews.mapIndexed { index, view ->
                     RenderPassColorAttachment(
                         view = view,
                         loadOp = if (clear != null) GPULoadOp.Clear else GPULoadOp.Load,
                         storeOp = GPUStoreOp.Store,
                         resolveTarget = resolveView,
-                        clearValue = clear?.let { Color(it.r, it.g, it.b, it.alpha) }
+                        clearValue = clear?.let { Color(it.r, it.g, it.b, if (opaque[index]) 1.0 else it.alpha) }
                     )
                 },
                 depthBuffer?.let {
@@ -662,6 +668,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         val primitive: DrawPrimitive,
         val blendMode: BlendMode,
         val targetFormats: List<GPUTextureFormat>,
+        /** the targets without alpha, of which the alpha of the texture is not written */
+        val opaqueTargets: List<Boolean>,
         val depthFormat: GPUTextureFormat?,
         val depthWrite: Boolean,
         val depthTestPass: DepthTestPass,
@@ -827,7 +835,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
                             if (mask.red) writeMask = writeMask or GPUColorWrite.Red
                             if (mask.green) writeMask = writeMask or GPUColorWrite.Green
                             if (mask.blue) writeMask = writeMask or GPUColorWrite.Blue
-                            if (mask.alpha) writeMask = writeMask or GPUColorWrite.Alpha
+                            if (mask.alpha && !key.opaqueTargets[index]) writeMask = writeMask or GPUColorWrite.Alpha
                         }
                         // 32 bit floats and integers are not blended, the first without a feature that not every
                         // device has
@@ -895,7 +903,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator) : D
         val pipeline = pipeline(
             PipelineKey(
                 shader, vertexBuffers.map { it.vertexFormat }, instanceAttributes.map { it.vertexFormat },
-                primitive, blendMode, targetFormats(target),
+                primitive, blendMode, targetFormats(target), opaqueTargets(target),
                 depthBuffer?.textureFormat, depthWrite, depthTestPass, cullTestPass,
                 // a disabled test keeps the stencil buffer as it is, and so does a depth buffer without stencil
                 if (stencil) stencilStyle(frontStencil) else disabledStencil,

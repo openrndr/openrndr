@@ -2,6 +2,7 @@ package org.openrndr.webgpu
 
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBufferUsage
+import org.graphiks.webgpu.GPUColorWrite
 import org.graphiks.webgpu.GPUFilterMode
 import org.graphiks.webgpu.GPULoadOp
 import org.graphiks.webgpu.GPURenderPipeline
@@ -151,23 +152,32 @@ internal class CopiesWebGPU(private val driver: DriverWebGPU) {
     private val linear by lazy {
         device.createSampler(SamplerDescriptor(magFilter = GPUFilterMode.Linear, minFilter = GPUFilterMode.Linear))
     }
-    private val pipelines = mutableMapOf<Pair<GPUTextureFormat, Int>, GPURenderPipeline>()
+    private val pipelines = mutableMapOf<Triple<GPUTextureFormat, Int, Boolean>, GPURenderPipeline>()
 
     /**
      * @param part where the part of the source starts and its size, as fractions of the source
      * @param x the left of the part of the target that is written, in pixels, with [y], [width] and [height]
      * @param samples the number of samples of the target, the source has one
+     * @param opaque the alpha of the target is not written
      */
     fun copy(
         source: GPUTextureView, target: GPUTextureView, targetFormat: GPUTextureFormat, part: FloatArray,
-        x: Int, y: Int, width: Int, height: Int, filter: Boolean, samples: Int = 1
+        x: Int, y: Int, width: Int, height: Int, filter: Boolean, samples: Int = 1, opaque: Boolean = false
     ) {
         driver.submit()
-        val pipeline = pipelines.getOrPut(targetFormat to samples) {
+        val pipeline = pipelines.getOrPut(Triple(targetFormat, samples, opaque)) {
             device.createRenderPipeline(
                 RenderPipelineDescriptor(
                     vertex = VertexState(module, entryPoint = "vertexMain"),
-                    fragment = FragmentState(listOf(ColorTargetState(targetFormat)), module, "fragmentMain"),
+                    fragment = FragmentState(
+                        listOf(
+                            ColorTargetState(
+                                targetFormat,
+                                writeMask = if (opaque) GPUColorWrite.Red or GPUColorWrite.Green or GPUColorWrite.Blue
+                                else GPUColorWrite.All
+                            )
+                        ), module, "fragmentMain"
+                    ),
                     multisample = MultisampleState(count = samples.toUInt()),
                     label = "copies"
                 )

@@ -119,13 +119,30 @@ class ColorBufferWebGPU(
         }
     }
 
+    /**
+     * Set for a color buffer without alpha, [ColorFormat.RGB]. WebGPU has no textures of three channels: the texture
+     * has four, and its alpha is kept at 1.
+     */
+    val opaque: Boolean = format == ColorFormat.RGB
+
     val textureFormat: GPUTextureFormat
+
+    /** the size of a pixel of the texture in bytes */
+    private val texelBytes: Int
+
+    /** the size of a pixel in bytes as it is written and read: without the alpha of the texture when [opaque] */
     private val bytesPerPixel: Int
 
     init {
-        val (textureFormat, bytesPerPixel) = textureFormat(format, type)
+        if (opaque) {
+            require(type in setOf(ColorType.UINT8, ColorType.UINT8_SRGB, ColorType.FLOAT16, ColorType.FLOAT32)) {
+                "color buffers of format $format and type $type: not supported by the WebGPU driver yet"
+            }
+        }
+        val (textureFormat, texelBytes) = textureFormat(if (opaque) ColorFormat.RGBa else format, type)
         this.textureFormat = formatOverride ?: textureFormat
-        this.bytesPerPixel = bytesPerPixel
+        this.texelBytes = texelBytes
+        this.bytesPerPixel = if (opaque) texelBytes / 4 * 3 else texelBytes
     }
 
     val texture: GPUTexture = driver.device.createTexture(
@@ -145,6 +162,11 @@ class ColorBufferWebGPU(
 
     /** the view of all levels, which shaders sample */
     val view: GPUTextureView = texture.createView()
+
+    init {
+        // a new texture is transparent black
+        if (opaque) for (level in 0 until levels) clear(ColorRGBa.BLACK, level)
+    }
 
     /** the view of one level, which is drawn on */
     fun levelView(level: Int): GPUTextureView =
@@ -176,7 +198,7 @@ class ColorBufferWebGPU(
         level: Int
     ) {
         require(sampleCount == 1) { "multisampled color buffers can not be written" }
-        require(sourceFormat == format && textureFormat(sourceFormat, sourceType).second == bytesPerPixel) {
+        require(sourceFormat == format && sourceType.componentSize == type.componentSize) {
             "can't write $sourceFormat $sourceType to a $format $type color buffer, conversions are not supported yet"
         }
         require(source.byteLength >= width * height * bytesPerPixel) {
@@ -184,10 +206,28 @@ class ColorBufferWebGPU(
         }
         // a write happens before the draws that are recorded but not submitted yet
         driver.submit()
+        var data: ArrayBuffer = ArrayBuffer.wrap(source.buffer.unsafeCast<js.buffer.ArrayBuffer>())
+        var offset = source.byteOffset
+        if (opaque) {
+            // every pixel gets an alpha of 1
+            val from = DataView(source.buffer.unsafeCast<js.buffer.ArrayBuffer>(), source.byteOffset, source.byteLength)
+            val bytes = ByteArray(width * height * texelBytes)
+            val one = when (type) {
+                ColorType.FLOAT16 -> byteArrayOf(0, 0x3c)
+                ColorType.FLOAT32 -> byteArrayOf(0, 0, 0x80.toByte(), 0x3f)
+                else -> byteArrayOf(0xff.toByte())
+            }
+            for (pixel in 0 until width * height) {
+                for (i in 0 until bytesPerPixel) bytes[pixel * texelBytes + i] = from.getInt8(pixel * bytesPerPixel + i)
+                one.copyInto(bytes, pixel * texelBytes + bytesPerPixel)
+            }
+            data = ArrayBuffer.of(bytes)
+            offset = 0
+        }
         driver.device.queue.writeTexture(
             TexelCopyTextureInfo(texture, level.toUInt(), Origin3D(x.toUInt(), y.toUInt())),
-            ArrayBuffer.wrap(source.buffer.unsafeCast<js.buffer.ArrayBuffer>()),
-            TexelCopyBufferLayout(source.byteOffset.toULong(), (width * bytesPerPixel).toUInt(), height.toUInt()),
+            data,
+            TexelCopyBufferLayout(offset.toULong(), (width * texelBytes).toUInt(), height.toUInt()),
             Extent3D(width.toUInt(), height.toUInt())
         )
     }
@@ -238,7 +278,7 @@ class ColorBufferWebGPU(
         driver.submit()
         // the rows of a copy from a texture to a buffer are aligned to 256 bytes
         val rowBytes = width * bytesPerPixel
-        val bytesPerRow = (rowBytes + 255) / 256 * 256
+        val bytesPerRow = (width * texelBytes + 255) / 256 * 256
         val buffer = driver.device.createBuffer(
             BufferDescriptor((bytesPerRow * height).toULong(), GPUBufferUsage.CopyDst or GPUBufferUsage.MapRead)
         )
@@ -255,12 +295,23 @@ class ColorBufferWebGPU(
         buffer.close()
         val bytes = DataView(target.buffer.unsafeCast<js.buffer.ArrayBuffer>(), target.byteOffset, target.byteLength)
         for (row in 0 until height) {
-            for (i in 0 until rowBytes) bytes.setInt8(row * rowBytes + i, padded[row * bytesPerRow + i])
+            if (opaque) {
+                // without the alpha of the texture
+                for (pixel in 0 until width) for (i in 0 until bytesPerPixel) {
+                    bytes.setInt8(row * rowBytes + pixel * bytesPerPixel + i, padded[row * bytesPerRow + pixel * texelBytes + i])
+                }
+            } else {
+                for (i in 0 until rowBytes) bytes.setInt8(row * rowBytes + i, padded[row * bytesPerRow + i])
+            }
         }
     }
 
     override fun fill(color: ColorRGBa, level: Int) {
         driver.submit()
+        clear(if (opaque) color.copy(alpha = 1.0) else color, level)
+    }
+
+    private fun clear(color: ColorRGBa, level: Int) {
         val encoder = driver.device.createCommandEncoder()
         val levelView = levelView(level)
         // sRGB textures encode the linear color
@@ -286,9 +337,10 @@ class ColorBufferWebGPU(
         val targetWidth = maxOf(1, target.effectiveWidth shr toLevel)
         val targetHeight = maxOf(1, target.effectiveHeight shr toLevel)
         val same = target.textureFormat == textureFormat && targetWidth == levelWidth && targetHeight == levelHeight
-        if (target.sampleCount > 1 || !same) {
-            // another size or format, or a target with samples: the level is drawn on the level of the target. What
-            // both have is copied without scaling, from the bottom-left corner, as the other drivers do
+        if (target.sampleCount > 1 || !same || (target.opaque && !opaque)) {
+            // another size or format, a target with samples or one of which the alpha stays 1: the level is drawn on
+            // the level of the target. What both have is copied without scaling, from the bottom-left corner, as the
+            // other drivers do
             val w = minOf(levelWidth, targetWidth)
             val h = minOf(levelHeight, targetHeight)
             copyPart(
@@ -361,7 +413,7 @@ class ColorBufferWebGPU(
                 sourceRectangle.width / levelWidth, sourceRectangle.height / levelHeight
             ),
             targetRectangle.x, targetY, targetRectangle.width, targetRectangle.height,
-            filter == MagnifyingFilter.LINEAR, target.sampleCount
+            filter == MagnifyingFilter.LINEAR, target.sampleCount, target.opaque
         )
         sourceView.close()
         targetView.close()

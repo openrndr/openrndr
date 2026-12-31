@@ -78,6 +78,7 @@ import web.html.HTMLCanvasElement
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.test.assertNull
 
 private fun paintedCanvas(width: Int, height: Int): JsAny = js(
@@ -340,6 +341,66 @@ class TestDrawerWebGPU {
                 target.colorBuffer(0).bytes()
             )
         }) { }
+    }
+
+    @Test
+    fun keepsColorBuffersWithoutAlphaOpaque() = runTest {
+        @Suppress("UNCHECKED_CAST")
+        suspend fun ColorBuffer.bytes(perPixel: Int): List<Int> {
+            val target = MPPBuffer.allocate(effectiveWidth * effectiveHeight * perPixel)
+            readSuspend(target.dataView as ArrayBufferView<ArrayBufferLike>)
+            return List(effectiveWidth * effectiveHeight * perPixel) { target.dataView.getUint8(it).toInt() and 0xff }
+        }
+        var drawn: ColorBuffer? = null
+        runFrame({
+            clear(clear)
+            // on a transparent canvas the alpha of what is drawn shows
+            drawn?.let { image(it, 0.0, 0.0, 200.0, 100.0) }
+        }, prepare = {
+            // three bytes for a pixel, written and read
+            val rgb = colorBuffer(2, 1, format = ColorFormat.RGB)
+            val pixels = MPPBuffer.allocate(6)
+            listOf(255, 0, 0, 0, 128, 255).forEach { pixels.put(it.toByte()) }
+            pixels.rewind()
+            rgb.write(pixels, ColorFormat.RGB, ColorType.UINT8, 0, 0, 2, 1, 0)
+            assertEquals(listOf(255, 0, 0, 0, 128, 255), rgb.bytes(3))
+            // its alpha is 1 where it has four channels
+            val rgba = colorBuffer(2, 1)
+            rgb.copyTo(rgba)
+            assertEquals(listOf(255, 0, 0, 255, 0, 128, 255, 255), rgba.bytes(4))
+
+            // what is copied to it, filled in it or drawn on it leaves no alpha other than 1
+            val transparent = colorBuffer(2, 1)
+            transparent.fill(ColorRGBa(0.0, 1.0, 0.0, 0.0))
+            transparent.copyTo(rgb)
+            rgb.copyTo(rgba)
+            assertEquals(listOf(0, 255, 0, 255, 0, 255, 0, 255), rgba.bytes(4))
+            rgb.fill(ColorRGBa(0.0, 0.0, 1.0, 0.25))
+            rgb.copyTo(rgba)
+            assertEquals(listOf(0, 0, 255, 255, 0, 0, 255, 255), rgba.bytes(4))
+
+            val target = renderTarget(8, 8) { colorBuffer(ColorFormat.RGB, ColorType.UINT8) }
+            Drawer(Driver.instance).isolatedWithTarget(target) {
+                ortho(target)
+                clear(ColorRGBa(1.0, 0.0, 0.0, 0.0))
+                fill = ColorRGBa(0.0, 0.0, 1.0, 0.5)
+                stroke = null
+                rectangle(0.0, 0.0, 4.0, 8.0)
+            }
+            val copy = colorBuffer(8, 8)
+            target.colorBuffer(0).copyTo(copy)
+            val bytes = copy.bytes(4)
+            // blended over the red in the left half, red in the right half, opaque in both
+            assertEquals(255, bytes[3])
+            assertEquals(255, bytes[7 * 4 + 3])
+            assertTrue(bytes[2] > 100 && bytes[0] > 100, "blue over red: ${bytes.take(4)}")
+            assertEquals(listOf(255, 0, 0, 255), bytes.subList(7 * 4, 8 * 4))
+            drawn = target.colorBuffer(0)
+        }) { pixel ->
+            assertEquals(1.0, pixel(150, 50).alpha, 0.01)
+            assertEquals(1.0, pixel(150, 50).r, 0.01)
+            assertEquals(1.0, pixel(50, 50).alpha, 0.01)
+        }
     }
 
     @Test

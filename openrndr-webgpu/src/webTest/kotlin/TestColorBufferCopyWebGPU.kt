@@ -42,7 +42,7 @@ private fun decodeSrgb(x: Double) = if (x <= 0.04045) x / 12.92 else ((x + 0.055
 
 /**
  * Verifies [ColorBuffer.copyTo] with the cases of TestColorBufferCopyWebGL: source and target rectangles across
- * formats, types, multisampling and mipmap levels. The cases with RGB color buffers are left out, WebGPU has none.
+ * formats, types, multisampling and mipmap levels.
  *
  * Sources hold a gradient that encodes the source pixel coordinates, every target pixel is compared to the source
  * pixel it should be copied from (nearest sampling), pixels outside of the target rectangle must keep the
@@ -219,6 +219,8 @@ class TestColorBufferCopyWebGPU {
         Case("float into 8 bit", small.copy(type = ColorType.FLOAT32), small),
         Case("float into 8 bit with offset", small.copy(type = ColorType.FLOAT32), large, targetRectangle = IntRectangle(8, 4, 32, 24)),
         Case("8 bit into float, scaled", small, large.copy(type = ColorType.FLOAT16), IntRectangle(0, 0, 32, 24), IntRectangle(0, 0, 64, 48)),
+        Case("RGB into RGBa", small.copy(format = ColorFormat.RGB), small),
+        Case("RGB into RGBa with offset", small.copy(format = ColorFormat.RGB), large, targetRectangle = IntRectangle(8, 4, 32, 24)),
         Case("multisampled into single sampled", small.copy(multisample = BufferMultisample.SampleCount(4)), small),
         Case("multisampled into an offset", small.copy(multisample = BufferMultisample.SampleCount(4)), large, targetRectangle = IntRectangle(8, 4, 32, 24)),
         Case("single sampled into multisampled", small, small.copy(multisample = BufferMultisample.SampleCount(4))),

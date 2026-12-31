@@ -90,13 +90,18 @@ class RenderTargetWebGPU(
     override val hasStencilBuffer: Boolean get() = depthBuffer?.hasStencil == true
 
     /** what is drawn on: the level of a color buffer, of a layer of an array texture or of a side of a cubemap */
-    internal class Target(val format: GPUTextureFormat, val view: () -> GPUTextureView, val fill: (ColorRGBa) -> Unit)
+    internal class Target(
+        val format: GPUTextureFormat, val view: () -> GPUTextureView,
+        /** without alpha: the alpha of the texture stays 1 */
+        val opaque: Boolean = false,
+        val fill: (ColorRGBa) -> Unit
+    )
 
     internal val targets: List<Target>
         get() = colorAttachments.map {
             when (it) {
                 is ColorBufferAttachment -> (it.colorBuffer as ColorBufferWebGPU).let { colorBuffer ->
-                    Target(colorBuffer.textureFormat, { colorBuffer.levelView(it.level) }) { color ->
+                    Target(colorBuffer.textureFormat, { colorBuffer.levelView(it.level) }, colorBuffer.opaque) { color ->
                         colorBuffer.fill(color, it.level)
                     }
                 }
