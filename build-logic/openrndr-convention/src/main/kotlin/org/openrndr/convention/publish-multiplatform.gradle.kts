@@ -44,7 +44,7 @@ publishing {
                 }
 
                 scm {
-                    connection.set("scm:git:git@github.com:openrndr/orx.git")
+                    connection.set("scm:git:git@github.com:openrndr/openrndr.git")
                     developerConnection.set("scm:git:ssh://github.com/openrndr/openrndr.git")
                     url.set("https://github.com/openrndr/openrndr")
                 }
