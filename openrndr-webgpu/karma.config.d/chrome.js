@@ -29,7 +29,7 @@ if (process.platform !== 'darwin' || process.env.GITHUB_ACTIONS) {
                 // without them.
                 // With these flags Chrome has a SwiftShader device in an arm64 Ubuntu container, but loses it as soon
                 // as the texture of a canvas is asked for. The tests draw on a texture of their own instead, see
-                // openrndrWebGPUOffscreen below. They have not run on a GitHub runner yet.
+                // openrndrWebGPUOffscreen below. The runners of GitHub Actions run them with the same flags.
                 flags: [
                     '--headless=new',
                     '--use-webgpu-adapter=swiftshader',

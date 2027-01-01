@@ -48,10 +48,6 @@ kotlin {
     }
 }
 
-tasks.withType<org.jetbrains.kotlin.gradle.targets.js.testing.KotlinJsTest>().configureEach {
-    failOnNoDiscoveredTests = false
-}
-
 // the tests need a browser
 tasks.named("jsNodeTest") {
     enabled = false

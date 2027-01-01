@@ -45,3 +45,13 @@ jobs:
 
       - name: Test
         run: xvfb-run ./gradlew check
+
+      - name: Count the browser tests
+        # the log of the tests does not say how many ran
+        if: always()
+        run: |
+          for results in $(find . -path '*/build/test-results/*BrowserTest' -type d | sort); do
+            cat "$results"/*.xml 2>/dev/null | grep -o '<testsuite [^>]*>' |
+              sed -E 's/.* tests="([0-9]+)" skipped="([0-9]+)" failures="([0-9]+)".*/\1 \2 \3/' |
+              awk -v name="$results" '{ t += $1; s += $2; f += $3 } END { print name ": " t+0 " tests, " s+0 " skipped, " f+0 " failures" }'
+          done
