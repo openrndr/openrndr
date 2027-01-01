@@ -144,9 +144,9 @@ class TestApplicationsWebGPU {
                 program.drawer.clear(ColorRGBa.BLUE)
                 program.drawer.text("text", 10.0, 50.0)
             }
-            val late = ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-2" })
-            late.setup()
-            late.loop()
+            val lateApplication = ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-2" })
+            lateApplication.setup()
+            lateApplication.loop()
             repeat(3) { nextFrame() }
             // what openrndr keeps per canvas without a session is dropped with the canvas: its pool of color buffers
             val pool = applications[0].turn { colorBufferPool() }
@@ -154,22 +154,45 @@ class TestApplicationsWebGPU {
             releaseShareGroup(applications[0].turn { Driver.instance.shareGroupID })
             assertTrue(pool !== applications[0].turn { colorBufferPool() })
 
+            // a coroutine of the program that waits, and one that is delayed: both are cancelled when the application
+            // is closed, and end
+            var ended = 0
+            val waiting = applications[0].program.launch {
+                try {
+                    while (true) yield()
+                } finally {
+                    ended++
+                }
+            }
+            val delayed = applications[0].program.launch {
+                try {
+                    delay(3_600_000)
+                } finally {
+                    ended++
+                }
+            }
+            repeat(2) { nextFrame() }
             val firstFrames = frames[0]
             // closed by a coroutine of its own program; a coroutine that is queued behind it does not run anymore
             var ranAfterClose = false
             applications[0].program.launch { applications[0].close() }
-            applications[0].program.launch { ranAfterClose = true }
+            val late = applications[0].program.launch { ranAfterClose = true }
             driver.device.pushErrorScope(GPUErrorFilter.Validation)
             val thirdBefore = third
             repeat(4) { nextFrame() }
             // the closed program was not drawn again, not in the frame in which it was closed either
             assertEquals(firstFrames, frames[0])
             assertFalse(ranAfterClose)
+            assertEquals(2, ended, "the coroutines of the closed program ended")
+            assertTrue(waiting.isCancelled && waiting.isCompleted && delayed.isCompleted && late.isCompleted)
+            // one that is launched after the close ends at once as well
+            assertTrue(applications[0].program.launch { ranAfterClose = true }.isCompleted)
+            assertFalse(ranAfterClose)
             assertTrue(third > thirdBefore)
             assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
             assertEquals(emptyList(), driver.surface.errors.take())
             assertFalse(driver.closed)
-            late.close()
+            lateApplication.close()
             assertTrue(driver.closed)
         } finally {
             applications.forEach { it.close() }

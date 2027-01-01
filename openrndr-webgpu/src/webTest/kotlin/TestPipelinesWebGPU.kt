@@ -745,6 +745,49 @@ class TestPipelinesWebGPU {
         }
     }
 
+    @Test
+    fun keepsWhatIsRecordedWhenAComputeShaderFailsOrItsParametersWriteBuffers() = runTest {
+        withApplication { driver ->
+            driver.device.pushErrorScope(org.graphiks.webgpu.GPUErrorFilter.Validation)
+            val target = target()
+            val buffer = ints(4)
+            buffer.write(IntArray(4))
+            // a draw that is recorded, then a compute shader that has no buffer bound: it fails, the draw stays
+            program.drawer.isolatedWithTarget(target) {
+                clear(ColorRGBa.RED)
+            }
+            val unbound = ComputeShader.fromCode(
+                Driver.instance.shaderConfiguration(ShaderType.COMPUTE) + "\nlayout(local_size_x = 1) in;\nlayout(std430) buffer B_values { int values[4]; } b_values;\nvoid main() { b_values.values[gl_GlobalInvocationID.x] += 1; }",
+                "unbound"
+            )
+            assertFailsWith<IllegalStateException> { unbound.execute(4) }
+            assertEquals(listOf(1f, 1f, 1f, 1f), reds(target))
+
+            // a pipeline of which the parameters of the second dispatch write a buffer, which submits what is recorded
+            val other = ints(4)
+            val add = computeStyle {
+                computeTransform = "uint i = gl_GlobalInvocationID.x; b_values.values[i] = b_values.values[i] + p_add;"
+                buffer("values", buffer)
+                parameter("add", 1)
+            }
+            val pipeline = computePipeline {
+                stage { dispatch(add, 4) }
+                stage {
+                    dispatch(add, 4) {
+                        other.write(intArrayOf(7, 7, 7, 7))
+                        parameter("add", 10)
+                    }
+                }
+                stage { dispatch(add, 4) }
+            }
+            pipeline.execute(2)
+            assertContentEquals(IntArray(4) { 24 }, read(buffer, 4))
+            assertContentEquals(IntArray(4) { 7 }, read(other, 4))
+            assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
+            assertEquals(emptyList(), driver.surface.errors.take())
+        }
+    }
+
     // -- the cases of TestShadeStylePipelineGL3, but for the one with a buffer texture, which WebGPU has not
 
     /** the pixels of a color buffer of 32 bit floats */

@@ -38,8 +38,12 @@ class ComputeShaderWebGPU private constructor(
         if (driver.muted) return
         flushStorageBuffers()
         val pass = driver.computePass()
-        record(pass, width, height, depth)
-        pass.end()
+        try {
+            record(pass, width, height, depth)
+        } finally {
+            // also when the shader has something missing: a pass that stays open spoils all that is recorded
+            pass.end()
+        }
     }
 
     /** Records a dispatch in [pass], with the uniforms, buffers and images as they are now. */

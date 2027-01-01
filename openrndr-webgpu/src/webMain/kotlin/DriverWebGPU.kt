@@ -539,6 +539,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
     /** The render pass on the active render target, started when there is none. */
     private fun pass(): GPURenderPassEncoder {
         pass?.let { return it }
+        endPipelineComputePass()
         val target = activeRenderTarget
         // before the encoder is taken: buffers of another size submit what is recorded
         if (target !is RenderTargetWebGPU) canvasBuffers()
@@ -606,32 +607,37 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
      */
     override fun executeComputePipeline(pipeline: ComputePipeline, times: Int) {
         if (muted) return
-        var pass: GPUComputePassEncoder? = null
         try {
             repeat(times) {
                 for (stage in pipeline.stages) {
                     for (dispatch in stage.dispatches) {
-                        // the parameters of a dispatch are read now, and are on the shader until it is recorded
+                        // The parameters of a dispatch are read now, and are on the shader until it is recorded. What
+                        // reads them can do anything: write a buffer, run another shader. The pass of the pipeline is
+                        // ended by whatever submits or starts a pass, and is opened again here.
                         val shader = dispatch.shader() as? ComputeShaderWebGPU
                             ?: error("only compute shaders of the WebGPU driver can be dispatched")
-                        if (shader.storageBuffersNeedSubmit()) {
-                            // what is recorded is submitted before the shader reads a buffer: not with a pass open
-                            pass?.end()
-                            pass = null
-                        }
                         shader.flushStorageBuffers()
-                        val open = pass ?: computePass().also { pass = it }
+                        val open = pipelineComputePass ?: computePass().also { pipelineComputePass = it }
                         shader.record(open, dispatch.width, dispatch.height, dispatch.depth)
                     }
                 }
             }
         } finally {
-            pass?.end()
+            endPipelineComputePass()
         }
+    }
+
+    /** the compute pass that a compute pipeline records its dispatches in, while it is open */
+    private var pipelineComputePass: GPUComputePassEncoder? = null
+
+    private fun endPipelineComputePass() {
+        pipelineComputePass?.end()
+        pipelineComputePass = null
     }
 
     /** A compute pass that is recorded after the draws so far. The caller ends it. */
     internal fun computePass(): GPUComputePassEncoder {
+        endPipelineComputePass()
         endPass()
         val encoder = encoder ?: device.createCommandEncoder().also { encoder = it }
         return encoder.beginComputePass()
@@ -639,6 +645,7 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
 
     /** Ends the render pass on the active render target, after which another target can be drawn on. */
     internal fun endPass() {
+        endPipelineComputePass()
         if (pendingClear != null || pendingDepthClear != null) {
             pass()
         }
