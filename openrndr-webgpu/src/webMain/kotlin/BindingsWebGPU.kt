@@ -90,7 +90,10 @@ abstract class BindingsWebGPU internal constructor(
     /**
      * where a uniform is in a block, and how far the elements of an array are apart, both in numbers of 4 bytes
      */
-    private class Slot(val block: Block, val offset: Int, val stride: Int, val uniform: GlslUniform)
+    private class Slot(val block: Block, val offset: Int, val stride: Int, val uniform: GlslUniform) {
+        /** is the uniform of integers or booleans, and not of floats? */
+        val integer = uniform.type.first() in "iub"
+    }
 
     protected val device = driver.device
 
@@ -321,15 +324,25 @@ abstract class BindingsWebGPU internal constructor(
 
     fun hasUniform(name: String): Boolean = name in slots || textures.any { it.first.name == name }
 
+    // A value is written as the type of the uniform has it, whatever it is given as: in JavaScript a whole number is
+    // an Int and a Double at once, so that a filter hands the value of an int parameter over as a Double.
     private fun floats(name: String, vararg values: Float) {
         slots[name]?.forEach { slot ->
-            for (i in values.indices) slot.block.floats[slot.offset + i] = values[i].toJsFloat()
+            if (slot.integer) {
+                for (i in values.indices) slot.block.ints[slot.offset + i] = values[i].toInt().toJsInt()
+            } else {
+                for (i in values.indices) slot.block.floats[slot.offset + i] = values[i].toJsFloat()
+            }
         }
     }
 
     private fun ints(name: String, vararg values: Int) {
         slots[name]?.forEach { slot ->
-            for (i in values.indices) slot.block.ints[slot.offset + i] = values[i].toJsInt()
+            if (slot.integer) {
+                for (i in values.indices) slot.block.ints[slot.offset + i] = values[i].toJsInt()
+            } else {
+                for (i in values.indices) slot.block.floats[slot.offset + i] = values[i].toFloat().toJsFloat()
+            }
         }
     }
 
