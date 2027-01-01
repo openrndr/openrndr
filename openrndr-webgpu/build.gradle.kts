@@ -60,3 +60,13 @@ tasks.named("jsNodeTest") {
 tasks.named("wasmJsNodeTest") {
     enabled = false
 }
+
+// One browser at a time: the tasks of a build run next to each other, and on a machine without a GPU, as the runners of
+// GitHub Actions, the browsers that draw in software at once stop answering
+tasks.named("jsBrowserTest") {
+    mustRunAfter(":openrndr-js:openrndr-webgl:jsBrowserTest", ":openrndr-js:openrndr-webgl:wasmJsBrowserTest")
+}
+
+tasks.named("wasmJsBrowserTest") {
+    mustRunAfter("jsBrowserTest", ":openrndr-js:openrndr-webgl:jsBrowserTest", ":openrndr-js:openrndr-webgl:wasmJsBrowserTest")
+}
