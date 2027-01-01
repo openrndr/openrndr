@@ -692,6 +692,50 @@ class TestPipelinesWebGPU {
     }
 
     @Test
+    fun takesOverWhatWasPreparedForTheDrawsOfAPipelineThatIsBuiltAgain() = runTest {
+        withApplication { driver ->
+            val target = target()
+            val styles = List(3) { style() }
+            styles[1].parameter("color", Vector4(0.5, 0.0, 0.0, 1.0))
+            val material = parameterGroup { parameter("color", Vector4(0.25, 0.0, 0.0, 1.0)) }
+            // 300 draws of three styles, the last quad of the third style with a group
+            fun build() = drawPipeline {
+                pass(target) {
+                    clear(color = ColorRGBa.BLACK)
+                    state { blendMode = BlendMode.REPLACE }
+                    each { projection = pixels }
+                    for (i in 0 until 300) {
+                        val group = if (i % 3 == 2) material else null
+                        draw(quad, DrawPrimitive.TRIANGLES, style = styles[i % 3], group = group) { model = at(i % 3) }
+                    }
+                }
+            }
+            fun prepares() = driver.canvas.drawPipelines?.prepares ?: 0L
+            build().execute()
+            // one for each style, and not one for each draw
+            assertEquals(3L, prepares())
+            assertEquals(listOf(1.0f, 0.5f, 0.25f, 0.0f), reds(target))
+            // the pipeline is built again, as a program does that builds it every frame: nothing is prepared
+            repeat(3) { build().execute() }
+            assertEquals(3L, prepares())
+            assertEquals(listOf(1.0f, 0.5f, 0.25f, 0.0f), reds(target))
+            // a value of a style and one of the group change: the draws of that style are prepared once
+            styles[0].parameter("color", Vector4(0.75, 0.0, 0.0, 1.0))
+            material.parameter("color", Vector4(0.125, 0.0, 0.0, 1.0))
+            val pipeline = build()
+            pipeline.execute()
+            assertEquals(4L, prepares())
+            assertEquals(listOf(0.75f, 0.5f, 0.125f, 0.0f), reds(target))
+            // and the pipeline that is kept goes on with what it has
+            styles[1].parameter("color", Vector4(0.0625, 0.0, 0.0, 1.0))
+            pipeline.execute()
+            assertEquals(5L, prepares())
+            assertEquals(listOf(0.75f, 0.0625f, 0.125f, 0.0f), reds(target))
+            assertEquals(emptyList(), driver.surface.errors.take())
+        }
+    }
+
+    @Test
     fun writesTheUniformsOfManyDrawsAtOnceAndRecordsAComputePipelineInOnePass() = runTest {
         withApplication { driver ->
             countCalls()

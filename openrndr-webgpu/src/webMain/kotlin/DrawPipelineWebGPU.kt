@@ -73,6 +73,21 @@ internal class PreparedDrawWebGPU(
     /** the parameters that the blocks of the pass and of the draw set the last time, by position */
     val passParameters = ArrayList<ResolvedParameterWebGPU>()
     val blockParameters = ArrayList<ResolvedParameterWebGPU>()
+
+    /**
+     * What is prepared, for another draw of the same style, group, state and formats: the shader and the values that
+     * are kept are the same ones, what is kept of the model and of the blocks is of the draw.
+     */
+    fun copy(): PreparedDrawWebGPU = PreparedDrawWebGPU(
+        owner, shader, shaderState, state, structureVersion, styleVersion, groupVersion, vertexFormats, instanceFormats,
+        dynamic
+    ).also {
+        it.parameters.putAll(parameters)
+        it.units.putAll(units)
+        it.nextUnit = nextUnit
+        it.baked = baked
+        it.bakedValues = bakedValues
+    }
 }
 
 /**
@@ -89,11 +104,24 @@ internal class PreparedDrawWebGPU(
  * of their own; all of them are written to the GPU at once when what is recorded is submitted. Draws have the results
  * they have when they are drawn one by one, see [DrawPipeline].
  *
- * Other than the OpenGL driver, a draw of a new pipeline does not take over what was prepared for a draw of an earlier
- * one: a pipeline that is built again prepares its draws again.
+ * What is prepared is taken over by the draws that have the same style, group, state and formats of vertices, also
+ * those of other pipelines: a pipeline that is built again with the draws it had prepares nothing, and the draws of
+ * one style are prepared once when its values change.
  *
  * Every canvas has one of these: the shaders are of the sessions of the application that draws on it, and end with it.
  */
+/**
+ * What a prepared draw is prepared for. The style and the group are compared as the objects they are, their versions
+ * tell whether what is prepared is still what they are.
+ */
+internal data class PreparedKeyWebGPU(
+    val style: ShadeStyle?,
+    val group: ParameterGroup?,
+    val state: DrawStyle,
+    val vertexFormats: List<VertexFormat>,
+    val instanceFormats: List<VertexFormat>
+)
+
 internal class DrawPipelineWebGPU(private val driver: DriverWebGPU) {
     /** the shade style manager of draws of vertex buffers, as that of the drawer; its shaders are of pipelines only */
     private val shaderManager by lazy {
@@ -113,6 +141,13 @@ internal class DrawPipelineWebGPU(private val driver: DriverWebGPU) {
     }
 
     private val shaderStates = HashMap<ShaderWebGPU, ShaderStateWebGPU>()
+
+    /** what was prepared last, by what it is prepared for: the draws that are the same in that take a copy of it */
+    private val preparedDraws = HashMap<PreparedKeyWebGPU, PreparedDrawWebGPU>()
+
+    /** the number of times a draw was prepared, which makes its shader and keeps the values of its style */
+    internal var prepares = 0L
+        private set
 
     /** the states of draws, one object for equal states, so that they are compared by identity */
     private val states = HashMap<DrawStyle, DrawStyle>()
@@ -252,33 +287,25 @@ internal class DrawPipelineWebGPU(private val driver: DriverWebGPU) {
         val group = draw.group
         val prepared = (draw.driverState as? PreparedDrawWebGPU)?.takeIf { it.owner === this }
         val dynamic = style != null && (style is ComposedShadeStyle || style.resolveDynamicParameters() !== style)
-        if (prepared != null && prepared.dynamic == dynamic) {
-            if (style == null) return prepared
-            if (dynamic) {
-                // the shade style manager resolves the style and sets its values, the shader is the same one while
-                // the structure of the style is
-                val shader = shaderManager.shader(style, prepared.vertexFormats, prepared.instanceFormats)
-                if (shader === prepared.shader) {
-                    prepared.shaderState.state = null
-                    if (group != null && group.version != prepared.groupVersion) bake(prepared, style, group)
-                    return prepared
-                }
-            } else if (prepared.structureVersion == style.structureVersion && prepared.styleVersion == style.valuesVersion) {
-                if (group != null && group.version != prepared.groupVersion) bake(prepared, style, group)
-                return prepared
-            }
-        }
+        if (prepared != null && isCurrent(prepared, style, group, dynamic)) return prepared
         val instanced = draw.instanced
         val vertexFormats = draw.vertexBuffers.map { it.vertexFormat }
         // without the attributes of the style: the shade style manager adds those itself
         val instanceFormats = if (instanced) draw.instanceAttributes.map { it.vertexFormat } else emptyList()
+        val state = states.getOrPut(draw.state.copy(shadeStyle = null)) { draw.state.copy(shadeStyle = null) }
+        // what another draw prepared: a draw of a pipeline that was built before, or one next to this one
+        val key = PreparedKeyWebGPU(style, group, state, vertexFormats, instanceFormats)
+        val shared = preparedDraws[key]
+        if (shared != null && shared !== prepared && isCurrent(shared, style, group, dynamic)) {
+            return shared.copy().also { draw.driverState = it }
+        }
+        prepares++
         val shader = shaderManager.shader(style, vertexFormats, instanceFormats) as ShaderWebGPU
         val shaderState = shaderStates.getOrPut(shader) { ShaderStateWebGPU() }
         // the shade style manager set the values of the style: the draw state and the context are written again
         shaderState.state = null
         shaderState.contextVersion = -1L
         shaderState.model = null
-        val state = states.getOrPut(draw.state.copy(shadeStyle = null)) { draw.state.copy(shadeStyle = null) }
         val next = PreparedDrawWebGPU(
             this, shader, shaderState, state, style?.structureVersion ?: 0L, style?.valuesVersion ?: 0L,
             group?.version ?: 0L, vertexFormats, instanceFormats, dynamic
@@ -291,7 +318,30 @@ internal class DrawPipelineWebGPU(private val driver: DriverWebGPU) {
             bake(next, style, group)
         }
         draw.driverState = next
+        // the styles and groups of pipelines that are gone are let go of at some point
+        if (preparedDraws.size >= 4096) preparedDraws.clear()
+        preparedDraws[key] = next
         return next
+    }
+
+    /**
+     * Is [prepared] what [style] and [group] are now? The values of a changed group are kept again, and a style of
+     * which the shade style manager sets the values gets them set.
+     */
+    private fun isCurrent(prepared: PreparedDrawWebGPU, style: ShadeStyle?, group: ParameterGroup?, dynamic: Boolean): Boolean {
+        if (prepared.dynamic != dynamic) return false
+        if (style == null) return true
+        if (dynamic) {
+            // the shade style manager resolves the style and sets its values, the shader is the same one while the
+            // structure of the style is
+            val shader = shaderManager.shader(style, prepared.vertexFormats, prepared.instanceFormats)
+            if (shader !== prepared.shader) return false
+            prepared.shaderState.state = null
+        } else if (prepared.structureVersion != style.structureVersion || prepared.styleVersion != style.valuesVersion) {
+            return false
+        }
+        if (group != null && group.version != prepared.groupVersion) bake(prepared, style, group)
+        return true
     }
 
     /** Keeps the values of [style] with those of [group] over them. */
