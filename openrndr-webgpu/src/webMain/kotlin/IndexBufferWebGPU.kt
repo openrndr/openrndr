@@ -6,7 +6,9 @@ import org.graphiks.webgpu.GPUBufferUsage
 import org.graphiks.webgpu.descriptors.BufferDescriptor
 import org.openrndr.draw.IndexBuffer
 import org.openrndr.draw.IndexType
+import org.openrndr.draw.BufferPrimitiveType
 import org.openrndr.draw.Session
+import org.openrndr.draw.shaderStorageFormat
 
 /**
  * An index buffer of 32 bit indices.
@@ -23,7 +25,11 @@ class IndexBufferWebGPU(
     // buffer of 16 bit indices takes twice the memory it would in OpenGL.
 
     val buffer: GPUBuffer = driver.device.createBuffer(
-        BufferDescriptor(maxOf(4, indexCount * 4).toULong(), GPUBufferUsage.Index or GPUBufferUsage.CopyDst)
+        BufferDescriptor(
+            maxOf(4, indexCount * 4).toULong(),
+            // also storage: shaders read and compute shaders write the indices through shaderStorageBufferView
+            GPUBufferUsage.Index or GPUBufferUsage.Storage or GPUBufferUsage.CopyDst or GPUBufferUsage.CopySrc
+        )
     )
     private var destroyed = false
 
@@ -31,8 +37,30 @@ class IndexBufferWebGPU(
     internal var usedEpoch = -1L
 
     /** one more than the highest index that was written, which bounds the vertices that draws read */
-    internal var vertexCount = 0
-        private set
+    internal val vertexCount: Int
+        // a shader can have written any index once it has a view of the buffer
+        get() = if (view != null) Int.MAX_VALUE else highest + 1
+
+    private var highest = -1
+
+    private var view: ShaderStorageBufferWebGPU? = null
+
+    /**
+     * A shader storage buffer of the indices, which shares the buffer: a shader reads them as an array of `uint`, and
+     * what a compute shader writes to it is what the next draw reads.
+     */
+    fun shaderStorageBufferView(): ShaderStorageBufferWebGPU = view ?: ShaderStorageBufferWebGPU(
+        driver, shaderStorageFormat { primitive("indices", BufferPrimitiveType.UINT32, indexCount) }, session, buffer
+    ).also {
+        it.indexOwner = this
+        view = it
+    }
+
+    /** Reads indices from the buffer, from the index [first], and suspends until they are there. */
+    suspend fun readSuspend(target: IntArray, first: Int = 0) = shaderStorageBufferView().readSuspend(target, first * 4)
+
+    /** is a part of the indices only in the index stream of the driver yet? */
+    internal val hasPending: Boolean get() = pending != null
 
     private var streamEpoch = -1L
     private var streamBuffer: GPUBuffer? = null
@@ -45,7 +73,7 @@ class IndexBufferWebGPU(
         require(count <= indexCount) { "$count indices do not fit in an index buffer of $indexCount" }
         if (count == 0 || destroyed) return
         val copy = indices.copyOf(count)
-        vertexCount = (copy.maxOrNull() ?: -1) + 1
+        highest = copy.maxOrNull() ?: -1
         val data = ArrayBuffer.of(copy)
         if (usedEpoch != driver.epoch && pending == null) {
             driver.device.queue.writeBuffer(buffer, 0uL, data)

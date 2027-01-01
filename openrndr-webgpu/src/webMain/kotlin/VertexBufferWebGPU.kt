@@ -28,8 +28,8 @@ class VertexBufferShadowWebGPU(override val vertexBuffer: VertexBufferWebGPU) : 
         vertexBuffer.write(shadow, offsetInBytes, sizeInBytes / 4)
     }
 
-    override fun download() = unsupported("reading vertex buffers back")
-    override fun reader(): BufferReader = unsupported("reading vertex buffers back")
+    override fun download() = error("a buffer can not be read without waiting with WebGPU, use readSuspend of the vertex buffer")
+    override fun reader(): BufferReader = error("a buffer can not be read without waiting with WebGPU, use readSuspend of the vertex buffer")
     override fun writer(): BufferWriter = BufferWriterWebGL(shadow, vertexBuffer.vertexFormat.size)
 
     override fun destroy() {
@@ -168,6 +168,14 @@ class VertexBufferWebGPU(
         it.owner = this
         view = it
     }
+
+    /**
+     * Reads the vertices as they are in the buffer, also what a compute shader wrote, from [byteOffset], and suspends
+     * until they are there: the browser gives the contents of a buffer through a promise, which is why `download` and
+     * `reader` do not work.
+     */
+    suspend fun readSuspend(target: FloatArray, byteOffset: Int = 0) =
+        (shaderStorageBufferView() as ShaderStorageBufferWebGPU).readSuspend(target, byteOffset)
 
     /** is a part of the vertices only in the vertex stream of the driver yet? */
     internal val hasPending: Boolean get() = pendingData != null

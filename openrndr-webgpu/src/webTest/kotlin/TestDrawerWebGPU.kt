@@ -82,6 +82,7 @@ import org.openrndr.utils.buffer.MPPBuffer
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.DriverWebGPU
 import org.openrndr.webgpu.ArrayCubemapWebGPU
+import org.openrndr.webgpu.VertexBufferWebGPU
 import org.openrndr.webgpu.VolumeTextureWebGPU
 import org.openrndr.webgpu.PixelsWebGPU
 import org.openrndr.webgpu.ShaderStorageBufferWebGPU
@@ -600,6 +601,89 @@ class TestDrawerWebGPU {
         assertColor(red, color(20, 20))
         assertColor(blue, color(120, 20))
         assertColor(clear, color(20, 70))
+    }
+
+    @Test
+    fun drawsIndicesThatAComputeShaderWrote() = frame({
+        clear(clear)
+        stroke = null
+        // two squares: one on the left, one on the right
+        val squares = vertexBuffer(vertexFormat { position(3) }, 8)
+        squares.put {
+            for (x in listOf(10.0, 110.0)) {
+                for ((dx, dy) in listOf(0 to 0, 0 to 20, 20 to 0, 20 to 20)) write(Vector3(x + dx, 10.0 + dy, 0.0))
+            }
+        }
+        val indices = indexBuffer(6, IndexType.INT32)
+        fun square() = (indices as IndexBufferWebGPU).write(intArrayOf(0, 1, 2, 2, 1, 3), 6)
+        // the square on the left, drawn
+        square()
+        fill = red
+        vertexBuffer(indices, listOf(squares), DrawPrimitive.TRIANGLES)
+        // the indices are written again while that draw is recorded, and a compute shader moves them to the square
+        // on the right: it has to read the indices that were written last
+        square()
+        val shader = ComputeShader.fromCode(
+            """
+            #version 450
+            layout(local_size_x = 6) in;
+            layout(std430, binding = 0) buffer B_indices { uint indices[]; } b_indices;
+            void main() {
+                b_indices.indices[gl_GlobalInvocationID.x] += 4u;
+            }
+            """.trimIndent(), "indices"
+        )
+        shader.buffer("b_indices", indices)
+        shader.execute(1)
+        fill = green
+        vertexBuffer(indices, listOf(squares), DrawPrimitive.TRIANGLES)
+    }) { color ->
+        assertColor(red, color(20, 20))
+        assertColor(green, color(120, 20))
+        assertColor(clear, color(70, 20))
+    }
+
+    @Test
+    fun readsBackTheVerticesAndIndicesThatAComputeShaderWrote() = runTest {
+        runFrame({ clear(clear) }, prepare = {
+            val vertices = vertexBuffer(vertexFormat(BufferAlignment.STD430) { position(3); textureCoordinate(2) }, 2)
+                    as VertexBufferWebGPU
+            vertices.put {
+                for (x in listOf(1.0, 2.0)) {
+                    write(Vector3(x, 0.5, 0.0)); write(0.0f); write(Vector2.ZERO); write(0.0f); write(0.0f)
+                }
+            }
+            val indices = indexBuffer(3, IndexType.INT16) as IndexBufferWebGPU
+            indices.write(intArrayOf(5, 6, 7), 3)
+            val shader = ComputeShader.fromCode(
+                """
+                #version 450
+                layout(local_size_x = 1) in;
+                struct Vertex { vec3 position; vec2 texCoord0; };
+                layout(std430, binding = 0) buffer B_vertices { Vertex vertex[]; } b_vertices;
+                layout(std430, binding = 1) buffer B_indices { uint indices[]; } b_indices;
+                void main() {
+                    b_vertices.vertex[1].position.x += 10.0;
+                    b_indices.indices[2] = b_indices.indices[0] * 2u;
+                }
+                """.trimIndent(), "read-back"
+            )
+            shader.buffer("b_vertices", vertices)
+            shader.buffer("b_indices", indices)
+            shader.execute(1)
+            // a vertex is 8 floats: the position, and the texture coordinate at the fifth
+            val floats = FloatArray(16)
+            vertices.readSuspend(floats)
+            assertEquals(listOf(1.0f, 0.5f, 12.0f, 0.5f), listOf(floats[0], floats[1], floats[8], floats[9]))
+            val ints = IntArray(3)
+            indices.readSuspend(ints)
+            assertEquals(listOf(5, 6, 10), ints.toList())
+            val last = IntArray(1)
+            indices.readSuspend(last, 2)
+            assertEquals(10, last[0])
+        }) { color ->
+            assertColor(clear, color(50, 50))
+        }
     }
 
     @Test

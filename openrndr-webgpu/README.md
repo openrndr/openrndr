@@ -39,7 +39,10 @@ session storage of the page, so a page that is loaded again starts faster.
   buffers and 32 bit float color buffers work. A compute shader can write the vertices of a vertex buffer through
   `shaderStorageBufferView()`.
 - A color buffer can not be read without waiting: `read` fails, `readSuspend` reads. The same holds for shader storage
-  buffers, `ShaderStorageBufferWebGPU` has a `readSuspend`.
+  buffers, vertex buffers and index buffers: `ShaderStorageBufferWebGPU`, `VertexBufferWebGPU` and
+  `IndexBufferWebGPU` have a `readSuspend`.
+- A shader reads an index buffer as an array of `uint`, whatever the type of its indices is. Shade styles and compute
+  styles do not declare index buffers, in no driver of openrndr: a shader that is written by hand does.
 - Points are one pixel, whatever their size is set to.
 - An sRGB color buffer, which is what `colorBuffer()` makes by default, can not be bound as an image. Images are
   `UINT8`, `FLOAT16` or `FLOAT32` color buffers, and are declared `readonly` or `writeonly` in the shader: WebGPU
@@ -115,9 +118,7 @@ WebGPU does not have these:
 
 These are not done yet:
 
-- index buffers in shaders
 - uniform blocks of shade styles; and vector font maps, which no driver of openrndr has
-- reading vertex buffers back
 
 What is not supported fails with a message that says so.
 

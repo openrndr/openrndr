@@ -43,6 +43,9 @@ class ShaderStorageBufferWebGPU internal constructor(
     /** the vertex buffer this is a view of */
     internal var owner: VertexBufferWebGPU? = null
 
+    /** the index buffer this is a view of */
+    internal var indexOwner: IndexBufferWebGPU? = null
+
     val buffer: GPUBuffer = viewOf ?: driver.device.createBuffer(
         BufferDescriptor(
             size.toULong(), GPUBufferUsage.Storage or GPUBufferUsage.CopyDst or GPUBufferUsage.CopySrc

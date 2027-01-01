@@ -217,13 +217,17 @@ abstract class BindingsWebGPU internal constructor(
      * or a dispatch is recorded.
      */
     /** does [flushStorageBuffers] submit what is recorded? */
-    internal fun storageBuffersNeedSubmit(): Boolean = storageBuffers.values.any { it.owner?.hasPending == true }
+    internal fun storageBuffersNeedSubmit(): Boolean =
+        storageBuffers.values.any { it.owner?.hasPending == true || it.indexOwner?.hasPending == true }
 
     internal fun flushStorageBuffers() {
         if (storageBuffersNeedSubmit()) driver.submit()
         // what is recorded now reads the vertex buffers of the views: vertices that are written before it is submitted
         // go to the stream of the driver, as for the draws that draw the buffer
-        for (buffer in storageBuffers.values) buffer.owner?.let { it.usedEpoch = driver.epoch }
+        for (buffer in storageBuffers.values) {
+            buffer.owner?.let { it.usedEpoch = driver.epoch }
+            buffer.indexOwner?.let { it.usedEpoch = driver.epoch }
+        }
     }
 
     /** what a bind group is made for: a buffer of the uniform stream and the textures that are sampled */
@@ -473,7 +477,9 @@ abstract class BindingsWebGPU internal constructor(
     override fun uniform(name: String, value: FloatArray) = floatArray(name, value.size) { floatArrayOf(value[it]) }
     override fun uniform(name: String, value: IntArray) = intArray(name, value.size) { intArrayOf(value[it]) }
 
-    override fun buffer(name: String, indexBuffer: IndexBuffer) = unsupported("index buffers in shaders")
+    // as the view of the indices: an array of uint
+    override fun buffer(name: String, indexBuffer: IndexBuffer) =
+        buffer(name, (indexBuffer as IndexBufferWebGPU).shaderStorageBufferView())
 
     // as the view of the vertices that a compute style gets
     override fun buffer(name: String, vertexBuffer: VertexBuffer) =
