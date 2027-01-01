@@ -64,6 +64,7 @@ dependencies {
     nmcpAggregation(project(":openrndr-shape"))
     nmcpAggregation(project(":openrndr-utils"))
     nmcpAggregation(project(":openrndr-webfont"))
+    nmcpAggregation(project(":openrndr-webgpu"))
 }
 
 // Check that the list above matches the projects that are actually published. A project that
@@ -120,6 +121,7 @@ dependencies {
     dokka(project(":openrndr-shape:"))
     dokka(project(":openrndr-utils:"))
     dokka(project(":openrndr-js:openrndr-webgl:"))
+    dokka(project(":openrndr-webgpu:"))
 }
 
 abstract class VersionPrinterFlowAction : FlowAction<VersionPrinterFlowAction.Parameters> {

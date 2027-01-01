@@ -1,9 +1,6 @@
 plugins {
     id("org.openrndr.convention.kotlin-multiplatform-js")
-}
-
-repositories {
-    mavenCentral()
+    id("org.openrndr.convention.publish-multiplatform")
 }
 
 kotlin {
