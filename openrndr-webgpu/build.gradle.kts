@@ -10,8 +10,9 @@ kotlin {
                 api(project(":openrndr-application"))
                 api(project(":openrndr-draw"))
                 implementation(project(":openrndr-gl-common"))
-                // the buffer writer and the keyboard driver, which do not depend on WebGL
-                implementation(project(":openrndr-js:openrndr-webgl"))
+                // the application that draws without WebGPU, which ApplicationWebGPU gives; and the buffer writer and the
+                // keyboard driver, which do not depend on WebGL
+                api(project(":openrndr-js:openrndr-webgl"))
                 implementation(project(":openrndr-js:openrndr-image-driver-browser"))
                 implementation(project(":openrndr-js:openrndr-fontdriver-harfbuzzjs"))
                 implementation(project(":openrndr-js:openrndr-textshapingdriver-harfbuzzjs"))
@@ -19,7 +20,8 @@ kotlin {
                 implementation(libs.webgpu.descriptors)
                 implementation(libs.kotlin.coroutines)
                 implementation(libs.kotlin.js)
-                implementation(libs.kotlin.browser)
+                // the canvas of ApplicationWebGPU and SurfaceWebGPU
+                api(libs.kotlin.browser)
                 implementation(libs.kotlin.web)
             }
         }
