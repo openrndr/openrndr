@@ -1,0 +1,406 @@
+<!doctype html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>VulkanImageImporter</title>
+<link href="../../../images/logo-icon.svg" rel="icon" type="image/svg"><script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async></script>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer></script>
+<link href="../../../images/logo-icon.svg">
+<link href="../../../styles/extra.css" rel="Stylesheet"></head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+<a class="library-name--link" href="../../../index.html" tabindex="1">
+                    openrndr
+            </a>        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle" type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">0.5.1-dev.4+d71adbb
+        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true" data-filter=":openrndr-draw/commonJvmMain">commonJvm</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox" data-role="dropdown-toggle" aria-controls="platform-tags-listbox" aria-haspopup="listbox" aria-expanded="false" aria-label="Toggle source sets"></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option jvm-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":openrndr-draw/commonJvmMain" data-filter=":openrndr-draw/commonJvmMain">
+                                <span class="checkbox--icon"></span>
+                                commonJvm
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button" type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config="{&quot;defaultSize&quot;: 280, &quot;minSize&quot;: 200, &quot;maxSize&quot;: 400}">
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list" data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                    openrndr
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="classlike" id="content" pageids="openrndr-draw::org.openrndr.draw/VulkanImageImporter///PointingToDeclaration//186793078">
+  <div class="breadcrumbs"><a href="../../index.html">openrndr-draw</a><span class="delimiter">/</span><a href="../index.html">org.openrndr.draw</a><span class="delimiter">/</span><span class="current">VulkanImageImporter</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Vulkan</span><wbr><span>Image</span><wbr><span><span>Importer</span></span></h1>
+    <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+      <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">interface </span><a href="index.html">VulkanImageImporter</a> : <a href="https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/AutoCloseable.html">AutoCloseable</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/openrndr/openrndr/blob/master/openrndr-draw/src/commonJvmMain/kotlin/org/openrndr/draw/VulkanImageImporter.kt#L25">source</a>)</span></span></div><p class="paragraph">Shares the Vulkan device of a driver with code outside of the driver, such as a video decoder, and imports the images that code makes on the device as color buffers that sample the images directly, without copying them.</p><p class="paragraph">Images are used in turns with the code that made them, which keeps them in sync with a timeline semaphore per image: <a href="acquire.html">acquire</a> makes the work that follows wait until the image is ready, <a href="release.html">release</a> signals the image is free again after that work.</p><p class="paragraph">Importers are created by drivers that implement <a href="../-vulkan-image-importer-factory/index.html">VulkanImageImporterFactory</a>. <a href="lock-queue.html">lockQueue</a> and <a href="unlock-queue.html">unlockQueue</a> can be called on any thread, all other functions must be called on the thread that draws.</p><span class="kdoc-tag"><h4 class="">Since</h4><p class="paragraph">openrndr 0.5.1</p></span></div>    </div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="PROPERTY">
+        <h2 class="tableheader">Properties</h2>
+        <div class="table"><a data-name="1580425183%2FProperties%2F186793078" anchor-label="device" id="1580425183%2FProperties%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="device.html"><span><span>device</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1580425183%2FProperties%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="device.html">device</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the <code class="lang-kotlin">VkDevice</code></p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-576342101%2FProperties%2F186793078" anchor-label="deviceExtensions" id="-576342101%2FProperties%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="device-extensions.html"><span>device</span><wbr><span><span>Extensions</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-576342101%2FProperties%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="device-extensions.html">deviceExtensions</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">the device extensions that were enabled</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1203189171%2FProperties%2F186793078" anchor-label="getInstanceProcAddr" id="1203189171%2FProperties%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="get-instance-proc-addr.html"><span>get</span><wbr><span>Instance</span><wbr><span>Proc</span><wbr><span><span>Addr</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1203189171%2FProperties%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="get-instance-proc-addr.html">getInstanceProcAddr</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the address of <code class="lang-kotlin">vkGetInstanceProcAddr</code> of the Vulkan library the device was made with</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-945844096%2FProperties%2F186793078" anchor-label="instance" id="-945844096%2FProperties%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="instance.html"><span><span>instance</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-945844096%2FProperties%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="instance.html">instance</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the <code class="lang-kotlin">VkInstance</code>, of Vulkan 1.3 or later</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-177581300%2FProperties%2F186793078" anchor-label="instanceExtensions" id="-177581300%2FProperties%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="instance-extensions.html"><span>instance</span><wbr><span><span>Extensions</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-177581300%2FProperties%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="instance-extensions.html">instanceExtensions</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-string/index.html">String</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">the instance extensions that were enabled</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1261771768%2FProperties%2F186793078" anchor-label="physicalDevice" id="-1261771768%2FProperties%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="physical-device.html"><span>physical</span><wbr><span><span>Device</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1261771768%2FProperties%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="physical-device.html">physicalDevice</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the <code class="lang-kotlin">VkPhysicalDevice</code></p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-234764494%2FProperties%2F186793078" anchor-label="queueFamilies" id="-234764494%2FProperties%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="queue-families.html"><span>queue</span><wbr><span><span>Families</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-234764494%2FProperties%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">val </span><a href="queue-families.html">queueFamilies</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-vulkan-queue-family/index.html">VulkanQueueFamily</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">the queue families that work can be submitted to, the family of the driver's own queue first</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="tableheader">Functions</h2>
+        <div class="table"><a data-name="43440839%2FFunctions%2F186793078" anchor-label="acquire" id="43440839%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="acquire.html"><span><span>acquire</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="43440839%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="acquire.html"><span class="token function">acquire</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">image<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">planes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-pair/index.html">Pair</a><span class="token operator">&lt;</span><a href="../-color-buffer/index.html">ColorBuffer</a><span class="token punctuation">, </span><a href="../-color-buffer/index.html">ColorBuffer</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter ">layout<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter ">semaphore<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">Makes the work that is drawn from now on wait until <a href="acquire.html">semaphore</a>, a timeline semaphore, reaches <a href="acquire.html">value</a>, and puts <a href="acquire.html">image</a>, whose planes are <a href="acquire.html">planes</a>, from <a href="acquire.html">layout</a> in the layout it is sampled in</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1417861107%2FFunctions%2F186793078" anchor-label="close" id="-1417861107%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="close.html"><span><span>close</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1417861107%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="close.html"><span class="token function">close</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Waits for the GPU, runs all pending actions and destroys the imported color buffers</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-742655683%2FFunctions%2F186793078" anchor-label="importPlanes" id="-742655683%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="import-planes.html"><span>import</span><wbr><span><span>Planes</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-742655683%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="import-planes.html"><span class="token function">importPlanes</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">image<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">format<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter ">width<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter ">height<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-pair/index.html">Pair</a><span class="token operator">&lt;</span><a href="../-color-buffer/index.html">ColorBuffer</a><span class="token punctuation">, </span><a href="../-color-buffer/index.html">ColorBuffer</a><span class="token operator">&gt;</span><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Returns color buffers that sample the luma and the chroma plane of <a href="import-planes.html">image</a>, an image of a 2-plane 4:2:0 <code class="lang-kotlin">VkFormat</code> of <a href="import-planes.html">width</a> x <a href="import-planes.html">height</a> pixels created with <code class="lang-kotlin">VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT</code> and sampled usage. The luma plane is imported with <a href="../-color-format/-r/index.html">ColorFormat.R</a>, the chroma plane, of half the width and height, with <a href="../-color-format/-r-g/index.html">ColorFormat.RG</a>, both with <a href="../-color-type/-u-i-n-t8/index.html">ColorType.UINT8</a> for 8 bit formats and <a href="../-color-type/-u-i-n-t16/index.html">ColorType.UINT16</a> for formats of more bits.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1481452736%2FFunctions%2F186793078" anchor-label="lockQueue" id="-1481452736%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="lock-queue.html"><span>lock</span><wbr><span><span>Queue</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1481452736%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="lock-queue.html"><span class="token function">lockQueue</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">family<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter ">index<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Locks queue <a href="lock-queue.html">index</a> of queue family <a href="lock-queue.html">family</a>, the driver does not submit to it until it is unlocked. Queues must be locked while work is submitted to them, the driver submits to some of them as well.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-573554126%2FFunctions%2F186793078" anchor-label="release" id="-573554126%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="release.html"><span><span>release</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-573554126%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="release.html"><span class="token function">release</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">colorBuffer<span class="token operator">: </span><a href="../-color-buffer/index.html">ColorBuffer</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Destroys <a href="release.html">colorBuffer</a>, a color buffer returned by <a href="import-planes.html">importPlanes</a>, once the GPU has finished the work drawn so far</p></div><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="release.html"><span class="token function">release</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">semaphore<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Signals <a href="release.html">semaphore</a>, a timeline semaphore, with <a href="release.html">value</a> once the work drawn so far has finished</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="96965962%2FFunctions%2F186793078" anchor-label="runWhenGpuFinished" id="96965962%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="run-when-gpu-finished.html"><span>run</span><wbr><span>When</span><wbr><span>Gpu</span><wbr><span><span>Finished</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="96965962%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="run-when-gpu-finished.html"><span class="token function">runWhenGpuFinished</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">action<span class="token operator">: </span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Runs <a href="run-when-gpu-finished.html">action</a> once the GPU has finished the work drawn so far, use it to give images back only after the GPU is done sampling them</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1038614151%2FFunctions%2F186793078" anchor-label="unlockQueue" id="1038614151%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="unlock-queue.html"><span>unlock</span><wbr><span><span>Queue</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1038614151%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="unlock-queue.html"><span class="token function">unlockQueue</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">family<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter ">index<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">unlocks a queue that was locked by <a href="lock-queue.html">lockQueue</a> on this thread</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="693099724%2FFunctions%2F186793078" anchor-label="update" id="693099724%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="update.html"><span><span>update</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="693099724%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="update.html"><span class="token function">update</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Runs the actions passed to <a href="run-when-gpu-finished.html">runWhenGpuFinished</a> whose work has finished</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2088323613%2FFunctions%2F186793078" anchor-label="writeEnabledFeatures" id="-2088323613%2FFunctions%2F186793078" data-filterable-set=":openrndr-draw/commonJvmMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="write-enabled-features.html"><span>write</span><wbr><span>Enabled</span><wbr><span><span>Features</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2088323613%2FFunctions%2F186793078"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":openrndr-draw/commonJvmMain" data-filterable-set=":openrndr-draw/commonJvmMain" data-active="" data-toggle=":openrndr-draw/commonJvmMain">commonJvm</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-draw/commonJvmMain"><div class="symbol monospace"><span class="token keyword">abstract </span><span class="token keyword">fun </span><a href="write-enabled-features.html"><span class="token function">writeEnabledFeatures</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">address<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Writes the core features that were enabled to <a href="write-enabled-features.html">address</a>, a <code class="lang-kotlin">VkPhysicalDeviceFeatures2</code> whose <code class="lang-kotlin">pNext</code> is set to null</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>© 2027 Copyright</div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

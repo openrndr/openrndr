@@ -1,0 +1,575 @@
+<!doctype html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>CommandRecorderVulkan</title>
+<link href="../../../../images/logo-icon.svg" rel="icon" type="image/svg"><script>var pathToRoot = "../../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../../scripts/sourceset_dependencies.js" async></script>
+<link href="../../../../styles/style.css" rel="Stylesheet">
+<link href="../../../../styles/main.css" rel="Stylesheet">
+<link href="../../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../../scripts/navigation-loader.js" async></script>
+<script type="text/javascript" src="../../../../scripts/platform-content-handler.js" async></script>
+<script type="text/javascript" src="../../../../scripts/main.js" defer></script>
+<script type="text/javascript" src="../../../../scripts/prism.js" async></script>
+<script type="text/javascript" src="../../../../ui-kit/ui-kit.min.js" defer></script>
+<link href="../../../../images/logo-icon.svg">
+<link href="../../../../styles/extra.css" rel="Stylesheet"></head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+<a class="library-name--link" href="../../../../index.html" tabindex="1">
+                    openrndr
+            </a>        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle" type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">0.5.1-dev.4+d71adbb
+        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true" data-filter=":openrndr-jvm:openrndr-vulkan/main">jvm</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox" data-role="dropdown-toggle" aria-controls="platform-tags-listbox" aria-haspopup="listbox" aria-expanded="false" aria-label="Toggle source sets"></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option jvm-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":openrndr-jvm:openrndr-vulkan/main" data-filter=":openrndr-jvm:openrndr-vulkan/main">
+                                <span class="checkbox--icon"></span>
+                                jvm
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button" type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config="{&quot;defaultSize&quot;: 280, &quot;minSize&quot;: 200, &quot;maxSize&quot;: 400}">
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list" data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                    openrndr
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="classlike" id="content" pageids="openrndr-vulkan::org.openrndr.internal.vulkan/CommandRecorderVulkan///PointingToDeclaration//-770127886">
+  <div class="breadcrumbs"><a href="../../index.html">openrndr-vulkan</a><span class="delimiter">/</span><a href="../index.html">org.openrndr.internal.vulkan</a><span class="delimiter">/</span><span class="current">CommandRecorderVulkan</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Command</span><wbr><span>Recorder</span><wbr><span><span>Vulkan</span></span></h1>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">CommandRecorderVulkan</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">device<span class="token operator">: </span><a href="../-vulkan-device/index.html">VulkanDevice</a></span></span><span class="token punctuation">)</span> : <a href="https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/lang/AutoCloseable.html">AutoCloseable</a><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/openrndr/openrndr/blob/master/openrndr-vulkan/src/main/kotlin/org/openrndr/internal/vulkan/CommandRecorderVulkan.kt#L45">source</a>)</span></span></div><p class="paragraph">Records the work of the driver in a command buffer and submits it. Up to <a href="../../../../openrndr-jvm/openrndr-vulkan/org.openrndr.internal.vulkan/index.html">SUBMISSIONS_IN_FLIGHT</a> submissions run on the GPU while the next is recorded, each has a slot with its own command buffer, uniform and index memory and descriptor pools, which are reused once the GPU has finished the submission that last used them. <a href="submit.html">submit</a> submits without waiting, <a href="flush.html">flush</a> also waits until the GPU has finished all submissions, for when the CPU needs their results.</p><p class="paragraph">A draw <a href="reserve.html">reserve</a>s the memory it needs first, so that its allocations don't submit halfway.</p><p class="paragraph">Resources remember the <a href="submission.html">submission</a> they were last used in: until it is <a href="finished.html">finished</a>, the GPU may still use them, and changing them from the CPU needs another copy or a <a href="flush.html">flush</a> first.</p><p class="paragraph">A recorder is used by one thread. Each thread that records has its own, with its own command pool: their submissions go to the same queue, in the order they are submitted. The numbers of submissions and <a href="sets-epoch.html">setsEpoch</a> are not shared between the recorders of a device, so that what one recorder left with a resource is not taken for its own by another.</p></div></div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="CONSTRUCTOR">
+        <h2 class="tableheader">Constructors</h2>
+        <div class="table"><a data-name="-1569307272%2FConstructors%2F-770127886" anchor-label="CommandRecorderVulkan" id="-1569307272%2FConstructors%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-togglable="CONSTRUCTOR" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-command-recorder-vulkan.html"><span>Command</span><wbr><span>Recorder</span><wbr><span><span>Vulkan</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1569307272%2FConstructors%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">constructor</span><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">device<span class="token operator">: </span><a href="../-vulkan-device/index.html">VulkanDevice</a></span></span><span class="token punctuation">)</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="TYPE">
+        <h2 class="tableheader">Types</h2>
+        <div class="table"><a data-name="52308992%2FClasslikes%2F-770127886" anchor-label="StreamRegion" id="52308992%2FClasslikes%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-stream-region/index.html"><span>Stream</span><wbr><span><span>Region</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="52308992%2FClasslikes%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">class </span><a href="-stream-region/index.html">StreamRegion</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter "><span class="token keyword">val </span>buffer<span class="token operator">: </span><a href="../-vulkan-buffer/index.html">VulkanBuffer</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>offset<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>size<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>submission<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">memory of a buffer for one submission, see <a href="stream.html">stream</a></p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="PROPERTY">
+        <h2 class="tableheader">Properties</h2>
+        <div class="table"><a data-name="-360757834%2FProperties%2F-770127886" anchor-label="beforeFlush" id="-360757834%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="before-flush.html"><span>before</span><wbr><span><span>Flush</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-360757834%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="before-flush.html">beforeFlush</a><span class="token operator">: </span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></div><div class="brief "><p class="paragraph">called before the commands are ended, to end the rendering the driver began</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1057670224%2FProperties%2F-770127886" anchor-label="commandBuffer" id="1057670224%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="command-buffer.html"><span>command</span><wbr><span><span>Buffer</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1057670224%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="command-buffer.html">commandBuffer</a><span class="token operator">: </span><span data-unresolved-link="org.lwjgl.vulkan/VkCommandBuffer///PointingToDeclaration/">VkCommandBuffer</span></div><div class="brief "><p class="paragraph">the command buffer that is being recorded, it is begun when needed</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="34718832%2FProperties%2F-770127886" anchor-label="completed" id="34718832%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="completed.html"><span><span>completed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="34718832%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><div class="block"><div class="block"><span class="token annotation builtin">@</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.jvm/-volatile/index.html"><span class="token annotation builtin">Volatile</span></a></div></div><span class="token keyword">var </span><a href="completed.html">completed</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the number of the last submission the GPU has finished, one less than that of the first before any</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1839125540%2FProperties%2F-770127886" anchor-label="id" id="1839125540%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="id.html"><span><span>id</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1839125540%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="id.html">id</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the number of the recorder among those of its device, the first is 0</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-790887542%2FProperties%2F-770127886" anchor-label="recording" id="-790887542%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="recording.html"><span><span>recording</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-790887542%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="recording.html">recording</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">is there work that has not been submitted?</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1853585571%2FProperties%2F-770127886" anchor-label="setsEpoch" id="1853585571%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="sets-epoch.html"><span>sets</span><wbr><span><span>Epoch</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1853585571%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="sets-epoch.html">setsEpoch</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Changes when descriptor sets made before can't be used again: with each submission, and when a submission goes on in another buffer of uniform memory, see <a href="reserve.html">reserve</a></p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1256131859%2FProperties%2F-770127886" anchor-label="submission" id="1256131859%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="submission.html"><span><span>submission</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1256131859%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="submission.html">submission</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the number of the submission that is being recorded, no other recorder of the device has a submission of it</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1937192400%2FProperties%2F-770127886" anchor-label="submitsForMemory" id="-1937192400%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="submits-for-memory.html"><span>submits</span><wbr><span>For</span><wbr><span><span>Memory</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1937192400%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="submits-for-memory.html">submitsForMemory</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the submissions made because the memory of a submission was full, see <a href="reserve.html">reserve</a></p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2065022151%2FProperties%2F-770127886" anchor-label="uniformBuffer" id="2065022151%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="uniform-buffer.html"><span>uniform</span><wbr><span><span>Buffer</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2065022151%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="uniform-buffer.html">uniformBuffer</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the buffer <a href="uniforms.html">uniforms</a> copies to</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-888509656%2FProperties%2F-770127886" anchor-label="uniformBytes" id="-888509656%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="uniform-bytes.html"><span>uniform</span><wbr><span><span>Bytes</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-888509656%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">var </span><a href="uniform-bytes.html">uniformBytes</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the bytes copied to uniform memory so far, see <a href="uniforms.html">uniforms</a></p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="tableheader">Functions</h2>
+        <div class="table"><a data-name="-116716381%2FFunctions%2F-770127886" anchor-label="afterCompletion" id="-116716381%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="after-completion.html"><span>after</span><wbr><span><span>Completion</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-116716381%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="after-completion.html"><span class="token function">afterCompletion</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">f<span class="token operator">: </span><span class="token punctuation">(</span><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Runs <a href="after-completion.html">f</a> once the GPU has finished the work submitted and recorded so far, to release what it uses. Submissions finish in the order they were submitted.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1191478646%2FFunctions%2F-770127886" anchor-label="cachedDescriptorSet" id="-1191478646%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="cached-descriptor-set.html"><span>cached</span><wbr><span>Descriptor</span><wbr><span><span>Set</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1191478646%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="cached-descriptor-set.html"><span class="token function">cachedDescriptorSet</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">key<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-any/index.html">Any</a><span class="token punctuation">, </span></span><span class="parameter ">layout<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">write<span class="token operator">: </span><span class="token punctuation">(</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">)</span><span class="token operator"> -&gt; </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-unit/index.html">Unit</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">The descriptor set of <a href="cached-descriptor-set.html">layout</a> that holds what <a href="cached-descriptor-set.html">key</a> stands for, made with <a href="cached-descriptor-set.html">write</a> the first time in this submission. Sets are made again for each submission: the uniform memory they refer to is the submission's.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="770631779%2FFunctions%2F-770127886" anchor-label="close" id="770631779%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="close.html"><span><span>close</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="770631779%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="close.html"><span class="token function">close</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">waits for the work of the recorder and frees what it holds, its submissions are <a href="finished.html">finished</a> after this</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1785729086%2FFunctions%2F-770127886" anchor-label="collectCompleted" id="1785729086%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="collect-completed.html"><span>collect</span><wbr><span><span>Completed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1785729086%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="collect-completed.html"><span class="token function">collectCompleted</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Completes the submissions the GPU has finished, without waiting: their <a href="after-completion.html">afterCompletion</a> functions run now instead of when their slots are used again</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-2055574543%2FFunctions%2F-770127886" anchor-label="descriptorSet" id="-2055574543%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="descriptor-set.html"><span>descriptor</span><wbr><span><span>Set</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2055574543%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="descriptor-set.html"><span class="token function">descriptorSet</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">layout<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">allocates a descriptor set of <a href="descriptor-set.html">layout</a> that is valid until the GPU has finished this submission</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2066099692%2FFunctions%2F-770127886" anchor-label="finished" id="2066099692%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="finished.html"><span><span>finished</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2066099692%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="finished.html"><span class="token function">finished</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">submission<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Has the GPU finished <a href="finished.html">submission</a>, of this recorder or of another of the device? A negative number is of no submission. Those of other recorders are finished once their thread has seen so, as it does when it flushes: a thread flushes before it hands what it worked on to another, see <a href="../-driver-vulkan/index.html">DriverVulkan</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-630779689%2FFunctions%2F-770127886" anchor-label="flush" id="-630779689%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="flush.html"><span><span>flush</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-630779689%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="flush.html"><span class="token function">flush</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">submits the recorded work and waits until the GPU has finished all submissions</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="644320183%2FFunctions%2F-770127886" anchor-label="indices" id="644320183%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="indices.html"><span><span>indices</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="644320183%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="indices.html"><span class="token function">indices</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">values<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int-array/index.html">IntArray</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-pair/index.html">Pair</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">Copies 32 bit <a href="indices.html">values</a> to the index memory of this submission.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1274071956%2FFunctions%2F-770127886" anchor-label="reserve" id="1274071956%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="reserve.html"><span><span>reserve</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1274071956%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="reserve.html"><span class="token function">reserve</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">uniformBytes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">indexBytes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Makes room for <a href="reserve.html">uniformBytes</a> of uniforms and <a href="reserve.html">indexBytes</a> of indices in the memory of this submission, so that allocating them after this doesn't submit. Uniforms that don't fit in what is left go to another buffer of uniform memory, without ending the rendering: only after <a href="../../../../openrndr-jvm/openrndr-vulkan/org.openrndr.internal.vulkan/index.html">MAX_UNIFORM_CHUNKS</a> of them, or when the indices don't fit, the submission is submitted. Indices that don't fit at all get memory of their own.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1994298801%2FFunctions%2F-770127886" anchor-label="retire" id="-1994298801%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="retire.html"><span><span>retire</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1994298801%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="retire.html"><span class="token function">retire</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">bytes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">force<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Asks to hold on to <a href="retire.html">bytes</a> of memory of a buffer that moves to fresh memory until the GPU has finished the submissions that use it.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1423510276%2FFunctions%2F-770127886" anchor-label="signal" id="-1423510276%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="signal.html"><span><span>signal</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1423510276%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="signal.html"><span class="token function">signal</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">semaphore<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">signals the timeline semaphore <a href="signal.html">semaphore</a> with <a href="signal.html">value</a> once the GPU has finished the work recorded so far</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-367569535%2FFunctions%2F-770127886" anchor-label="split" id="-367569535%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="split.html"><span><span>split</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-367569535%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="split.html"><span class="token function">split</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Submits the work recorded so far and goes on recording the same submission in another command buffer, which keeps the memory and descriptor sets of the submission. For timestamps that are only taken where the work of a submission ends: unlike <a href="submit.html">submit</a> it doesn't use up the slot of a submission, which the recording would wait for.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1738932870%2FFunctions%2F-770127886" anchor-label="stream" id="-1738932870%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="stream.html"><span><span>stream</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1738932870%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="stream.html"><span class="token function">stream</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">size<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="-stream-region/index.html">CommandRecorderVulkan.StreamRegion</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">Hands out <a href="stream.html">size</a> bytes of memory the CPU writes for buffers that are drawn in this submission, without allocating: it is taken from the stream memory of the submission's slot, which is reused once the GPU has finished the submission.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="137818853%2FFunctions%2F-770127886" anchor-label="submit" id="137818853%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="submit.html"><span><span>submit</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="137818853%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="submit.html"><span class="token function">submit</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">waitSemaphore<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator"> = </span>VK_NULL_HANDLE<span class="token punctuation">, </span></span><span class="parameter ">waitStage<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span><span class="token constant">0</span><span class="token punctuation">, </span></span><span class="parameter ">signalSemaphore<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token operator"> = </span>VK_NULL_HANDLE</span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Submits the recorded work without waiting for it. The submission waits for <a href="submit.html">waitSemaphore</a> in the stages of <a href="submit.html">waitStage</a> and signals <a href="submit.html">signalSemaphore</a> when it is done, when they are given, and the timeline semaphores asked for with <a href="wait-for.html">waitFor</a> and <a href="signal.html">signal</a>.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-776128492%2FFunctions%2F-770127886" anchor-label="uniforms" id="-776128492%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="uniforms.html"><span><span>uniforms</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-776128492%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="uniforms.html"><span class="token function">uniforms</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">values<span class="token operator">: </span><a href="https://docs.oracle.com/en/java/javase/11/docs/api/java.base/java/nio/ByteBuffer.html">ByteBuffer</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Copies <a href="uniforms.html">values</a> to the uniform memory of this submission.</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="302819524%2FFunctions%2F-770127886" anchor-label="uniformSize" id="302819524%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="uniform-size.html"><span>uniform</span><wbr><span><span>Size</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="302819524%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="uniform-size.html"><span class="token function">uniformSize</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">size<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">the bytes <a href="uniforms.html">uniforms</a> takes for a block of <a href="uniform-size.html">size</a> bytes, with the alignment of uniform buffer offsets</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="2127540209%2FFunctions%2F-770127886" anchor-label="waitFor" id="2127540209%2FFunctions%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="wait-for.html"><span>wait</span><wbr><span><span>For</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="2127540209%2FFunctions%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">fun </span><a href="wait-for.html"><span class="token function">waitFor</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">semaphore<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">value<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a><span class="token punctuation">, </span></span><span class="parameter ">stage<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>VK_PIPELINE_STAGE_ALL_COMMANDS_BIT</span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Makes the work recorded from now on wait in the stages of <a href="wait-for.html">stage</a> until the timeline semaphore <a href="wait-for.html">semaphore</a> has reached <a href="wait-for.html">value</a>: the next submission, which holds that work, waits for it</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>© 2027 Copyright</div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

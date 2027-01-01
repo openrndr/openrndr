@@ -1,0 +1,402 @@
+<!doctype html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>PipelineKey</title>
+<link href="../../../../images/logo-icon.svg" rel="icon" type="image/svg"><script>var pathToRoot = "../../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../../scripts/sourceset_dependencies.js" async></script>
+<link href="../../../../styles/style.css" rel="Stylesheet">
+<link href="../../../../styles/main.css" rel="Stylesheet">
+<link href="../../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../../scripts/navigation-loader.js" async></script>
+<script type="text/javascript" src="../../../../scripts/platform-content-handler.js" async></script>
+<script type="text/javascript" src="../../../../scripts/main.js" defer></script>
+<script type="text/javascript" src="../../../../scripts/prism.js" async></script>
+<script type="text/javascript" src="../../../../ui-kit/ui-kit.min.js" defer></script>
+<link href="../../../../images/logo-icon.svg">
+<link href="../../../../styles/extra.css" rel="Stylesheet"></head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+<a class="library-name--link" href="../../../../index.html" tabindex="1">
+                    openrndr
+            </a>        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle" type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">0.5.1-dev.4+d71adbb
+        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true" data-filter=":openrndr-jvm:openrndr-vulkan/main">jvm</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox" data-role="dropdown-toggle" aria-controls="platform-tags-listbox" aria-haspopup="listbox" aria-expanded="false" aria-label="Toggle source sets"></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option jvm-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":openrndr-jvm:openrndr-vulkan/main" data-filter=":openrndr-jvm:openrndr-vulkan/main">
+                                <span class="checkbox--icon"></span>
+                                jvm
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button" type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config="{&quot;defaultSize&quot;: 280, &quot;minSize&quot;: 200, &quot;maxSize&quot;: 400}">
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list" data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                    openrndr
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="classlike" id="content" pageids="openrndr-vulkan::org.openrndr.internal.vulkan/PipelineKey///PointingToDeclaration//-770127886">
+  <div class="breadcrumbs"><a href="../../index.html">openrndr-vulkan</a><span class="delimiter">/</span><a href="../index.html">org.openrndr.internal.vulkan</a><span class="delimiter">/</span><span class="current">PipelineKey</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Pipeline</span><wbr><span><span>Key</span></span></h1>
+    <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">data </span><span class="token keyword">class </span><a href="index.html">PipelineKey</a><span class="token punctuation">(</span><span class="parameters "><span class="parameter "><span class="token keyword">val </span>program<span class="token operator">: </span><a href="../-program-vulkan/index.html">ProgramVulkan</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>bindings<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-vertex-binding-key/index.html">VertexBindingKey</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>attributes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-vertex-attribute-key/index.html">VertexAttributeKey</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>topology<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>colorFormats<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>depthFormat<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>VK_FORMAT_UNDEFINED<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>hasStencil<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>blendModes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../../../openrndr-draw/org.openrndr.draw/-blend-mode/index.html">BlendMode</a><span class="token operator">&gt;</span><span class="token operator"> = </span>colorFormats.map { BlendMode.REPLACE }<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>colorWriteMask<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>VK_COLOR_COMPONENT_R_BIT or VK_COLOR_COMPONENT_G_BIT or VK_COLOR_COMPONENT_B_BIT or VK_COLOR_COMPONENT_A_BIT<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>depthTestPass<span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-depth-test-pass/index.html">DepthTestPass</a><span class="token operator"> = </span>DepthTestPass.ALWAYS<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>depthWrite<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span><span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>cullTestPass<span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-cull-test-pass/index.html">CullTestPass</a><span class="token operator"> = </span>CullTestPass.ALWAYS<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>frontStencil<span class="token operator">: </span><a href="../-stencil-key/index.html">StencilKey</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>backStencil<span class="token operator">: </span><a href="../-stencil-key/index.html">StencilKey</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>depthRange<span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-depth-range/index.html">DepthRange</a><span class="token operator"> = </span>DepthRange.MINUS_ONE_TO_ONE<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>samples<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>VK_SAMPLE_COUNT_1_BIT<span class="token punctuation">, </span></span><span class="parameter "><span class="token keyword">val </span>alphaToCoverage<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span></span></span><span class="token punctuation">)</span><span class="source-link-wrapper"><span class="source-link" data-element-type="source-link">(<a href="https://github.com/openrndr/openrndr/blob/master/openrndr-vulkan/src/main/kotlin/org/openrndr/internal/vulkan/PipelineCacheVulkan.kt#L42">source</a>)</span></span></div><p class="paragraph">Everything a graphics pipeline is made of. Equal keys share a pipeline, programs are compared by identity.</p></div></div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="CONSTRUCTOR">
+        <h2 class="tableheader">Constructors</h2>
+        <div class="table"><a data-name="1970595685%2FConstructors%2F-770127886" anchor-label="PipelineKey" id="1970595685%2FConstructors%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-togglable="CONSTRUCTOR" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-pipeline-key.html"><span>Pipeline</span><wbr><span><span>Key</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1970595685%2FConstructors%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">constructor</span><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">program<span class="token operator">: </span><a href="../-program-vulkan/index.html">ProgramVulkan</a><span class="token punctuation">, </span></span><span class="parameter ">bindings<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-vertex-binding-key/index.html">VertexBindingKey</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter ">attributes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-vertex-attribute-key/index.html">VertexAttributeKey</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter ">topology<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter ">colorFormats<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span><span class="token punctuation">, </span></span><span class="parameter ">depthFormat<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>VK_FORMAT_UNDEFINED<span class="token punctuation">, </span></span><span class="parameter ">hasStencil<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span><span class="token punctuation">, </span></span><span class="parameter ">blendModes<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../../../openrndr-draw/org.openrndr.draw/-blend-mode/index.html">BlendMode</a><span class="token operator">&gt;</span><span class="token operator"> = </span>colorFormats.map { BlendMode.REPLACE }<span class="token punctuation">, </span></span><span class="parameter ">colorWriteMask<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>VK_COLOR_COMPONENT_R_BIT or VK_COLOR_COMPONENT_G_BIT or VK_COLOR_COMPONENT_B_BIT or VK_COLOR_COMPONENT_A_BIT<span class="token punctuation">, </span></span><span class="parameter ">depthTestPass<span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-depth-test-pass/index.html">DepthTestPass</a><span class="token operator"> = </span>DepthTestPass.ALWAYS<span class="token punctuation">, </span></span><span class="parameter ">depthWrite<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span><span class="token punctuation">, </span></span><span class="parameter ">cullTestPass<span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-cull-test-pass/index.html">CullTestPass</a><span class="token operator"> = </span>CullTestPass.ALWAYS<span class="token punctuation">, </span></span><span class="parameter ">frontStencil<span class="token operator">: </span><a href="../-stencil-key/index.html">StencilKey</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">backStencil<span class="token operator">: </span><a href="../-stencil-key/index.html">StencilKey</a><span class="token operator">?</span><span class="token operator"> = </span>null<span class="token punctuation">, </span></span><span class="parameter ">depthRange<span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-depth-range/index.html">DepthRange</a><span class="token operator"> = </span>DepthRange.MINUS_ONE_TO_ONE<span class="token punctuation">, </span></span><span class="parameter ">samples<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator"> = </span>VK_SAMPLE_COUNT_1_BIT<span class="token punctuation">, </span></span><span class="parameter ">alphaToCoverage<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a><span class="token operator"> = </span><span class="token boolean">false</span></span></span><span class="token punctuation">)</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="PROPERTY">
+        <h2 class="tableheader">Properties</h2>
+        <div class="table"><a data-name="811065521%2FProperties%2F-770127886" anchor-label="alphaToCoverage" id="811065521%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="alpha-to-coverage.html"><span>alpha</span><wbr><span>To</span><wbr><span><span>Coverage</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="811065521%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="alpha-to-coverage.html">alphaToCoverage</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1976929839%2FProperties%2F-770127886" anchor-label="attributes" id="-1976929839%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="attributes.html"><span><span>attributes</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1976929839%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="attributes.html">attributes</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-vertex-attribute-key/index.html">VertexAttributeKey</a><span class="token operator">&gt;</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="7751773%2FProperties%2F-770127886" anchor-label="backStencil" id="7751773%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="back-stencil.html"><span>back</span><wbr><span><span>Stencil</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="7751773%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="back-stencil.html">backStencil</a><span class="token operator">: </span><a href="../-stencil-key/index.html">StencilKey</a><span class="token operator">?</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1502632762%2FProperties%2F-770127886" anchor-label="bindings" id="1502632762%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="bindings.html"><span><span>bindings</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1502632762%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="bindings.html">bindings</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../-vertex-binding-key/index.html">VertexBindingKey</a><span class="token operator">&gt;</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="200949449%2FProperties%2F-770127886" anchor-label="blendModes" id="200949449%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="blend-modes.html"><span>blend</span><wbr><span><span>Modes</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="200949449%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="blend-modes.html">blendModes</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="../../../../openrndr-draw/org.openrndr.draw/-blend-mode/index.html">BlendMode</a><span class="token operator">&gt;</span></div><div class="brief "><p class="paragraph">the blend mode of each color attachment</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-431578065%2FProperties%2F-770127886" anchor-label="colorFormats" id="-431578065%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="color-formats.html"><span>color</span><wbr><span><span>Formats</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-431578065%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="color-formats.html">colorFormats</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin.collections/-list/index.html">List</a><span class="token operator">&lt;</span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token operator">&gt;</span></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="636183424%2FProperties%2F-770127886" anchor-label="colorWriteMask" id="636183424%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="color-write-mask.html"><span>color</span><wbr><span>Write</span><wbr><span><span>Mask</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="636183424%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="color-write-mask.html">colorWriteMask</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">the color components written, a mask of <code class="lang-kotlin">VK_COLOR_COMPONENT_*_BIT</code></p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="345039571%2FProperties%2F-770127886" anchor-label="cullTestPass" id="345039571%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="cull-test-pass.html"><span>cull</span><wbr><span>Test</span><wbr><span><span>Pass</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="345039571%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="cull-test-pass.html">cullTestPass</a><span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-cull-test-pass/index.html">CullTestPass</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-837407176%2FProperties%2F-770127886" anchor-label="depthFormat" id="-837407176%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="depth-format.html"><span>depth</span><wbr><span><span>Format</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-837407176%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="depth-format.html">depthFormat</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph"><span data-unresolved-link="org.lwjgl.vulkan/VK10/VK_FORMAT_UNDEFINED/#/companion/PointingToDeclaration/">VK_FORMAT_UNDEFINED</span> without a depth buffer</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1665019826%2FProperties%2F-770127886" anchor-label="depthRange" id="-1665019826%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="depth-range.html"><span>depth</span><wbr><span><span>Range</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1665019826%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="depth-range.html">depthRange</a><span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-depth-range/index.html">DepthRange</a></div><div class="brief "><p class="paragraph">the range of clip space depth, OpenGL's -1 to 1 by default</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1482810220%2FProperties%2F-770127886" anchor-label="depthTestPass" id="1482810220%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="depth-test-pass.html"><span>depth</span><wbr><span>Test</span><wbr><span><span>Pass</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1482810220%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="depth-test-pass.html">depthTestPass</a><span class="token operator">: </span><a href="../../../../openrndr-draw/org.openrndr.draw/-depth-test-pass/index.html">DepthTestPass</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1820849172%2FProperties%2F-770127886" anchor-label="depthWrite" id="-1820849172%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="depth-write.html"><span>depth</span><wbr><span><span>Write</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1820849172%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="depth-write.html">depthWrite</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1121263765%2FProperties%2F-770127886" anchor-label="frontStencil" id="1121263765%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="front-stencil.html"><span>front</span><wbr><span><span>Stencil</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1121263765%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="front-stencil.html">frontStencil</a><span class="token operator">: </span><a href="../-stencil-key/index.html">StencilKey</a><span class="token operator">?</span></div><div class="brief "><p class="paragraph">the stencil of front and back faces, null when the stencil test is off</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1985316806%2FProperties%2F-770127886" anchor-label="hasStencil" id="1985316806%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="has-stencil.html"><span>has</span><wbr><span><span>Stencil</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1985316806%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="has-stencil.html">hasStencil</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1705717262%2FProperties%2F-770127886" anchor-label="program" id="1705717262%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="program.html"><span><span>program</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1705717262%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="program.html">program</a><span class="token operator">: </span><a href="../-program-vulkan/index.html">ProgramVulkan</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1488084009%2FProperties%2F-770127886" anchor-label="samples" id="1488084009%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="samples.html"><span><span>samples</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1488084009%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="samples.html">samples</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div><div class="brief "><p class="paragraph">the <code class="lang-kotlin">VK_SAMPLE_COUNT_*_BIT</code> of the attachments</p></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="217229945%2FProperties%2F-770127886" anchor-label="topology" id="217229945%2FProperties%2F-770127886" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main"></a>
+          <div class="table-row table-row_content" data-filterable-current=":openrndr-jvm:openrndr-vulkan/main" data-filterable-set=":openrndr-jvm:openrndr-vulkan/main">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="topology.html"><span><span>topology</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="217229945%2FProperties%2F-770127886"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted " data-platform-hinted="data-platform-hinted"><div class="content sourceset-dependent-content" data-active="" data-togglable=":openrndr-jvm:openrndr-vulkan/main"><div class="symbol monospace"><span class="token keyword">val </span><a href="topology.html">topology</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div></div></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>© 2027 Copyright</div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
