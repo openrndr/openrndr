@@ -161,7 +161,11 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
                 val toDo = toContinueAfter.filter { it.first <= time }
                 toContinueAfter.removeAll { it.first <= time }
                 for ((_, continuation) in toDo) {
-                    if (stopped) break
+                    // a task before this one stopped the dispatcher: this one is cancelled, so that it ends
+                    if (stopped) {
+                        continuation.cancel()
+                        continue
+                    }
                     with(continuation) {
                         if (logger.isTraceEnabled()) logger.trace { "resuming $continuation" }
                         @Suppress("EXPERIMENTAL_API_USAGE")
