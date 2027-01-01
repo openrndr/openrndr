@@ -4,10 +4,12 @@ import org.openrndr.internal.Driver
 import org.openrndr.internal.gl3.DriverTypeGL
 import org.openrndr.internal.gl3.glType
 import org.openrndr.math.Vector3
+import org.openrndr.shape.Rectangle
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -202,5 +204,23 @@ out vec4 o_color;
 void main() { o_color = textureLod(p_t0, vec3(0.0, 0.0, 1.0), 1.0); }
 """, cube)
         assertColor(ColorRGBa(4 / 8.0, 1.5 / 4.0, 0.0, 1.0), result(0, 0), "level 1 of +Z")
+    }
+
+    @Test
+    fun `the drawer draws layers of array textures`() {
+        val texture = arrayTexture(4, 4, 3, type = ColorType.UINT8)
+        texture.fill(ColorRGBa.RED, 1, 0)
+        texture.fill(ColorRGBa.BLUE, 2, 0)
+        val target = renderTarget(16, 8, 1.0) { colorBuffer(type = ColorType.UINT8) }
+        Drawer(Driver.instance).isolatedWithTarget(target) {
+            ortho(target)
+            clear(ColorRGBa.GREEN)
+            image(texture, 1, 0.0, 0.0, 8.0, 8.0)
+            image(texture, listOf(2), listOf(Rectangle(0.0, 0.0, 4.0, 4.0) to Rectangle(8.0, 0.0, 4.0, 8.0)))
+        }
+        val data = ByteBuffer.allocateDirect(16 * 8 * 4)
+        target.colorBuffer(0).read(data, ColorFormat.RGBa, ColorType.UINT8)
+        fun pixel(x: Int) = List(3) { data.get((4 * 16 + x) * 4 + it).toInt() and 0xff }
+        assertEquals(listOf(listOf(255, 0, 0), listOf(0, 0, 255), listOf(0, 255, 0)), listOf(pixel(4), pixel(10), pixel(14)))
     }
 }

@@ -226,6 +226,7 @@ class ImageDrawer {
         write(iw)
         instanceAttributes.shadow.uploadElements(0, instances)
 
+        shader.textureBindings[0] = arrayTexture
         shader.begin()
         drawContext.applyToShader(shader)
         shader.uniform("u_flipV", if (arrayTexture.flipV) 1 else 0)
