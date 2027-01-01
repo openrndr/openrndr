@@ -121,7 +121,7 @@ class CanvasWebGPU internal constructor(
  * @param canvasSamples the number of samples of a pixel of the first canvas, 1 or 4
  */
 class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, canvasSamples: Int = 1) : Driver,
-    IndexBufferWriter, ShareGroups, ComputePipelineExecutor {
+    IndexBufferWriter, ShareGroups, ComputePipelineExecutor, DrawPipelineExecutor {
     private val canvases = mutableListOf(CanvasWebGPU(surface, canvasSamples))
 
     /** the canvas that is drawn on when no render target is bound */
@@ -590,6 +590,14 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
                 }
             )
         ).also { pass = it }
+    }
+
+    private val drawPipelines by lazy { DrawPipelineWebGPU(this) }
+
+    /** Executes [pipeline] with what is kept of its draws between executions, see [DrawPipelineWebGPU]. */
+    override fun executeDrawPipeline(pipeline: DrawPipeline, drawer: Drawer?) {
+        if (muted) return
+        drawPipelines.execute(pipeline, drawer)
     }
 
     /**

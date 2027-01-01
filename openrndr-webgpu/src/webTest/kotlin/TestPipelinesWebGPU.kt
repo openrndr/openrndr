@@ -714,10 +714,14 @@ class TestPipelinesWebGPU {
             pipeline.execute()
             driver.submit()
             var writes = calls("writes")
+            val styleVersion = style.valuesVersion
             pipeline.execute()
             driver.submit()
             writes = calls("writes") - writes
             assertTrue(writes <= 4, "$writes writes to buffers for 300 draws")
+            // the driver executes the pipeline itself: the values of the blocks are written to the uniforms, and not
+            // put on the style and taken off again for every draw
+            assertEquals(0L, style.valuesVersion - styleVersion, "changes of the values of the style for 300 draws")
 
             val buffer = ints(16)
             buffer.write(IntArray(16))
