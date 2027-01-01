@@ -20,6 +20,7 @@ import org.openrndr.shape.Circle
 import org.openrndr.shape.contour
 import org.openrndr.webgpu.ApplicationWebGPU
 import org.openrndr.webgpu.DriverWebGPU
+import org.openrndr.webgpu.ShaderTranslatorGlslangNaga
 import web.dom.ElementId
 import web.dom.document
 import web.html.HTMLCanvasElement
@@ -51,6 +52,9 @@ private fun countGpuObjects(): Unit = js(
         }
     }"""
 )
+
+@OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+private fun identical(a: JsAny, b: JsAny): Boolean = js("a === b")
 
 @OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
 private fun gpuCount(name: String): Int = js("window.openrndrCounts[name]")
@@ -140,6 +144,18 @@ class TestLeaksWebGPU {
             assertEquals(counted.associateWith { 0 }, made, "made in 1000 frames")
             assertEquals(emptyList(), driver.surface.errors.take())
         }
+    }
+
+    @Test
+    fun loadsTheShaderTranslatorsOncePerPage() = runTest {
+        // every application that starts after another one was closed gets a driver of its own: they translate with
+        // the same modules, which have memory that is never given back
+        var first: ShaderTranslatorGlslangNaga? = null
+        withApplication { _, driver -> first = driver.translator as ShaderTranslatorGlslangNaga }
+        withApplication { _, driver ->
+            assertTrue(identical(first!!.modules, (driver.translator as ShaderTranslatorGlslangNaga).modules))
+        }
+        assertTrue(identical(first!!.modules, ShaderTranslatorGlslangNaga.load().modules))
     }
 
     @Test

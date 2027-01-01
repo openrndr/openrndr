@@ -123,15 +123,30 @@ class ShaderTranslatorGlslangNaga private constructor(private val translators: T
         }
     }
 
+    /** the modules of the translators, which all translators of a page share */
+    internal val modules: JsAny get() = translators
+
     /** The translators that are being fetched, see [begin]. */
     class Pending internal constructor(private val promise: Promise<Translators>) {
-        suspend fun await(): ShaderTranslatorGlslangNaga = ShaderTranslatorGlslangNaga(promise.await())
+        suspend fun await(): ShaderTranslatorGlslangNaga = try {
+            ShaderTranslatorGlslangNaga(promise.await())
+        } catch (e: Throwable) {
+            // they are fetched again the next time
+            if (loading === promise) loading = null
+            throw e
+        }
     }
 
     companion object {
+        /**
+         * the modules of the translators of the page, or the promise of them: they are made once, every driver of
+         * the page translates with the same ones. A module of glslang has memory of its own that is not given back.
+         */
+        private var loading: Promise<Translators>? = null
+
         suspend fun load(): ShaderTranslatorGlslangNaga = begin().await()
 
         /** Starts to fetch the translators, to wait for them later: while the device of WebGPU is requested. */
-        fun begin(): Pending = Pending(importTranslators())
+        fun begin(): Pending = Pending(loading ?: importTranslators().also { loading = it })
     }
 }

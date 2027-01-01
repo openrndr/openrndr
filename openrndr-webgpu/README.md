@@ -14,7 +14,8 @@ is drawn with WebGL: the module brings `openrndr-webgl` with it.
 The shaders of openrndr are written in GLSL, WebGPU takes WGSL. They are translated in the browser, by
 [glslang](https://github.com/KhronosGroup/glslang) (through the `glslang-wasm` package) and
 [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) (through `naga-wasm`), both as WebAssembly, about 4 MB together
-and 1.4 MB compressed. They are fetched when the application starts.
+and 1.4 MB compressed. They are fetched when the first application of a page starts, and are shared by all
+applications of the page.
 
 Applications built with webpack need the configuration in
 [webpack.config.d/glslang.js](webpack.config.d/glslang.js): copy it to the `webpack.config.d` of the application. It
