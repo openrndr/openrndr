@@ -76,17 +76,7 @@ class ShaderStorageBufferWebGPU internal constructor(
     /** Gives [read] the bytes from [byteOffset] of the buffer, once they are there. */
     private suspend fun readSuspend(byteOffset: Int, byteCount: Int, read: (ArrayBuffer) -> Unit) {
         require(byteOffset + byteCount <= size) { "$byteCount bytes are not in the buffer at $byteOffset" }
-        driver.submit()
-        val staging = driver.device.createBuffer(
-            BufferDescriptor(byteCount.toULong(), GPUBufferUsage.CopyDst or GPUBufferUsage.MapRead)
-        )
-        val encoder = driver.device.createCommandEncoder()
-        encoder.copyBufferToBuffer(buffer, byteOffset.toULong(), staging, 0uL, byteCount.toULong())
-        driver.device.queue.submit(listOf(encoder.finish()))
-        staging.mapAsync(GPUMapMode.Read).getOrThrow()
-        read(staging.getMappedRange())
-        staging.unmap()
-        staging.close()
+        readBufferSuspend(driver, buffer, byteOffset, byteCount, read)
     }
 
     /** Reads floats from the buffer, from [byteOffset], and suspends until they are there. */
@@ -269,4 +259,24 @@ class ShaderStorageBufferShadowWebGPU(override val shaderStorageBuffer: ShaderSt
             for (i in offset until offset + size) floats(a[i])
         }
     }
+}
+
+/**
+ * Gives [read] [byteCount] bytes of [buffer] from [byteOffset], once they are there: what is recorded is submitted, the
+ * bytes are copied to a buffer that can be read, and the browser gives its contents through a promise.
+ */
+internal suspend fun readBufferSuspend(
+    driver: DriverWebGPU, buffer: GPUBuffer, byteOffset: Int, byteCount: Int, read: (ArrayBuffer) -> Unit
+) {
+    driver.submit()
+    val staging = driver.device.createBuffer(
+        BufferDescriptor(byteCount.toULong(), GPUBufferUsage.CopyDst or GPUBufferUsage.MapRead)
+    )
+    val encoder = driver.device.createCommandEncoder()
+    encoder.copyBufferToBuffer(buffer, byteOffset.toULong(), staging, 0uL, byteCount.toULong())
+    driver.device.queue.submit(listOf(encoder.finish()))
+    staging.mapAsync(GPUMapMode.Read).getOrThrow()
+    read(staging.getMappedRange())
+    staging.unmap()
+    staging.close()
 }

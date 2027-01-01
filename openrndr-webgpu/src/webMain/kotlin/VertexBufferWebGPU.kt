@@ -174,8 +174,12 @@ class VertexBufferWebGPU(
      * until they are there: the browser gives the contents of a buffer through a promise, which is why `download` and
      * `reader` do not work.
      */
-    suspend fun readSuspend(target: FloatArray, byteOffset: Int = 0) =
-        (shaderStorageBufferView() as ShaderStorageBufferWebGPU).readSuspend(target, byteOffset)
+    suspend fun readSuspend(target: FloatArray, byteOffset: Int = 0) {
+        require(byteOffset % 4 == 0 && byteOffset + target.size * 4 <= vertexFormat.size * vertexCount) {
+            "${target.size} floats are not in the vertex buffer at $byteOffset"
+        }
+        readBufferSuspend(driver, buffer, byteOffset, target.size * 4) { it.toFloatArray().copyInto(target) }
+    }
 
     /** is a part of the vertices only in the vertex stream of the driver yet? */
     internal val hasPending: Boolean get() = pendingData != null

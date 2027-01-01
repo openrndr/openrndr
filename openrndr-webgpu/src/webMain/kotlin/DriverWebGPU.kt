@@ -1105,6 +1105,9 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
 
         drawCount += if (commands != null) commandCount else 1
         val pass = pass()
+        // again, when what was recorded was submitted since: the buffers the shader reads are read by this draw, which
+        // is recorded now, and what is written to them before it is submitted goes to the streams
+        shader.flushStorageBuffers()
         pass.setPipeline(pipeline)
         if (stencil) pass.setStencilReference(stencilReference.toUInt())
         shader.bind(pass)

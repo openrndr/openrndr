@@ -675,6 +675,13 @@ class TestDrawerWebGPU {
             val floats = FloatArray(16)
             vertices.readSuspend(floats)
             assertEquals(listOf(1.0f, 0.5f, 12.0f, 0.5f), listOf(floats[0], floats[1], floats[8], floats[9]))
+            // a vertex buffer of a format that shaders can not read, of 3 floats a vertex, with the second vertex only
+            // in the stream of the driver when it is read
+            val plain = vertexBuffer(vertexFormat { position(3) }, 2) as VertexBufferWebGPU
+            plain.put { write(Vector3(1.0, 2.0, 3.0)); write(Vector3(4.0, 5.0, 6.0)) }
+            val second = FloatArray(3)
+            plain.readSuspend(second, 12)
+            assertEquals(listOf(4.0f, 5.0f, 6.0f), second.toList())
             val ints = IntArray(3)
             indices.readSuspend(ints)
             assertEquals(listOf(5, 6, 10), ints.toList())
