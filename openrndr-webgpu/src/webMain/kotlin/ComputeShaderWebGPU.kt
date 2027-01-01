@@ -2,6 +2,7 @@
 
 package org.openrndr.webgpu
 
+import org.graphiks.webgpu.GPUComputePassEncoder
 import org.graphiks.webgpu.GPUShaderStage
 import org.graphiks.webgpu.descriptors.ComputePipelineDescriptor
 import org.graphiks.webgpu.descriptors.ProgrammableStage
@@ -36,12 +37,17 @@ class ComputeShaderWebGPU private constructor(
     override fun execute(width: Int, height: Int, depth: Int, barrier: Set<MemoryBarrier>) {
         if (driver.muted) return
         flushStorageBuffers()
-        val (bindGroup, offsets) = bindGroup()
         val pass = driver.computePass()
+        record(pass, width, height, depth)
+        pass.end()
+    }
+
+    /** Records a dispatch in [pass], with the uniforms, buffers and images as they are now. */
+    internal fun record(pass: GPUComputePassEncoder, width: Int, height: Int, depth: Int) {
+        val (bindGroup, offsets) = bindGroup()
         pass.setPipeline(pipeline)
         pass.setBindGroup(0u, bindGroup, offsets)
         pass.dispatchWorkgroups(width.toUInt(), height.toUInt(), depth.toUInt())
-        pass.end()
     }
 
     private var destroyed = false

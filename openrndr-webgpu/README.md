@@ -84,8 +84,9 @@ session storage of the page, so a page that is loaded again starts faster.
   shader then counts from that first instance. `read` gives the commands that were written, not what a compute
   shader made of them.
 - Where a program leaves the canvas partly transparent the page shows through it, as with the canvas of WebGL.
-- Draw pipelines and compute pipelines work, with their draws and dispatches done one by one: the driver has no
-  faster way of its own to execute them, as the Vulkan driver has.
+- Draw pipelines work, with their draws done one by one as the drawer does them: the driver has no way of its own to
+  execute them, as the OpenGL and Vulkan drivers have. A compute pipeline is recorded in one compute pass.
+- The uniforms of all draws that are recorded are written to the GPU in one call when they are submitted.
 - A program is not drawn while its canvas is scrolled out of view, as with the WebGL application; set `drawOutOfView`
   in the configuration to draw it anyway.
 - WebGPU does not fail the call that asks for something invalid, it reports the error a moment later. The driver logs

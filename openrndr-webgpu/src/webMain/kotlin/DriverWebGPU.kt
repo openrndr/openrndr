@@ -121,7 +121,7 @@ class CanvasWebGPU internal constructor(
  * @param canvasSamples the number of samples of a pixel of the first canvas, 1 or 4
  */
 class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, canvasSamples: Int = 1) : Driver,
-    IndexBufferWriter, ShareGroups {
+    IndexBufferWriter, ShareGroups, ComputePipelineExecutor {
     private val canvases = mutableListOf(CanvasWebGPU(surface, canvasSamples))
 
     /** the canvas that is drawn on when no render target is bound */
@@ -592,6 +592,36 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         ).also { pass = it }
     }
 
+    /**
+     * Executes [pipeline] in one compute pass: a dispatch sees what the dispatches before it wrote, in a pass as well
+     * as between passes, so the stages need no pass of their own.
+     */
+    override fun executeComputePipeline(pipeline: ComputePipeline, times: Int) {
+        if (muted) return
+        var pass: GPUComputePassEncoder? = null
+        try {
+            repeat(times) {
+                for (stage in pipeline.stages) {
+                    for (dispatch in stage.dispatches) {
+                        // the parameters of a dispatch are read now, and are on the shader until it is recorded
+                        val shader = dispatch.shader() as? ComputeShaderWebGPU
+                            ?: error("only compute shaders of the WebGPU driver can be dispatched")
+                        if (shader.storageBuffersNeedSubmit()) {
+                            // what is recorded is submitted before the shader reads a buffer: not with a pass open
+                            pass?.end()
+                            pass = null
+                        }
+                        shader.flushStorageBuffers()
+                        val open = pass ?: computePass().also { pass = it }
+                        shader.record(open, dispatch.width, dispatch.height, dispatch.depth)
+                    }
+                }
+            }
+        } finally {
+            pass?.end()
+        }
+    }
+
     /** A compute pass that is recorded after the draws so far. The caller ends it. */
     internal fun computePass(): GPUComputePassEncoder {
         endPass()
@@ -662,6 +692,8 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
             }
         }
         encoder?.let {
+            // the uniforms of all that is recorded, in one write for every buffer of the stream
+            uniformStream.upload()
             device.queue.submit(listOf(it.finish()))
             submitCount++
         }

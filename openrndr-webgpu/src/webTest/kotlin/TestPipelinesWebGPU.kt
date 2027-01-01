@@ -27,6 +27,23 @@ import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
+/** Counts the writes to buffers and the compute passes from now on, in `window.openrndrCalls`. Installed once. */
+@OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+private fun countCalls(): Unit = js(
+    """{
+        if (!window.openrndrCalls) {
+            var calls = window.openrndrCalls = { writes: 0, computePasses: 0 };
+            var write = GPUQueue.prototype.writeBuffer;
+            GPUQueue.prototype.writeBuffer = function () { calls.writes++; return write.apply(this, arguments); };
+            var begin = GPUCommandEncoder.prototype.beginComputePass;
+            GPUCommandEncoder.prototype.beginComputePass = function () { calls.computePasses++; return begin.apply(this, arguments); };
+        }
+    }"""
+)
+
+@OptIn(kotlin.js.ExperimentalWasmJsInterop::class)
+private fun calls(name: String): Int = js("window.openrndrCalls[name]")
+
 /**
  * Draw pipelines and compute pipelines on the WebGPU driver, which has no way of its own to execute them: their draws
  * and dispatches are done one by one, as the drawer and compute styles do them. The cases follow those of
@@ -672,6 +689,56 @@ class TestPipelinesWebGPU {
         assertContentEquals(IntArray(4) { 11 }, read(buffer, 4))
         affine.parameter("scale", 1.0)
         assertFailsWith<IllegalArgumentException> { pipeline.execute() }
+    }
+
+    @Test
+    fun writesTheUniformsOfManyDrawsAtOnceAndRecordsAComputePipelineInOnePass() = runTest {
+        withApplication { driver ->
+            countCalls()
+            val target = target()
+            val style = style()
+            // 300 draws, each with a model and a color of its own
+            val pipeline = drawPipeline {
+                pass(target) {
+                    clear(color = ColorRGBa.BLACK)
+                    each { projection = pixels }
+                    for (i in 0 until 300) {
+                        draw(quad, DrawPrimitive.TRIANGLES, style = style) {
+                            model = at(i % 4)
+                            parameter("color", Vector4((i % 5) / 4.0, 0.0, 0.0, 1.0))
+                        }
+                    }
+                }
+            }
+            // the first execution makes the shader and the pipeline
+            pipeline.execute()
+            driver.submit()
+            var writes = calls("writes")
+            pipeline.execute()
+            driver.submit()
+            writes = calls("writes") - writes
+            assertTrue(writes <= 4, "$writes writes to buffers for 300 draws")
+
+            val buffer = ints(16)
+            buffer.write(IntArray(16))
+            val add = computeStyle {
+                computeTransform = "uint i = gl_GlobalInvocationID.x; b_values.values[i] = b_values.values[i] + 1;"
+                buffer("values", buffer)
+            }
+            val compute = computePipeline {
+                stage { dispatch(add, 16) }
+                stage { dispatch(add, 16) }
+            }
+            compute.execute()
+            driver.submit()
+            var passes = calls("computePasses")
+            compute.execute(50)
+            driver.submit()
+            passes = calls("computePasses") - passes
+            assertEquals(1, passes, "compute passes for 100 dispatches")
+            assertContentEquals(IntArray(16) { 102 }, read(buffer, 16))
+            assertEquals(emptyList(), driver.surface.errors.take())
+        }
     }
 
     // -- the cases of TestShadeStylePipelineGL3, but for the one with a buffer texture, which WebGPU has not

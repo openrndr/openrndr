@@ -7,6 +7,7 @@ import js.numbers.JsNumbers.toJsFloat
 import js.numbers.JsNumbers.toJsInt
 import js.typedarrays.Float32Array
 import js.typedarrays.Int32Array
+import js.typedarrays.Uint8Array
 import org.graphiks.webgpu.ArrayBuffer
 import org.graphiks.webgpu.GPUBindGroup
 import org.graphiks.webgpu.GPUBufferBindingType
@@ -58,6 +59,9 @@ abstract class BindingsWebGPU internal constructor(
         val floats = Float32Array<js.buffer.ArrayBuffer>(bytes)
         val ints = Int32Array<js.buffer.ArrayBuffer>(bytes)
         val data = ArrayBuffer.wrap(bytes)
+
+        /** the bytes of the block, as the uniform stream of the driver takes them */
+        val staged = Uint8Array<js.buffer.ArrayBuffer>(bytes)
         // the members of the uniforms that are structs have slots of their own
         val slots = layout.leaves.map { Slot(this, it.offset / 4, it.stride / 4, it.uniform) }
 
@@ -207,8 +211,11 @@ abstract class BindingsWebGPU internal constructor(
      * only in the vertex stream of the driver yet: the shader reads and writes the buffer itself. Called before a draw
      * or a dispatch is recorded.
      */
+    /** does [flushStorageBuffers] submit what is recorded? */
+    internal fun storageBuffersNeedSubmit(): Boolean = storageBuffers.values.any { it.owner?.hasPending == true }
+
     internal fun flushStorageBuffers() {
-        if (storageBuffers.values.any { it.owner?.hasPending == true }) driver.submit()
+        if (storageBuffersNeedSubmit()) driver.submit()
         // what is recorded now reads the vertex buffers of the views: vertices that are written before it is submitted
         // go to the stream of the driver, as for the draws that draw the buffer
         for (buffer in storageBuffers.values) buffer.owner?.let { it.usedEpoch = driver.epoch }
@@ -277,7 +284,8 @@ abstract class BindingsWebGPU internal constructor(
         val (chunk, start) = driver.uniformStream.allocate(maxOf(256, sizes.sum()), 256)
         var offset = start
         val offsets = blocks.mapIndexed { index, block ->
-            device.queue.writeBuffer(chunk.buffer, offset.toULong(), block.data)
+            // written with those of the other draws, when what is recorded is submitted
+            driver.uniformStream.stage(chunk, offset, block.staged)
             offset.toUInt().also { offset += sizes[index] }
         }
         val buffers = storageBlocks.map { (block, _) ->
