@@ -23,6 +23,7 @@ import org.openrndr.draw.vertexBuffer
 import org.openrndr.draw.ColorType
 import org.openrndr.draw.DrawPrimitive
 import org.openrndr.draw.drawPipeline
+import org.openrndr.draw.shadeStyle
 import org.openrndr.draw.DrawPipeline
 import org.openrndr.internal.Driver
 import org.openrndr.internal.shareGroupID
@@ -218,7 +219,8 @@ class TestApplicationsWebGPU {
             val program = ProgramImplementation()
             var pipeline: DrawPipeline? = null
             program.extend {
-                // the same pipeline in both programs: draws without a style, which get the same shader
+                // the same pipeline in both programs: their styles are equal, so the draws get the same shader. It
+                // has an array, which is in a buffer of the shader that ends with the shader
                 val made = pipeline ?: run {
                     val target = renderTarget(4, 4, 1.0) { colorBuffer(type = ColorType.UINT8) }
                     results[index] = target
@@ -227,7 +229,13 @@ class TestApplicationsWebGPU {
                     drawPipeline {
                         pass(target) {
                             clear(color = ColorRGBa.BLACK)
-                            state { fill = ColorRGBa.WHITE }
+                            state {
+                                fill = ColorRGBa.WHITE
+                                shadeStyle = shadeStyle {
+                                    fragmentTransform = "x_fill.rgb = vec3(p_levels[1]);"
+                                    parameter("levels", doubleArrayOf(0.0, 1.0))
+                                }
+                            }
                             draw(triangle, DrawPrimitive.TRIANGLES)
                         }
                     }.also { pipeline = it }
@@ -239,8 +247,13 @@ class TestApplicationsWebGPU {
         try {
             applications.forEach { it.setup() }
             val driver = applications[0].driver!!
+            val shadersBefore = applications.map { it.session!!.statistics.shaders }
             applications.forEach { it.loop() }
             repeat(3) { nextFrame() }
+            // the shader of the pipeline of a program is of that program: it does not end with another program
+            for (index in applications.indices) {
+                assertEquals(shadersBefore[index] + 1, applications[index].session!!.statistics.shaders)
+            }
             // the first program, which executed its pipeline first, is closed: the second goes on
             applications[0].close()
             driver.device.pushErrorScope(GPUErrorFilter.Validation)

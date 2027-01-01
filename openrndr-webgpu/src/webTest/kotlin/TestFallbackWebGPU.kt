@@ -14,7 +14,9 @@ import web.dom.document
 import web.html.HTMLCanvasElement
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import org.openrndr.launch
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -80,6 +82,30 @@ class TestFallbackWebGPU {
             // the program draws
             program.drawer.clear(ColorRGBa.PINK)
             program.drawer.circle(100.0, 50.0, 20.0)
+        } finally {
+            restoreAdapter(original)
+            Session.root.end()
+            closeDriver()
+        }
+    }
+
+    @Test
+    fun leavesTheCoroutinesOfAProgramThatIsDrawnWithWebGLWhenItIsClosed() = runTest {
+        val configuration = Configuration()
+        canvas(configuration)
+        val program = ProgramImplementation()
+        val application = ApplicationBaseWebGPU().build(program, configuration) as ApplicationWebGPU
+        val original = withoutAdapter()
+        try {
+            application.setup()
+            assertNotNull(application.fallback)
+            var ran = false
+            program.launch { ran = true }
+            // the application of WebGL is the one of the program, and is not closed by this
+            application.close()
+            assertFalse(program.dispatcher.stopped)
+            program.dispatcher.execute()
+            assertTrue(ran)
         } finally {
             restoreAdapter(original)
             Session.root.end()
