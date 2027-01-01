@@ -23,6 +23,9 @@ private fun currentTimeMillis(): Long {
 @OptIn(InternalCoroutinesApi::class)
 class Dispatcher : MainCoroutineDispatcher(), Delay {
     private val toRun = mutableListOf<Runnable>()
+
+    /** the jobs of the tasks of [toRun], in the same order: a task of a stopped dispatcher runs with its job cancelled */
+    private val toRunJobs = mutableListOf<Job?>()
     private val toRunAfter = mutableListOf<Pair<Long, Runnable>>()
     private val toContinueAfter = mutableListOf<Pair<Long, CancellableContinuation<Unit>>>()
 
@@ -54,15 +57,27 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
         private set
 
     /**
-     * Stops the dispatcher: what is queued is dropped, also the tasks of the [execute] that is going on that did not
-     * run yet, and nothing that is dispatched afterwards runs. The coroutines that were waiting for it do not go on.
-     * For a program that is gone, as one of which the application is closed while other programs go on.
+     * Stops the dispatcher: the coroutines that it runs are cancelled, the ones that are queued and the ones that
+     * are dispatched to it afterwards. They run once more, to end: their `finally` blocks run, and who waits for them
+     * goes on. For a program that is gone, as one of which the application is closed while other programs go on.
      */
     fun stop() {
         stopped = true
-        synchronized(toRunLock) { toRun.clear() }
+        val tasks = ArrayList<Runnable>()
+        val jobs = ArrayList<Job?>()
+        synchronized(toRunLock) {
+            tasks.addAll(toRun)
+            jobs.addAll(toRunJobs)
+            toRun.clear()
+            toRunJobs.clear()
+        }
+        for (i in tasks.indices) {
+            jobs[i]?.cancel()
+            tasks[i].run()
+        }
         synchronized(toRunAfterLock) { toRunAfter.clear() }
-        synchronized(toContinueAfterLock) { toContinueAfter.clear() }
+        val waiting = synchronized(toContinueAfterLock) { ArrayList(toContinueAfter).also { toContinueAfter.clear() } }
+        for ((_, continuation) in waiting) continuation.cancel()
     }
 
     override fun isDispatchNeeded(context: CoroutineContext): Boolean = true
@@ -71,7 +86,10 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
     }
 
     override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
-        if (stopped) return
+        if (stopped) {
+            continuation.cancel()
+            return
+        }
         synchronized(toContinueAfterLock) {
             if (logger.isTraceEnabled()) logger.trace { "scheduleResume $timeMillis $continuation" }
             toContinueAfter.add(Pair(currentTimeMillis() + timeMillis, continuation))
@@ -84,10 +102,16 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
         get() = this
 
      override fun dispatch(context: CoroutineContext, block: Runnable) {
-        if (stopped) return
+        if (stopped) {
+            // it runs now, cancelled, so that it ends
+            context[Job]?.cancel()
+            block.run()
+            return
+        }
         synchronized(toRunLock) {
             if (logger.isTraceEnabled()) logger.trace { "dispatching $block" }
             toRun.add(block)
+            toRunJobs.add(context[Job])
         }
         onWorkQueued?.invoke()
     }
@@ -106,10 +130,12 @@ class Dispatcher : MainCoroutineDispatcher(), Delay {
         synchronized(toRunLock) {
             if (toRun.isNotEmpty()) {
                 val copy = ArrayList(toRun)
+                val jobs = ArrayList(toRunJobs)
                 toRun.clear()
+                toRunJobs.clear()
                 for (i in copy.indices) {
-                    // a task can stop the dispatcher
-                    if (stopped) break
+                    // a task can stop the dispatcher: the tasks after it run cancelled, so that they end
+                    if (stopped) jobs[i]?.cancel()
                     val runnable = copy[i]
                     if (logger.isTraceEnabled()) logger.trace { "running $runnable" }
                     runnable.run()
