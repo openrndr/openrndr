@@ -122,7 +122,7 @@ abstract class BindingsWebGPU internal constructor(
      * What is bound to an image: a level of a color buffer or of a side of a cubemap, which are images of two
      * dimensions, a level of an array texture, or a level of a volume texture.
      *
-     * @property layer the side of a cubemap, 0 for the others
+     * @property layer the side of a cubemap or -1 for all its sides, 0 for the others
      */
     private data class BoundImage(val texture: Any, val layer: Int, val level: Int) {
         val textureFormat: GPUTextureFormat
@@ -130,6 +130,7 @@ abstract class BindingsWebGPU internal constructor(
                 is ColorBufferWebGPU -> texture.textureFormat
                 is CubemapWebGPU -> texture.layers.textureFormat
                 is ArrayTextureWebGPU -> texture.texture.textureFormat
+                is ArrayCubemapWebGPU -> texture.texture.textureFormat
                 else -> (texture as VolumeTextureWebGPU).textureFormat
             }
 
@@ -137,14 +138,18 @@ abstract class BindingsWebGPU internal constructor(
         val type: String
             get() = when (texture) {
                 is ArrayTextureWebGPU -> "image2DArray"
+                is ArrayCubemapWebGPU -> "imageCubeArray"
+                is CubemapWebGPU -> if (layer < 0) "imageCube" else "image2D"
                 is VolumeTextureWebGPU -> "image3D"
                 else -> "image2D"
             }
 
         fun view(): GPUTextureView = when (texture) {
             is ColorBufferWebGPU -> texture.levelView(level)
-            is CubemapWebGPU -> texture.layers.layerView(layer, level)
+            // all sides of a cubemap, and of the cubemaps of an array, are an image of layers
+            is CubemapWebGPU -> if (layer < 0) texture.layers.levelView(level) else texture.layers.layerView(layer, level)
             is ArrayTextureWebGPU -> texture.texture.levelView(level)
+            is ArrayCubemapWebGPU -> texture.texture.levelView(level)
             else -> (texture as VolumeTextureWebGPU).levelView(level)
         }
     }
@@ -188,7 +193,7 @@ abstract class BindingsWebGPU internal constructor(
                 storageTexture = StorageTextureBindingLayout(
                     imageFormat(image), imageAccess(image),
                     viewDimension = when (image.type) {
-                        "image2DArray" -> GPUTextureViewDimension.TwoDArray
+                        "image2DArray", "imageCube", "imageCubeArray" -> GPUTextureViewDimension.TwoDArray
                         "image3D" -> GPUTextureViewDimension.ThreeD
                         else -> GPUTextureViewDimension.TwoD
                     }
@@ -487,6 +492,12 @@ abstract class BindingsWebGPU internal constructor(
             // all layers of an array texture, and all of a volume texture
             is ArrayTextureImageBinding -> BoundImage(imageBinding.arrayTexture as ArrayTextureWebGPU, 0, imageBinding.level)
             is VolumeTextureImageBinding -> BoundImage(imageBinding.volumeTexture as VolumeTextureWebGPU, 0, imageBinding.level)
+            // all sides of a cubemap, and of the cubemaps of an array
+            is CubemapImageBinding -> BoundImage(imageBinding.cubemap as CubemapWebGPU, -1, imageBinding.level)
+            is ArrayCubemapImageBinding -> BoundImage(imageBinding.arrayCubemap as ArrayCubemapWebGPU, 0, imageBinding.level)
+            // WebGPU has no view of one layer of a volume texture for a shader to write
+            is VolumeTextureLayerImageBinding ->
+                unsupported("an image of one layer of a volume texture: bind the volume texture as an image3D")
             else -> unsupported("${imageBinding::class.simpleName}")
         }
     }

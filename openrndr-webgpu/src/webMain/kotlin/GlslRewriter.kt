@@ -113,9 +113,12 @@ class GlslStorageBlock(val blockName: String, val instanceName: String, val bind
  *
  * @property format the format of the image in GLSL, as rgba8
  * @property access readonly, writeonly, or empty for both
- * @property type image2D, image2DArray or image3D
+ * @property type image2D, image2DArray, image3D, imageCube or imageCubeArray
  */
-class GlslImage(val name: String, val format: String, val access: String, val binding: Int, val type: String = "image2D")
+class GlslImage(val name: String, val format: String, val access: String, val binding: Int, val type: String = "image2D") {
+    /** true for an image of layers: an array, and a cubemap or an array of them, of which the sides are layers */
+    val layered: Boolean get() = type == "image2DArray" || type.startsWith("imageCube")
+}
 
 /** An input of the vertex stage or an output of the fragment stage. */
 class GlslAttribute(val type: String, val name: String, val location: Int)
@@ -423,7 +426,10 @@ class GlslRewriter {
                     ?: error("the image $name has no format, as in layout(rgba8)")
                 val access = (before + " " + after).split(Regex("""\s+""")).firstOrNull { it == "readonly" || it == "writeonly" } ?: ""
                 images.add(GlslImage(name, format, access, binding, type))
-                out.add("layout($format, set = 0, binding = ${binding++}) uniform $access $type $name;")
+                // WebGPU has no images of cubemaps: they are images of layers, which have the same positions, with
+                // the side, or six times the cubemap plus the side, as the layer
+                val declared = if (type.startsWith("imageCube")) "image2DArray" else type
+                out.add("layout($format, set = 0, binding = ${binding++}) uniform $access $declared $name;")
                 continue
             }
             val uniform = if (top) uniformDeclaration.find(line) else null
@@ -532,7 +538,7 @@ class GlslRewriter {
         // position is put together again, with something that is not a constant in it. And it takes the width and
         // height of an array texture, but not the number of its layers: that is a uniform, which the driver sets to
         // that of the texture that is bound.
-        val arrayHelpers = if (textures.none { it.type.endsWith("2DArray") } && images.none { it.type == "image2DArray" }) "" else
+        val arrayHelpers = if (textures.none { it.type.endsWith("2DArray") } && images.none { it.layered }) "" else
             """
             ivec2 or_noConstant = ivec2(0);
             #define or_texelFetchArray(or_s, or_p, or_l) texelFetch(or_s, ivec3((or_p).xy + or_noConstant, (or_p).z), or_l)
@@ -601,9 +607,13 @@ class GlslRewriter {
             }
         }
         var text = out.joinToString("\n")
-        for (image in images.filter { it.type == "image2DArray" }) {
+        for (image in images.filter { it.layered }) {
             text = text.replace(Regex("""\bimageStore\s*\(\s*${image.name}\s*,"""), "or_imageStoreArray(${image.name},")
                 .replace(Regex("""\bimageLoad\s*\(\s*${image.name}\s*,"""), "or_imageLoadArray(${image.name},")
+        }
+        // the size of an image of a cubemap is that of a side
+        for (image in images.filter { it.type == "imageCube" }) {
+            text = text.replace(Regex("""\bimageSize\s*\(\s*${image.name}\s*\)"""), "imageSize(${image.name}).xy")
         }
         for (texture in textures.filter { it.type.endsWith("2DArray") }) {
             text = text.replace(Regex("""\btexelFetch\s*\(\s*${texture.name}\s*,"""), "or_texelFetchArray(${texture.name},")
@@ -682,7 +692,7 @@ class GlslRewriter {
         private val storageBlockDeclaration =
             Regex("""^\s*layout\s*\([^)]*\)\s*((?:\w+\s+)*)buffer\s+(\w+)\s*\{(.*)\}\s*(\w*)\s*;""")
         private val imageDeclaration = Regex(
-            """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:readonly\s+|writeonly\s+)*)uniform\s+((?:\w+\s+)*?)(image2DArray|image2D|image3D)\s+(\w+)\s*;"""
+            """^\s*(?:layout\s*\(([^)]*)\)\s*)?((?:readonly\s+|writeonly\s+)*)uniform\s+((?:\w+\s+)*?)(imageCubeArray|imageCube|image2DArray|image2D|image3D)\s+(\w+)\s*;"""
         )
         private val directiveLine = Regex("""^\s*#\s*(\w+)(.*)$""")
         private val definedCondition = Regex("""(!?)\s*defined\s*\(?\s*(\w+)\s*\)?""")

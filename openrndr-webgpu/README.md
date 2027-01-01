@@ -62,6 +62,9 @@ session storage of the page, so a page that is loaded again starts faster.
   one form and does not give the number of layers: that is a uniform the driver sets. It is done for a sampler
   uniform that is named in the call, not for a sampler that a function gets as a parameter.
   `imageLoad` and `imageStore` of an `image2DArray` are rewritten in the same way.
+- An `imageCube` and an `imageCubeArray` are images of layers for WebGPU, which has no images of cubemaps: the
+  positions are the same, with the side, or six times the cubemap plus the side, as the layer. `imageSize` of an
+  `imageCubeArray` gives the number of sides of all cubemaps, not the number of cubemaps.
 - Volume textures and array cubemaps have nothing to write them with in the interface of openrndr for the browser.
   They are drawn on through a render target, an array cubemap is copied to from a cubemap, and `VolumeTextureWebGPU`
   and `ArrayCubemapWebGPU` have `write` and `fill` of their own.
@@ -107,11 +110,11 @@ WebGPU does not have these:
 - resolving the depth of a multisampled render target
 - drawing on all layers of a texture at once (`attachLayered`), which takes a geometry shader
 - vertex attributes that are arrays
+- an image of one layer of a volume texture: the volume texture is bound as an `image3D`
 - cubemaps of integers in shaders: integers are read by the position of a pixel only, which a cubemap has not
 
 These are not done yet:
 
-- image bindings of cubemaps and array cubemaps as a whole, and of a single layer of an array or volume texture
 - index buffers in shaders
 - uniform blocks of shade styles; and vector font maps, which no driver of openrndr has
 - reading vertex buffers back

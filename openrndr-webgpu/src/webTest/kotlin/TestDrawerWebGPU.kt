@@ -51,6 +51,7 @@ import org.openrndr.draw.execute
 import org.openrndr.draw.cubemap
 import org.openrndr.draw.filterShaderFromCode
 import org.openrndr.draw.imageBinding
+import org.openrndr.draw.VolumeTextureLayerImageBinding
 import org.openrndr.draw.loadImageSuspend
 import org.openrndr.draw.isolated
 import org.openrndr.draw.isolatedWithTarget
@@ -1689,6 +1690,75 @@ class TestDrawerWebGPU {
     }) { color ->
         assertColor(red, color(50, 50))
         assertColor(blue, color(150, 50))
+    }
+
+    @Test
+    fun computesAllSidesOfACubemapAndOfAnArrayOfCubemaps() = frame({
+        val cube = cubemap(4, type = ColorType.UINT8)
+        val cubes = Driver.instance.createArrayCubemap(4, 2, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+                as ArrayCubemapWebGPU
+        // the side +x red and the side +y green, and in the second cubemap of the array +x blue; the size of the
+        // image of a cubemap is that of a side
+        val shader = ComputeShader.fromCode(
+            """
+            #version 450
+            layout(local_size_x = 4, local_size_y = 4, local_size_z = 6) in;
+            layout(rgba8) uniform writeonly imageCube cube;
+            layout(rgba8) uniform writeonly imageCubeArray cubes;
+            void main() {
+                ivec3 p = ivec3(gl_GlobalInvocationID);
+                ivec2 size = imageSize(cube);
+                vec4 color = size != ivec2(4) ? vec4(1.0) : p.z == 0 ? vec4(1.0, 0.0, 0.0, 1.0) : p.z == 2 ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(0.0, 0.0, 0.0, 1.0);
+                imageStore(cube, p, color);
+                imageStore(cubes, p, color);
+                imageStore(cubes, ivec3(p.xy, p.z + 6), p.z == 0 ? vec4(0.0, 0.0, 1.0, 1.0) : color);
+            }
+            """.trimIndent(), "cubes"
+        )
+        shader.image("cube", 0, cube.imageBinding(0, ImageAccess.WRITE))
+        shader.image("cubes", 1, cubes.imageBinding(0, ImageAccess.WRITE))
+        shader.execute(1, 1, 1)
+        clear(clear)
+        stroke = null
+        // four columns: +x and +y of the cubemap, +x of the first and of the second cubemap of the array
+        shadeStyle = shadeStyle {
+            fragmentTransform = """
+                float column = floor(c_boundsPosition.x * 4.0);
+                x_fill = column == 0.0 ? texture(p_cube, vec3(1.0, 0.0, 0.0))
+                    : column == 1.0 ? texture(p_cube, vec3(0.0, 1.0, 0.0))
+                    : texture(p_cubes, vec4(1.0, 0.0, 0.0, column - 2.0));
+            """.trimIndent()
+            parameter("cube", cube)
+            parameter("cubes", cubes)
+        }
+        rectangle(0.0, 0.0, 200.0, 100.0)
+    }) { color ->
+        assertColor(red, color(25, 50))
+        assertColor(green, color(75, 50))
+        assertColor(red, color(125, 50))
+        assertColor(blue, color(175, 50))
+    }
+
+    @Test
+    fun refusesAnImageOfOneLayerOfAVolumeTexture() = frame({
+        val volume = Driver.instance.createVolumeTexture(4, 4, 2, ColorFormat.RGBa, ColorType.UINT8, 1, Session.active)
+        val shader = ComputeShader.fromCode(
+            """
+            #version 450
+            layout(local_size_x = 4, local_size_y = 4) in;
+            layout(rgba8) uniform writeonly image2D slice;
+            void main() {
+                imageStore(slice, ivec2(gl_GlobalInvocationID.xy), vec4(1.0));
+            }
+            """.trimIndent(), "slice"
+        )
+        val failure = runCatching {
+            shader.image("slice", 0, VolumeTextureLayerImageBinding(volume, 1, 0, ImageAccess.WRITE))
+        }.exceptionOrNull()
+        assertTrue(failure?.message?.contains("image3D") == true, "${failure?.message}")
+        clear(clear)
+    }) { color ->
+        assertColor(clear, color(50, 50))
     }
 
     @Test
