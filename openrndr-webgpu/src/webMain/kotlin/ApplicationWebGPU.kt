@@ -362,12 +362,19 @@ class ApplicationWebGPU(override var program: Program, override var configuratio
     fun close() {
         if (closed) return
         closed = true
-        // The coroutines of the program do not go on, also the ones that are queued in this frame. Not those of a
-        // program that is drawn with WebGL: its application is not closed by this.
-        if (fallback == null) program.dispatcher.stop()
         val inTurn = turns > 0
-        // what the program and its drawer made, while the device is still there
-        if (driver?.closed == false) turn { sessions.firstOrNull()?.end() }
+        // The coroutines of the program do not go on: they are cancelled and run once more to end, as this program,
+        // before what it made is destroyed. Not those of a program that is drawn with WebGL: its application is not
+        // closed by this.
+        if (driver?.closed == false) {
+            turn {
+                if (fallback == null) program.dispatcher.stop()
+                // what the program and its drawer made, while the device is still there
+                sessions.firstOrNull()?.end()
+            }
+        } else if (fallback == null) {
+            program.dispatcher.stop()
+        }
         sessions = emptyList()
         canvasState?.let { driver?.removeCanvas(it) }
         // A program that closes its own application runs on until its frame, listener or coroutine ends, with the

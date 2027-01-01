@@ -788,6 +788,215 @@ class TestPipelinesWebGPU {
         }
     }
 
+    // -- what the cases of the OpenGL driver do not have
+
+    /** two quads, over the pixels at x = 0 and x = 1 */
+    private fun twoQuads() = vertexBuffer(vertexFormat { position(3) }, 12).apply {
+        put {
+            for (x in 0 until 2) {
+                val x0 = x.toDouble(); val x1 = x0 + 1.0
+                write(Vector3(x0, 0.0, 0.0)); write(Vector3(x1, 0.0, 0.0)); write(Vector3(x1, 1.0, 0.0))
+                write(Vector3(x0, 0.0, 0.0)); write(Vector3(x1, 1.0, 0.0)); write(Vector3(x0, 1.0, 0.0))
+            }
+        }
+    }
+
+    @Test
+    fun pipelinesDrawTheCommandsOfCommandBuffersAsTheDrawerDoes() = pipelineTest {
+        val quads = twoQuads()
+        val style = style()
+        // a command for each quad, and one that draws nothing
+        val commands = commandBuffer(3u)
+        commands.write(listOf(command(6u, baseVertex = 0), command(0u), command(6u, baseVertex = 6)))
+        val target = target()
+        var count = 3
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                each { projection = pixels }
+                drawCommands(listOf(quads), DrawPrimitive.TRIANGLES, commands, style = style) { this.count = count }
+                // the third command only, two pixels further
+                drawCommands(listOf(quads), DrawPrimitive.TRIANGLES, commands, 1, 2, style = style) {
+                    model = at(2)
+                    parameter("scale", 0.5)
+                }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(1f, 1f, 0f, 0.5f), reds(target))
+        // the first command only
+        count = 1
+        pipeline.execute()
+        assertEquals(listOf(1f, 0f, 0f, 0.5f), reds(target))
+
+        val drawn = target()
+        program.drawer.isolatedWithTarget(drawn) {
+            clear(ColorRGBa.BLACK)
+            view = Matrix44.IDENTITY
+            projection = pixels
+            shadeStyle = style
+            vertexBufferCommands(listOf(quads), emptyList(), DrawPrimitive.TRIANGLES, commands, 1)
+            model = at(2)
+            style.parameter("scale", 0.5)
+            vertexBufferCommands(listOf(quads), emptyList(), DrawPrimitive.TRIANGLES, commands, 1, 2)
+            style.parameter("scale", 1.0)
+        }
+        assertEquals(reds(target), reds(drawn))
+    }
+
+    @Test
+    fun pipelinesFollowTexturesBuffersAndTheCodeOfTheirStyles() = pipelineTest {
+        val target = target()
+        val dark = colorBuffer(1, 1, 1.0, type = ColorType.FLOAT32).apply { fill(ColorRGBa(0.25, 0.0, 0.0, 1.0)) }
+        val light = colorBuffer(1, 1, 1.0, type = ColorType.FLOAT32).apply { fill(ColorRGBa(0.75, 0.0, 0.0, 1.0)) }
+        val values = ints(4)
+        values.write(intArrayOf(2, 0, 0, 0))
+        val style = shadeStyle {
+            fragmentTransform = "x_fill = vec4(texture(p_map, vec2(0.5)).r * float(b_values.values[0]), 0.0, 0.0, 1.0);"
+            parameter("map", dark)
+            buffer("values", values)
+        }
+        var map = dark
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels }
+                // the texture of the style, and a texture that the block chooses
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(0) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(1); parameter("map", map) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0f, 0f), reds(target))
+        // another texture in the block: the first draw keeps that of the style
+        map = light
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 1.5f, 0f, 0f), reds(target))
+        // the buffer of the style is written again
+        values.write(intArrayOf(4, 0, 0, 0))
+        pipeline.execute()
+        assertEquals(listOf(1f, 3f, 0f, 0f), reds(target))
+        // the code of the style changes: its draws are prepared again
+        style.fragmentTransform = "x_fill = vec4(texture(p_map, vec2(0.5)).r, 0.0, 0.0, 1.0);"
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.75f, 0f, 0f), reds(target))
+        // and another texture of the style itself
+        style.parameter("map", light)
+        map = dark
+        pipeline.execute()
+        assertEquals(listOf(0.75f, 0.25f, 0f, 0f), reds(target))
+    }
+
+    @Test
+    fun pipelinesDrawInstancesWithTheAttributesOfTheirStyle() = pipelineTest {
+        val target = target()
+        // the instances are two pixels apart, by an attribute that the style brings
+        val offsets = vertexBuffer(vertexFormat { attribute("offset", VertexElementType.FLOAT32) }, 2).apply {
+            put { write(0.0f); write(2.0f) }
+        }
+        val style = shadeStyle {
+            vertexTransform = "x_position.x += i_offset;"
+            fragmentTransform = "x_fill = vec4(p_color.rgb, 1.0);"
+            parameter("color", Vector4(1.0, 0.0, 0.0, 1.0))
+            attributes(offsets)
+        }
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style, instanceCount = 2) { model = at(1) }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0f, 1f, 0f, 1f), reds(target))
+    }
+
+    @Test
+    fun pipelinesDrawOnMultisampledTargetsAndOnTheCanvas() = pipelineTest {
+        val style = style()
+        // a multisampled target, resolved to read it
+        val samples = renderTarget(4, 1, 1.0, BufferMultisample.SampleCount(4)) { colorBuffer(type = ColorType.UINT8) }
+        drawPipeline {
+            pass(samples) {
+                clear(color = ColorRGBa.BLACK)
+                each { projection = pixels }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(2) }
+            }
+        }.execute()
+        val resolved = colorBuffer(4, 1, 1.0, type = ColorType.UINT8)
+        samples.colorBuffer(0).copyTo(resolved)
+        val bytes = MPPBuffer.allocate(16)
+        @Suppress("UNCHECKED_CAST")
+        resolved.readSuspend(bytes.dataView as ArrayBufferView<ArrayBufferLike>)
+        assertEquals(listOf(0, 0, 255, 0), (0 until 4).map { bytes.dataView.getUint8(it * 4).toInt() and 0xff })
+
+        // the canvas: the quad covers its second quarter, from the left
+        val driver = Driver.instance as DriverWebGPU
+        drawPipeline {
+            pass(RenderTarget.active) {
+                clear(color = ColorRGBa.BLACK)
+                each { projection = pixels; view = Matrix44.IDENTITY }
+                draw(quad, DrawPrimitive.TRIANGLES, style = style) { model = at(1) }
+            }
+        }.execute()
+        driver.submit()
+        val canvas = driver.surface.readPixels()
+        fun red(eighth: Int) = canvas.color(canvas.width * eighth / 8, canvas.height / 2).r
+        assertEquals(listOf(0.0, 1.0, 0.0, 0.0), listOf(red(1), red(3), red(5), red(7)))
+        assertEquals(emptyList(), driver.surface.errors.take())
+    }
+
+    @Test
+    fun pipelinesFollowStylesThatAreComposedOrHaveDynamicParameters() = pipelineTest {
+        val target = target()
+        // a style that is composed of two: its values are those of its members
+        val color = shadeStyle {
+            fragmentTransform = "x_fill = vec4(p_amount, 0.0, 0.0, 1.0);"
+            parameter("amount", 0.25)
+        }
+        val scale = shadeStyle {
+            fragmentTransform = "x_fill.r *= p_factor;"
+            parameter("factor", 2.0)
+        }
+        val composed = color + scale
+        val plain = style()
+        // a style with a function as a parameter, of which the value changes
+        val function = glslFunction<Double>("float x", "x * p_scale") { parameter("scale", 0.5) }
+        val dynamic = shadeStyle {
+            fragmentTransform = "x_fill = vec4(p_f(1.0), 0.0, 0.0, 1.0);"
+            parameter("f", function)
+        }
+        var scaleOfBlock: Double? = null
+        val pipeline = drawPipeline {
+            pass(target) {
+                clear(color = ColorRGBa.BLACK)
+                state { blendMode = BlendMode.REPLACE }
+                each { projection = pixels }
+                draw(quad, DrawPrimitive.TRIANGLES, style = composed) { model = at(0) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = composed) { model = at(1) }
+                draw(quad, DrawPrimitive.TRIANGLES, style = dynamic) { model = at(2) }
+                // a style with plain values between them, with a value that a block sets over it
+                draw(quad, DrawPrimitive.TRIANGLES, style = plain) { model = at(3); scaleOfBlock?.let { parameter("scale", it) } }
+            }
+        }
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.5f, 1f), reds(target))
+        // the values of the members and of the function change
+        color.parameter("amount", 0.125)
+        function.parameter("scale", 0.25)
+        pipeline.execute()
+        assertEquals(listOf(0.25f, 0.25f, 0.25f, 1f), reds(target))
+        scale.parameter("factor", 4.0)
+        scaleOfBlock = 0.5
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.25f, 0.5f), reds(target))
+        scaleOfBlock = null
+        pipeline.execute()
+        assertEquals(listOf(0.5f, 0.5f, 0.25f, 1f), reds(target))
+    }
+
     // -- the cases of TestShadeStylePipelineGL3, but for the one with a buffer texture, which WebGPU has not
 
     /** the pixels of a color buffer of 32 bit floats */

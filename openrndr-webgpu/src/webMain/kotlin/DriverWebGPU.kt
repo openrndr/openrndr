@@ -83,6 +83,9 @@ class CanvasWebGPU internal constructor(
     /** see [DriverWebGPU.shareGroupID] */
     internal val shareGroupID = nextContextID++
 
+    /** what executes the draw pipelines of the application of the canvas */
+    internal var drawPipelines: DrawPipelineWebGPU? = null
+
     /** the images of the fonts that are drawn on the canvas */
     internal val fontMaps: FontMapManager by lazy { FontImageMapManager() }
 
@@ -593,11 +596,10 @@ class DriverWebGPU(surface: SurfaceWebGPU, val translator: ShaderTranslator, can
         ).also { pass = it }
     }
 
-    private val drawPipelines by lazy { DrawPipelineWebGPU(this) }
-
     /** Executes [pipeline] with what is kept of its draws between executions, see [DrawPipelineWebGPU]. */
     override fun executeDrawPipeline(pipeline: DrawPipeline, drawer: Drawer?) {
         if (muted) return
+        val drawPipelines = canvas.drawPipelines ?: DrawPipelineWebGPU(this).also { canvas.drawPipelines = it }
         drawPipelines.execute(pipeline, drawer)
     }
 

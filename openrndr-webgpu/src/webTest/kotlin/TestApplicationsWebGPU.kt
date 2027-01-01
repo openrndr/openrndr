@@ -14,6 +14,16 @@ import org.openrndr.draw.ProgramRenderTarget
 import org.openrndr.draw.RenderTarget
 import org.openrndr.draw.Session
 import org.openrndr.draw.colorBuffer
+import js.buffer.ArrayBufferView
+import js.buffer.ArrayBufferLike
+import org.openrndr.utils.buffer.MPPBuffer
+import org.openrndr.math.Vector3
+import org.openrndr.draw.vertexFormat
+import org.openrndr.draw.vertexBuffer
+import org.openrndr.draw.ColorType
+import org.openrndr.draw.DrawPrimitive
+import org.openrndr.draw.drawPipeline
+import org.openrndr.draw.DrawPipeline
 import org.openrndr.internal.Driver
 import org.openrndr.internal.shareGroupID
 import org.openrndr.internal.releaseShareGroup
@@ -194,6 +204,53 @@ class TestApplicationsWebGPU {
             assertFalse(driver.closed)
             lateApplication.close()
             assertTrue(driver.closed)
+        } finally {
+            applications.forEach { it.close() }
+            closeDriver()
+        }
+    }
+
+    @Test
+    fun keepsTheDrawPipelinesOfAProgramWhenAnotherApplicationIsClosed() = runTest {
+        val results = arrayOfNulls<RenderTarget>(2)
+        val applications = List(2) { index ->
+            createCanvas("openrndr-canvas-$index")
+            val program = ProgramImplementation()
+            var pipeline: DrawPipeline? = null
+            program.extend {
+                // the same pipeline in both programs: draws without a style, which get the same shader
+                val made = pipeline ?: run {
+                    val target = renderTarget(4, 4, 1.0) { colorBuffer(type = ColorType.UINT8) }
+                    results[index] = target
+                    val triangle = vertexBuffer(vertexFormat { position(3) }, 3)
+                    triangle.put { write(Vector3(-1.0, -1.0, 0.0)); write(Vector3(3.0, -1.0, 0.0)); write(Vector3(-1.0, 3.0, 0.0)) }
+                    drawPipeline {
+                        pass(target) {
+                            clear(color = ColorRGBa.BLACK)
+                            state { fill = ColorRGBa.WHITE }
+                            draw(triangle, DrawPrimitive.TRIANGLES)
+                        }
+                    }.also { pipeline = it }
+                }
+                made.execute()
+            }
+            ApplicationWebGPU(program, Configuration().apply { canvasId = "openrndr-canvas-$index" })
+        }
+        try {
+            applications.forEach { it.setup() }
+            val driver = applications[0].driver!!
+            applications.forEach { it.loop() }
+            repeat(3) { nextFrame() }
+            // the first program, which executed its pipeline first, is closed: the second goes on
+            applications[0].close()
+            driver.device.pushErrorScope(GPUErrorFilter.Validation)
+            repeat(3) { nextFrame() }
+            val bytes = MPPBuffer.allocate(4 * 4 * 4)
+            @Suppress("UNCHECKED_CAST")
+            results[1]!!.colorBuffer(0).readSuspend(bytes.dataView as ArrayBufferView<ArrayBufferLike>)
+            assertEquals(255, bytes.dataView.getUint8(0).toInt() and 0xff)
+            assertEquals(null, driver.device.popErrorScope().getOrThrow()?.message)
+            assertEquals(emptyList(), driver.surface.errors.take())
         } finally {
             applications.forEach { it.close() }
             closeDriver()
