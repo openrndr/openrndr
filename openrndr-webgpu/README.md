@@ -7,9 +7,31 @@ which it uses the browser implementation.
 
 ## Using it
 
-Add the module to a Kotlin/JS or Kotlin/Wasm application next to `openrndr-application` and `openrndr-draw`. With it
-in the build, `application { }` draws with WebGPU. In a browser that has no WebGPU, or no adapter for it, the program
-is drawn with WebGL: the module brings `openrndr-webgl` with it.
+Add the module to a Kotlin/JS or Kotlin/Wasm application, it brings `openrndr-application` and `openrndr-draw` with it:
+
+```kotlin
+kotlin {
+    js { // or wasmJs
+        browser { commonWebpackConfig { outputFileName = "program.js" } }
+        binaries.executable()
+    }
+    sourceSets {
+        jsMain { // or wasmJsMain, or webMain for both
+            dependencies { implementation("org.openrndr:openrndr-webgpu:<version>") }
+        }
+    }
+}
+```
+
+The page needs a canvas with the id `openrndr-canvas`, or the `canvasId` of the configuration, and the script:
+
+```html
+<canvas id="openrndr-canvas" tabindex="0" style="width: 100%; height: 100%"></canvas>
+<script src="program.js"></script>
+```
+
+With the module in the build, `application { }` draws with WebGPU. In a browser that has no WebGPU, or no adapter for
+it, the program is drawn with WebGL: the module brings `openrndr-webgl` with it.
 
 The shaders of openrndr are written in GLSL, WebGPU takes WGSL. They are translated in the browser, by
 [glslang](https://github.com/KhronosGroup/glslang) (through the `glslang-wasm` package) and
@@ -18,9 +40,31 @@ and 1.4 MB compressed. They are fetched when the first application of a page sta
 applications of the page.
 
 Applications built with webpack need the configuration in
-[webpack.config.d/glslang.js](webpack.config.d/glslang.js): copy it to the `webpack.config.d` of the application. It
-gives the module the Emscripten module of `glslang-wasm`, which the package does not export, and leaves out the Node.js
-modules that it only uses in Node.js.
+[webpack.config.d/glslang.js](webpack.config.d/glslang.js), which is not in the published module: put it in
+`webpack.config.d/glslang.js` of the application. Without it webpack fails with
+`Can't resolve 'glslang-wasm-module'`. It gives the module the Emscripten module of `glslang-wasm`, which the package
+does not export, and leaves out the Node.js modules that it only uses in Node.js.
+
+```js
+// glslang-wasm imports the modules of Node.js with the node: scheme in code that only runs in Node.js, they are not
+// bundled for browsers
+const webpack = require('webpack');
+config.plugins = config.plugins || [];
+config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:/, (resource) => {
+    resource.request = resource.request.replace(/^node:/, '');
+}));
+config.resolve = config.resolve || {};
+config.resolve.fallback = Object.assign({}, config.resolve.fallback, { module: false, fs: false, path: false, url: false });
+
+// the Emscripten module of glslang-wasm, which the package does not export. openrndr-webgpu calls it directly to
+// compile shaders without waiting for a promise.
+const path = require('path');
+config.resolve.alias = Object.assign({}, config.resolve.alias, {
+    'glslang-wasm-module': path.join(path.dirname(require.resolve('glslang-wasm')), 'glslang.js')
+});
+```
+
+Webpack puts the `.wasm` files of the translators and of harfbuzz next to the script, they are served with it.
 
 [openrndr-webgpu-js-demo](../openrndr-js/openrndr-webgpu-js-demo) has programs to try, run it with
 `./gradlew :openrndr-js:openrndr-webgpu-js-demo:jsBrowserDevelopmentRun`.
